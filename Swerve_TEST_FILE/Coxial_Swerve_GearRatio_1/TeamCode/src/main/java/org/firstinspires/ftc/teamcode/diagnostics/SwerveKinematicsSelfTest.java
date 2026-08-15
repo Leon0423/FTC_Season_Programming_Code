@@ -1,0 +1,55 @@
+package org.firstinspires.ftc.teamcode.diagnostics;
+
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+
+import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
+import org.firstinspires.ftc.teamcode.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerveutil.SwerveDriveKinematics;
+import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerveutil.SwerveModuleState;
+import org.firstinspires.ftc.teamcode.swerveutil.Translation2d;
+
+@TeleOp(name = "Swerve Kinematics Self Test", group = "Swerve Diagnostics")
+public class SwerveKinematicsSelfTest extends LinearOpMode {
+    @Override
+    public void runOpMode() {
+        SwerveDriveKinematics kinematics = new SwerveDriveKinematics(
+                new Translation2d(DriveConstants.kWheelBaseMeters / 2.0,
+                        DriveConstants.kTrackWidthMeters / 2.0),
+                new Translation2d(DriveConstants.kWheelBaseMeters / 2.0,
+                        -DriveConstants.kTrackWidthMeters / 2.0),
+                new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,
+                        DriveConstants.kTrackWidthMeters / 2.0),
+                new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,
+                        -DriveConstants.kTrackWidthMeters / 2.0));
+        waitForStart();
+
+        while (opModeIsActive()) {
+            telemetry.addLine("Order: FL, FR, BL, BR");
+            printCase("Forward", kinematics, new ChassisSpeeds(1.0, 0.0, 0.0));
+            printCase("Strafe Left", kinematics, new ChassisSpeeds(0.0, 1.0, 0.0));
+            printCase("Rotate CCW", kinematics, new ChassisSpeeds(0.0, 0.0, 1.0));
+            printCase("45 Deg", kinematics, new ChassisSpeeds(1.0, 1.0, 0.0));
+            printCase("Mixed", kinematics, new ChassisSpeeds(0.6, 0.3, 1.0));
+            telemetry.addData("angleDiff -178,178", "%.1f deg",
+                    Math.toDegrees(SwerveMath.angleDifferenceRad(
+                            Math.toRadians(-178.0), Math.toRadians(178.0))));
+            telemetry.addData("angleDiff 178,-178", "%.1f deg",
+                    Math.toDegrees(SwerveMath.angleDifferenceRad(
+                            Math.toRadians(178.0), Math.toRadians(-178.0))));
+            telemetry.update();
+            sleep(250);
+        }
+    }
+
+    private void printCase(String label, SwerveDriveKinematics kinematics, ChassisSpeeds speeds) {
+        SwerveModuleState[] states = kinematics.toSwerveModuleStates(speeds);
+        telemetry.addData(label,
+                "FL %.1f/%.2f FR %.1f/%.2f BL %.1f/%.2f BR %.1f/%.2f",
+                states[0].angle.getDegrees(), states[0].speedMetersPerSecond,
+                states[1].angle.getDegrees(), states[1].speedMetersPerSecond,
+                states[2].angle.getDegrees(), states[2].speedMetersPerSecond,
+                states[3].angle.getDegrees(), states[3].speedMetersPerSecond);
+    }
+}
