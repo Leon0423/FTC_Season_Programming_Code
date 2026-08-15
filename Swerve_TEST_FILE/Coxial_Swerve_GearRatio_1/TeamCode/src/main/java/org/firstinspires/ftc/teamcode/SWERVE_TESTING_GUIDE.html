@@ -151,7 +151,7 @@
 
     <h2>四步測試流程</h2>
     <div class="flow">
-      <div><strong>Step 1</strong>Hardware / Encoder / Offset。先確認硬體讀值、1:1、offset，完全不要急著開車。</div>
+      <div><strong>Step 1</strong>Hardware / Encoder / Offset。先確認 analog range、encoder reverse、1:1、offset，完全不要急著開車。</div>
       <div><strong>Step 2</strong>Kinematics Simulation。純數學檢查 module order、象限符號、目標角度和速度。</div>
       <div><strong>Step 3</strong>Turning PID。車架架高或輪子離地，先只調轉向角度。</div>
       <div><strong>Step 4</strong>Driving direction / field-oriented。低速確認前後、橫移、旋轉和 IMU。</div>
@@ -161,7 +161,28 @@
       <h2>Step 1: Hardware, Encoder, Gear Ratio And Offset</h2>
       <div class="grid">
         <div class="card step">
-          <h3>1A. Encoder Reader</h3>
+          <h3>1A. Analog Min / Max Tuner</h3>
+          <p>Run <code>Swerve Analog Min Max Tuner</code>。這一步參考 Pedro Pathing 的 analog min/max 流程，但不會動馬達或 servo。</p>
+          <ul class="checklist">
+            <li>按 START 後，用手把每顆 module 慢慢轉 4-5 圈。</li>
+            <li>看 Driver Hub 上每顆 encoder 的 <code>min</code>、<code>max</code>、<code>span</code>。</li>
+            <li>正常應接近 0V 到 3.3V，span 應該接近 3.3V。</li>
+            <li>如果 span 很小、電壓卡住、或某顆完全不變，先查 V+/GND/signal 接線。</li>
+            <li><code>A</code> 可以重設目前記錄到的 min/max。</li>
+          </ul>
+        </div>
+        <div class="card step">
+          <h3>1B. Encoder Direction Test</h3>
+          <p>Run <code>Swerve Encoder Direction Test</code>。用手一次只轉一顆 module，確認 analog encoder 是否需要 reverse。</p>
+          <ul class="checklist">
+            <li>從上往下看，逆時針轉動 module 時，該顆 delta 應該增加為正值。</li>
+            <li>順時針轉動時，delta 應該變成負值。</li>
+            <li>如果方向相反，修改該顆 <code>k...AnalogReversed</code>。</li>
+            <li><code>A</code> 可以重設四顆顯示的累積 delta。</li>
+          </ul>
+        </div>
+        <div class="card step">
+          <h3>1C. Encoder Reader</h3>
           <p>Run <code>Swerve Encoder Reader</code>。這一步不會驅動馬達，只確認每顆 module 的 analog encoder、電壓和 fault state 是否正常。</p>
           <ul class="checklist">
             <li>Each module state becomes <code>OK</code>。</li>
@@ -171,7 +192,7 @@
           </ul>
         </div>
         <div class="card step">
-          <h3>1B. Gear Ratio 1 Verifier</h3>
+          <h3>1D. Gear Ratio 1 Verifier</h3>
           <p>Run <code>Swerve Gear Ratio 1 Verifier</code>，手轉其中一顆 module 完整一圈。</p>
           <ul class="checklist">
             <li>Displayed delta should be close to <code>+/-360 deg</code>。</li>
@@ -182,7 +203,7 @@
       </div>
       <div class="grid">
         <div class="card step">
-          <h3>1C. Auto Set Offset</h3>
+          <h3>1E. Auto Set Offset</h3>
           <p>Run <code>Swerve Auto Set Offset</code>。</p>
           <ul class="checklist">
             <li>Physically point all four wheels straight forward。</li>
@@ -241,7 +262,19 @@
       <h2>Step 3: Turning PID</h2>
       <div class="card step">
         <h3>測試環境</h3>
-        <p>Run <code>Swerve TeleOp Gear Ratio 1</code>，機器人架高或 drive wheels safely unloaded。</p>
+        <p>
+          優先 Run <code>Swerve Turning PID Test</code>，機器人架高或 drive wheels safely unloaded。
+          這是參考 Pedro 使用獨立 tuning OpMode 的方式，但不需要 localization 或 odometry。
+        </p>
+        <ul class="checklist">
+          <li><code>A</code>: target = <code>0 deg</code>。</li>
+          <li><code>B</code>: target = <code>90 deg</code>。</li>
+          <li><code>X</code>: target = <code>180 deg</code>。</li>
+          <li><code>Y</code>: target = <code>-90 deg</code>。</li>
+          <li><code>LB/RB</code>: 選擇 <code>ALL / FL / FR / BL / BR</code>。</li>
+          <li><code>DPAD up/down</code>: 每次微調 target 5 度。</li>
+          <li>這個 OpMode 只測 turning，drive motor 會保持 0。</li>
+        </ul>
         <p><strong>Panels Graph 建議只先打開轉向相關 series</strong>，不要一開始把 drive velocity、loop、全部 encoder 都一起打開，避免畫面太亂。</p>
         <ul class="checklist">
           <li>打開：<code>FL.angle.currentDeg</code> 和 <code>FL.angle.targetDeg</code>。</li>
@@ -260,6 +293,14 @@
           <tr><td><code>SwerveTuning.turnInitMaxOutput</code></td><td>保持保守，讓 init alignment 溫和，不要一上電猛甩。</td></tr>
         </tbody>
       </table>
+      <div class="card ok">
+        <h3>為什麼不用 Pedro 的 LocalizationTest？</h3>
+        <p>
+          Pedro 的 <code>LocalizationTest</code> 是 pathing/localization 框架裡的測試入口，適合已經有 pose/localizer 的車。
+          我們目前還沒加入 goBILDA odometry 或其他 localizer，所以先用 <code>Swerve Turning PID Test</code> 給固定輪角 target。
+          對 turning PID 來說，這樣更乾淨：不需要知道機器人在場上的位置，也不會被自動路徑控制混在一起。
+        </p>
+      </div>
     </section>
 
     <section>
