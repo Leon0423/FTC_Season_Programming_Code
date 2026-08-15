@@ -14,6 +14,8 @@ public class SwerveModuleState {
     }
 
     public static SwerveModuleState optimize(SwerveModuleState desiredState, Rotation2d currentAngle) {
+        // 最短路徑最佳化：如果目標角度需要轉超過 90 度，就把輪角翻 180 度並反轉 drive。
+        // 這樣 module 不用大幅度轉向，反應會快很多。
         double delta = SwerveMath.angleDifferenceRad(
                 desiredState.angle.getRadians(), currentAngle.getRadians());
         if (Math.abs(delta) > Math.PI / 2.0) {

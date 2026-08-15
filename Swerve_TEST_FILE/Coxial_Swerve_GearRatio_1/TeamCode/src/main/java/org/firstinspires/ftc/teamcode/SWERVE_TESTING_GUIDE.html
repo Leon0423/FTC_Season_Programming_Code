@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gear Ratio 1 Swerve Testing Guide</title>
+  <style>
+    :root {
+      --ink: #17202a;
+      --muted: #5d6d7e;
+      --line: #d8dee8;
+      --panel: #f7f9fc;
+      --blue: #1f6feb;
+      --green: #14804a;
+      --amber: #a15c00;
+      --red: #b42318;
+      --code: #eef2f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: #fff;
+      font-family: Arial, "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+      line-height: 1.5;
+    }
+    header {
+      padding: 36px 28px 28px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(180deg, #f7fbff 0%, #fff 100%);
+    }
+    main {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 26px 22px 60px;
+    }
+    h1 { margin: 0 0 8px; font-size: 34px; letter-spacing: 0; }
+    h2 {
+      margin: 34px 0 14px;
+      font-size: 24px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 8px;
+    }
+    h3 { margin: 0 0 8px; font-size: 18px; }
+    p { margin: 8px 0; }
+    code {
+      background: var(--code);
+      border: 1px solid #d7dde6;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: Consolas, "Liberation Mono", monospace;
+      font-size: .95em;
+    }
+    .subtitle { color: var(--muted); max-width: 820px; font-size: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+    .flow div, .card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      padding: 16px;
+    }
+    .flow div { background: var(--panel); min-height: 120px; }
+    .flow strong { display: block; margin-bottom: 5px; color: var(--blue); }
+    .step { border-left: 5px solid var(--blue); }
+    .ok { border-left: 5px solid var(--green); }
+    .warn { border-left: 5px solid var(--amber); background: #fffaf2; }
+    .danger { border-left: 5px solid var(--red); background: #fff7f6; }
+    .pill {
+      display: inline-block;
+      border-radius: 999px;
+      background: #eaf2ff;
+      color: #154fa8;
+      font-weight: 700;
+      padding: 3px 9px;
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+    .checklist { list-style: none; padding: 0; margin: 10px 0 0; }
+    .checklist li { position: relative; padding-left: 24px; margin: 7px 0; }
+    .checklist li::before { content: "□"; position: absolute; left: 0; color: var(--blue); font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { background: var(--panel); }
+    .print-note { color: var(--muted); font-size: 14px; margin-top: 12px; }
+    @media (max-width: 800px) {
+      .grid, .flow { grid-template-columns: 1fr; }
+      h1 { font-size: 28px; }
+    }
+    @media print {
+      header { background: #fff; }
+      .card, .flow div { break-inside: avoid; }
+      body { font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Gear Ratio 1 Swerve Testing Guide</h1>
+    <p class="subtitle">
+      這份指南是目前 Gear Ratio 1 FTC Swerve 程式的測試順序與調參流程。正確順序是：先確認硬體與 encoder，再做純數學輸出檢查，接著調 turning PID，最後才低速駕駛。
+    </p>
+    <p class="print-note">提示：這個 HTML 可以直接用瀏覽器開啟，也可以用 Ctrl+P / Print 另存成 PDF。</p>
+  </header>
+
+  <main>
+    <section class="card ok">
+      <span class="pill">重要觀念</span>
+      <h2>Step 2 是純模擬，不是實車直走測試</h2>
+      <p>
+        <code>Swerve Kinematics Self Test</code> 只是在檢查「輸入前進、橫移、旋轉時，程式算出來的四顆輪目標角度和速度是否合理」。它不會證明機器人一定會直走，也不需要先調 PID。
+      </p>
+      <p>
+        真車是否直走，還需要 Step 1 的 encoder / gear ratio / offset 正確，以及 Step 3 的 turning PID 能把輪角對到目標。你提出的疑問是對的，所以新版把硬體檢查放回第一步。
+      </p>
+    </section>
+
+    <section class="card">
+      <span class="pill">Panels / Graph</span>
+      <h2>Dashboard 連線</h2>
+      <ol>
+        <li>Deploy robot code 到 Control Hub。</li>
+        <li>電腦連到 robot Wi-Fi。</li>
+        <li>瀏覽器開啟 <code>http://192.168.43.1:8001</code>。</li>
+        <li>執行 <code>Swerve TeleOp Gear Ratio 1</code> 或 <code>Swerve Encoder Reader</code>。</li>
+        <li>在 Panels Graph 裡選擇要看的數據 series。</li>
+      </ol>
+      <table>
+        <thead><tr><th>用途</th><th>Graph keys</th></tr></thead>
+        <tbody>
+          <tr><td>轉向 PID</td><td><code>FL.angle.currentDeg</code>, <code>FL.angle.targetDeg</code>, <code>FL.turn.errorDeg</code>, <code>FL.turn.output</code>，FR/BL/BR 同理</td></tr>
+          <tr><td>Encoder 健康度</td><td><code>*.encoder.voltage</code>, <code>*.state</code>, <code>*.samples.invalid</code></td></tr>
+          <tr><td>Drive 輸出</td><td><code>*.drive.output</code>, <code>*.drive.targetMps</code>, <code>*.drive.velocityMps</code></td></tr>
+          <tr><td>整體狀態</td><td><code>loop.ms</code>, <code>loop.hz</code>, <code>imu.headingDeg</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card ok">
+      <h2>哪些地方需要 Panels？</h2>
+      <table>
+        <thead><tr><th>步驟</th><th>Panels 是否必要</th><th>原因</th></tr></thead>
+        <tbody>
+          <tr><td>Step 1: Hardware / Encoder / Offset</td><td>建議開，但不是必要</td><td>Driver Station telemetry 已足夠；Panels 能更清楚看 voltage、state、invalid samples。</td></tr>
+          <tr><td>Step 2: Kinematics Simulation</td><td>不需要</td><td>這是純數學輸出檢查，不會驅動馬達、不需要 PID、不需要 Graph。</td></tr>
+          <tr><td>Step 3: Turning PID</td><td>強烈建議</td><td>PID 要看 target/current/error/output 曲線，Panels Graph 最有幫助。</td></tr>
+          <tr><td>Step 4: Driving Direction</td><td>建議開</td><td>方向錯誤時，可以用 Graph 判斷是 wheel angle、drive output、IMU heading，還是 module state 的問題。</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <h2>四步測試流程</h2>
+    <div class="flow">
+      <div><strong>Step 1</strong>Hardware / Encoder / Offset。先確認硬體讀值、1:1、offset，完全不要急著開車。</div>
+      <div><strong>Step 2</strong>Kinematics Simulation。純數學檢查 module order、象限符號、目標角度和速度。</div>
+      <div><strong>Step 3</strong>Turning PID。車架架高或輪子離地，先只調轉向角度。</div>
+      <div><strong>Step 4</strong>Driving direction / field-oriented。低速確認前後、橫移、旋轉和 IMU。</div>
+    </div>
+
+    <section>
+      <h2>Step 1: Hardware, Encoder, Gear Ratio And Offset</h2>
+      <div class="grid">
+        <div class="card step">
+          <h3>1A. Encoder Reader</h3>
+          <p>Run <code>Swerve Encoder Reader</code>。這一步不會驅動馬達，只確認每顆 module 的 analog encoder、電壓和 fault state 是否正常。</p>
+          <ul class="checklist">
+            <li>Each module state becomes <code>OK</code>。</li>
+            <li>Voltage stays inside expected 0 to 3.3V range。</li>
+            <li>Slowly crossing 0/360 degrees does not create <code>FAULT</code>。</li>
+            <li>No drive or turning output is commanded in this reader。</li>
+          </ul>
+        </div>
+        <div class="card step">
+          <h3>1B. Gear Ratio 1 Verifier</h3>
+          <p>Run <code>Swerve Gear Ratio 1 Verifier</code>，手轉其中一顆 module 完整一圈。</p>
+          <ul class="checklist">
+            <li>Displayed delta should be close to <code>+/-360 deg</code>。</li>
+            <li>If not close, stop and verify mechanical gear ratio before driving。</li>
+            <li>這一步如果失敗，不要用 PID 補救；先修硬體比例或 encoder 配置。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="card step">
+          <h3>1C. Auto Set Offset</h3>
+          <p>Run <code>Swerve Auto Set Offset</code>。</p>
+          <ul class="checklist">
+            <li>Physically point all four wheels straight forward。</li>
+            <li>Press <code>A</code> once to save offsets。</li>
+            <li>Restart the OpMode。</li>
+            <li>Confirm calibrated angles are near <code>0 deg</code>。</li>
+          </ul>
+        </div>
+        <div class="card danger">
+          <h3>不要跳過這一步</h3>
+          <p>如果 Gear Ratio 1 verifier 不接近 360 度，這不是 PID 問題。先確認機構比例或專案假設，否則後面所有 turning PID 都會被誤導。</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Step 2: Kinematics Simulation</h2>
+      <div class="card step">
+        <h3>純數學輸出檢查</h3>
+        <p>Run <code>Swerve Kinematics Self Test</code>。這個 OpMode 只印出「如果輸入某個 chassis speed，四顆 module 應該得到什麼目標角度和速度」。它不會驅動馬達，也不需要 turning PID。</p>
+        <p>
+          這裡沒有 solenoid，也不需要按按鍵切換。按下 Driver Hub 的 INIT / START 後，程式會自動反覆顯示固定案例：
+          <code>Forward</code>、<code>Strafe Left</code>、<code>Rotate CCW</code>、<code>45 Deg</code>、<code>Mixed</code>。
+          你要做的是看 Driver Hub telemetry 上的角度/速度輸出是否符合下面規則。
+        </p>
+        <ul class="checklist">
+          <li>Forward: all module angles near <code>0 deg</code>, equal speed。</li>
+          <li>Strafe: all module angles near <code>+/-90 deg</code>, equal speed。</li>
+          <li>Rotate: wheel angles form a rotation pattern around robot center。</li>
+          <li><code>angleDifferenceRad(-178, 178)</code> should show about <code>+4 deg</code>。</li>
+          <li><code>angleDifferenceRad(178, -178)</code> should show about <code>-4 deg</code>。</li>
+        </ul>
+      </div>
+      <div class="card ok">
+        <h3>怎麼判斷好或壞？</h3>
+        <table>
+          <thead><tr><th>Driver Hub 顯示</th><th>正常時應該看到</th><th>如果不正常，代表什麼</th></tr></thead>
+          <tbody>
+            <tr><td><code>Forward</code></td><td>FL/FR/BL/BR 角度都接近 <code>0 deg</code>，速度相同。</td><td>如果角度不是 0，可能是 x/y 座標定義或角度基準寫錯。</td></tr>
+            <tr><td><code>Strafe Left</code></td><td>四顆角度都接近 <code>90 deg</code> 或同一個側向角度，速度相同。</td><td>如果有些是 90、有些是 -90，通常是 module 順序或 y 軸正負號錯。</td></tr>
+            <tr><td><code>Rotate CCW</code></td><td>四顆輪角應該圍繞機器人中心形成旋轉方向，速度左右/前後對稱。</td><td>如果只有某一顆方向怪，通常是 FL/FR/BL/BR 順序對錯；如果整組相反，通常是旋轉正負號定義問題。</td></tr>
+            <tr><td><code>angleDiff</code></td><td><code>-178,178</code> 約 <code>+4 deg</code>；<code>178,-178</code> 約 <code>-4 deg</code>。</td><td>如果顯示接近 356 度，代表角度環繞處理壞掉，不能繼續測 PID。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card warn">
+        <h3>如果這一步不合理</h3>
+        <p>
+          先不要開車，也不用開 Panels。這一步直接看 Driver Hub telemetry 就可以。
+          優先檢查 <code>SwerveSubsystem</code> 裡四顆 module 的順序，以及 <code>SwerveDriveKinematics</code> 的 wheel location 正負號。
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Step 3: Turning PID</h2>
+      <div class="card step">
+        <h3>測試環境</h3>
+        <p>Run <code>Swerve TeleOp Gear Ratio 1</code>，機器人架高或 drive wheels safely unloaded。</p>
+        <p><strong>Panels Graph 建議只先打開轉向相關 series</strong>，不要一開始把 drive velocity、loop、全部 encoder 都一起打開，避免畫面太亂。</p>
+        <ul class="checklist">
+          <li>打開：<code>FL.angle.currentDeg</code> 和 <code>FL.angle.targetDeg</code>。</li>
+          <li>打開：<code>FL.turn.errorDeg</code> 和 <code>FL.turn.output</code>。</li>
+          <li>打開：<code>FL.state</code> 和 <code>FL.samples.invalid</code>。</li>
+          <li>先只看一顆 module，例如 FL；調順後再看 FR/BL/BR。</li>
+          <li>先關掉：<code>*.drive.velocityMps</code>、<code>*.drive.output</code>、<code>loop.*</code>，除非你正在查 drive 或 loop 問題。</li>
+        </ul>
+      </div>
+      <table>
+        <thead><tr><th>參數</th><th>調整方式</th></tr></thead>
+        <tbody>
+          <tr><td><code>SwerveTuning.turnP</code></td><td>先從保守值開始，逐步增加直到 wheel 能快速接近 target。</td></tr>
+          <tr><td><code>SwerveTuning.turnI</code></td><td>一開始保持 0。只有出現穩態誤差且 P/D 無法處理時再小幅增加。</td></tr>
+          <tr><td><code>SwerveTuning.turnD</code></td><td>如果 P 接近可用但有 overshoot，再小幅增加 D。</td></tr>
+          <tr><td><code>SwerveTuning.turnInitMaxOutput</code></td><td>保持保守，讓 init alignment 溫和，不要一上電猛甩。</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Step 4: Driving Direction And Field-Oriented Control</h2>
+      <div class="grid">
+        <div class="card step">
+          <h3>低速駕駛檢查</h3>
+          <ul class="checklist">
+            <li>Push left stick forward: robot moves forward。</li>
+            <li>Push left stick sideways: robot strafes sideways。</li>
+            <li>Push right stick X: robot rotates。</li>
+            <li>Press <code>A</code>: heading resets。</li>
+            <li>Press left bumper: toggles field-oriented / robot-oriented。</li>
+            <li>Press <code>B</code>: reloads saved offsets; next voltage-valid sample becomes the new angle anchor without spike rejection。</li>
+          </ul>
+        </div>
+        <div class="card warn">
+          <h3>如果方向不對</h3>
+          <table>
+            <thead><tr><th>現象</th><th>先看 Panels</th><th>處理方式</th></tr></thead>
+            <tbody>
+              <tr><td>單顆輪子 drive 方向相反</td><td><code>*.drive.output</code> 正負號和實際輪子方向</td><td>改該 module 的 drive reversal in <code>Constants</code>。</td></tr>
+              <tr><td>單顆輪子轉向越修越遠</td><td><code>*.turn.errorDeg</code> 沒變小，<code>*.turn.output</code> 有輸出</td><td>先改該 module 的 CRServo reversal。</td></tr>
+              <tr><td>手轉輪子時角度方向反了</td><td><code>*.angle.currentDeg</code> 變化方向和預期相反</td><td>改該 module 的 analog encoder reversal。</td></tr>
+              <tr><td>Robot-oriented 正常，field-oriented 怪</td><td><code>imu.headingDeg</code></td><td>按 <code>A</code> reset heading；仍怪就檢查 IMU orientation constants。</td></tr>
+              <tr><td>搖桿放開仍有 module 被鎖住</td><td><code>*.state</code>, <code>*.samples.invalid</code></td><td>如果進 <code>FAULT</code>，先查 encoder 接線/電壓；如果 Y lock 開啟，按 <code>Y</code> 關閉 idle X-lock。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

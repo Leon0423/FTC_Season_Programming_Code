@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.swerveutil;
 
 public class Rotation2d {
+    // 簡化版的 WPILib Rotation2d。
+    // 這個專案內部角度一律用 radians 儲存，顯示 telemetry 時才轉成 degrees。
     private final double radians;
 
     public Rotation2d() {
@@ -8,6 +10,7 @@ public class Rotation2d {
     }
 
     public Rotation2d(double radians) {
+        // 建立物件時就 normalize，避免角度越加越大造成比較困難。
         this.radians = SwerveMath.normalizeRadians(radians);
     }
 
@@ -28,6 +31,7 @@ public class Rotation2d {
     }
 
     public double getCos() {
+        // kinematics 與 field-oriented 座標轉換會用到 cos/sin。
         return Math.cos(radians);
     }
 

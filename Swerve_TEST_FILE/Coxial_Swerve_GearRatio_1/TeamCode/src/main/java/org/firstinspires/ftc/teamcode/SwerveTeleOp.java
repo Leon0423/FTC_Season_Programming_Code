@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Constants.OIConstants;
+import org.firstinspires.ftc.teamcode.dashboard.SwerveDashboardTelemetry;
 import org.firstinspires.ftc.teamcode.swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.swerveutil.SlewRateLimiter;
@@ -13,8 +14,15 @@ import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
 
 @TeleOp(name = "Swerve TeleOp Gear Ratio 1", group = "Swerve")
 public class SwerveTeleOp extends LinearOpMode {
+    // fieldOriented = true：搖桿方向以場地為基準。
+    // fieldOriented = false：搖桿方向以機器人車頭為基準。
     private boolean fieldOriented = true;
+
+    // Y 鍵切換：搖桿放開時是否讓四顆輪子擺成 X 型，增加抗推能力。
     private boolean idleXLock = false;
+
+    // 這些 lastXXX 變數用來做「按鍵邊緣觸發」：
+    // 只有按下去的瞬間觸發一次，不會因為按住不放而連續切換。
     private boolean lastA;
     private boolean lastB;
     private boolean lastY;
@@ -23,12 +31,18 @@ public class SwerveTeleOp extends LinearOpMode {
     private boolean lastDpadDown;
     private boolean lastDpadLeft;
     private boolean lastDpadRight;
-    private double translationMultiplier = 0.35;
-    private double rotationMultiplier = 0.35;
+    private double translationMultiplier = SwerveTuning.teleopInitialTranslationMultiplier;
+    private double rotationMultiplier = SwerveTuning.teleopInitialRotationMultiplier;
 
     @Override
     public void runOpMode() {
+        // SwerveSubsystem 負責四顆 module、IMU、kinematics 和整體 drive 指令。
         SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
+
+        // Panels Graph / Telemetry：會把角度、PID error、輸出、電壓等資料送到瀏覽器。
+        SwerveDashboardTelemetry dashboardTelemetry = new SwerveDashboardTelemetry();
+
+        // SlewRateLimiter 讓搖桿輸入不要瞬間跳變，降低車子暴衝與 module 突然大轉角。
         SlewRateLimiter xLimiter = new SlewRateLimiter(
                 DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
         SlewRateLimiter yLimiter = new SlewRateLimiter(
@@ -40,6 +54,8 @@ public class SwerveTeleOp extends LinearOpMode {
         telemetry.addLine("Init: aligning modules to 0 deg when encoder reads are valid");
         telemetry.update();
 
+        // Init 階段：還沒按 Start 前，嘗試把四顆輪子溫和地對到 0 度。
+        // 如果 encoder 還沒有有效讀值，SwerveModule 內部會自動鎖住輸出為 0，避免亂動。
         while (!isStarted() && !isStopRequested()) {
             swerve.alignAllModulesToZero();
             swerve.periodic();
@@ -59,6 +75,7 @@ public class SwerveTeleOp extends LinearOpMode {
         int slowLoopCount = 0;
 
         while (opModeIsActive()) {
+            // 監控 loop time。Swerve 對更新頻率敏感，loop 太慢時 PID 會比較容易震盪。
             double loopMs = loopTimer.milliseconds();
             loopTimer.reset();
             if (loopMs > OIConstants.kLoopWarningMs) {
@@ -69,10 +86,12 @@ public class SwerveTeleOp extends LinearOpMode {
 
             handleButtons(swerve);
 
+            // FTC gamepad 推上通常是負值，所以前進軸要取負號，讓「推上 = 前進」。
             double xInput = SwerveMath.applyDeadband(-gamepad1.left_stick_y, OIConstants.kDeadband);
             double yInput = SwerveMath.applyDeadband(-gamepad1.left_stick_x, OIConstants.kDeadband);
             double rotInput = SwerveMath.applyDeadband(-gamepad1.right_stick_x, OIConstants.kDeadband);
 
+            // 搖桿值先經過倍率與加速度限制，再轉成真實速度單位。
             double xSpeed = xLimiter.calculate(xInput * translationMultiplier)
                     * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
             double ySpeed = yLimiter.calculate(yInput * translationMultiplier)
@@ -84,12 +103,15 @@ public class SwerveTeleOp extends LinearOpMode {
                     && Math.abs(ySpeed) < 0.001
                     && Math.abs(rotSpeed) < 0.001;
             if (sticksIdle && idleXLock) {
+                // X-Lock 模式：搖桿放開時輪子擺成 X 型，但 drive motor 保持 0。
                 swerve.setXLockPose();
                 swerve.stopDriveMotorsOnly();
             } else {
+                // 一般駕駛：把 x/y/旋轉速度交給 subsystem 做 swerve kinematics。
                 swerve.drive(xSpeed, ySpeed, rotSpeed, fieldOriented);
             }
 
+            // 每圈都刷新 encoder/fault 狀態，並送 telemetry。
             swerve.periodic();
 
             telemetry.addData("Mode", fieldOriented ? "Field" : "Robot");
@@ -98,10 +120,15 @@ public class SwerveTeleOp extends LinearOpMode {
             telemetry.addData("Speed Mult", "%.0f%%", translationMultiplier * 100.0);
             telemetry.addData("Turn Mult", "%.0f%%", rotationMultiplier * 100.0);
             telemetry.addData("Loop", "%.1f ms / %.1f Hz", loopMs, loopMs > 0.0 ? 1000.0 / loopMs : 0.0);
+            telemetry.addData("Panels", dashboardTelemetry.isAvailable()
+                    ? "available at robot-ip:8001" : "not detected; DS telemetry still active");
             if (slowLoopCount >= 3) {
                 telemetry.addLine("WARNING: loop period repeatedly exceeded target");
             }
             addModuleSummary(swerve);
+
+            // 送到 Panels Graph。Driver Station telemetry 仍然會正常顯示。
+            dashboardTelemetry.send(telemetry, swerve, loopMs, xSpeed, ySpeed, rotSpeed);
             telemetry.update();
         }
 
@@ -109,37 +136,46 @@ public class SwerveTeleOp extends LinearOpMode {
     }
 
     private void handleButtons(SwerveSubsystem swerve) {
+        // A：歸零 IMU heading，只影響 field-oriented 的方向基準。
         if (gamepad1.a && !lastA) {
             swerve.zeroHeading();
         }
         lastA = gamepad1.a;
 
+        // B：重新讀取 SharedPreferences 裡儲存的 forward offset。
+        // 下一筆電壓有效的 encoder 讀值會直接成為新的 anchor，不做 spike check。
         if (gamepad1.b && !lastB) {
             swerve.reloadCalibration();
         }
         lastB = gamepad1.b;
 
+        // Left bumper：切換 field-oriented / robot-oriented。
         if (gamepad1.left_bumper && !lastLeftBumper) {
             fieldOriented = !fieldOriented;
         }
         lastLeftBumper = gamepad1.left_bumper;
 
+        // Y：切換 idle X-lock。打開後搖桿放開會鎖成 X 型。
         if (gamepad1.y && !lastY) {
             idleXLock = !idleXLock;
         }
         lastY = gamepad1.y;
 
         if (gamepad1.dpad_up && !lastDpadUp) {
-            translationMultiplier = Math.min(1.0, translationMultiplier + 0.05);
+            translationMultiplier = Math.min(1.0,
+                    translationMultiplier + SwerveTuning.teleopTranslationMultiplierStep);
         }
         if (gamepad1.dpad_down && !lastDpadDown) {
-            translationMultiplier = Math.max(0.10, translationMultiplier - 0.05);
+            translationMultiplier = Math.max(SwerveTuning.teleopMinMultiplier,
+                    translationMultiplier - SwerveTuning.teleopTranslationMultiplierStep);
         }
         if (gamepad1.dpad_right && !lastDpadRight) {
-            rotationMultiplier = Math.min(1.0, rotationMultiplier + 0.05);
+            rotationMultiplier = Math.min(1.0,
+                    rotationMultiplier + SwerveTuning.teleopTranslationMultiplierStep);
         }
         if (gamepad1.dpad_left && !lastDpadLeft) {
-            rotationMultiplier = Math.max(0.10, rotationMultiplier - 0.05);
+            rotationMultiplier = Math.max(SwerveTuning.teleopMinMultiplier,
+                    rotationMultiplier - SwerveTuning.teleopTranslationMultiplierStep);
         }
         lastDpadUp = gamepad1.dpad_up;
         lastDpadDown = gamepad1.dpad_down;
@@ -155,6 +191,8 @@ public class SwerveTeleOp extends LinearOpMode {
     }
 
     private void addModuleTelemetry(SwerveModule module) {
+        // 每顆 module 的精簡狀態：
+        // cur/tgt/err 看轉向 PID，turn/drive 看輸出，V/bad 看 encoder 健康度。
         telemetry.addData(module.getModuleName(),
                 "%s cur %.1f tgt %.1f err %.1f turn %.2f drive %.2f V %.2f bad %d",
                 module.getModuleState(),

@@ -9,6 +9,8 @@ import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
 
 @TeleOp(name = "Swerve Gear Ratio 1 Verifier", group = "Swerve Diagnostics")
 public class SwerveGearRatioVerifier extends LinearOpMode {
+    // last 是上一圈讀到的 raw wheel angle。
+    // accum 是把每圈小角度變化累加起來，才能看到「手轉一整圈」是否接近 360 度。
     private double flLast;
     private double frLast;
     private double blLast;
@@ -21,6 +23,8 @@ public class SwerveGearRatioVerifier extends LinearOpMode {
 
     @Override
     public void runOpMode() {
+        // 用途：確認 Gear Ratio 1 假設是否真的成立。
+        // 手動轉 module 一整圈，如果 delta 不是約 360 度，就代表機構/encoder 比例不是 1:1。
         SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
         waitForStart();
         captureStarts(swerve);
@@ -28,10 +32,12 @@ public class SwerveGearRatioVerifier extends LinearOpMode {
         while (opModeIsActive()) {
             swerve.periodic();
             if (gamepad1.a && !lastA) {
+                // A：重新把目前角度當作 0，方便重新開始測某一顆 module。
                 captureStarts(swerve);
             }
             lastA = gamepad1.a;
 
+            // 每圈只加「最短角度差」，這樣跨 0/360 邊界時不會突然跳 360 度。
             flAccum += updateDelta(swerve.getFrontLeft(), flLast);
             frAccum += updateDelta(swerve.getFrontRight(), frLast);
             blAccum += updateDelta(swerve.getBackLeft(), blLast);
@@ -54,6 +60,7 @@ public class SwerveGearRatioVerifier extends LinearOpMode {
     }
 
     private void captureStarts(SwerveSubsystem swerve) {
+        // 重設四顆 module 的累積角度顯示。
         flLast = swerve.getFrontLeft().getRawWheelAngleRad();
         frLast = swerve.getFrontRight().getRawWheelAngleRad();
         blLast = swerve.getBackLeft().getRawWheelAngleRad();
@@ -65,6 +72,7 @@ public class SwerveGearRatioVerifier extends LinearOpMode {
     }
 
     private double updateDelta(SwerveModule module, double lastAngle) {
+        // 用 wrap-aware angle difference，避免 179 度到 -179 度被誤判成 358 度。
         return SwerveMath.angleDifferenceRad(module.getRawWheelAngleRad(), lastAngle);
     }
 

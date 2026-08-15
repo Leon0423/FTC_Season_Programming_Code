@@ -1,0 +1,88 @@
+# Gear Ratio 1 Swerve Testing Guide
+
+## Panels / Graph
+
+1. Deploy the robot code.
+2. Connect the computer to the robot Wi-Fi.
+3. Open `http://192.168.43.1:8001`.
+4. Run `Swerve TeleOp Gear Ratio 1` or `Swerve Encoder Reader`.
+5. In Panels Graph, select useful series:
+   - `FL.angle.currentDeg`, `FL.angle.targetDeg`, `FL.turn.errorDeg`, `FL.turn.output`
+   - Repeat for `FR`, `BL`, `BR`
+   - `*.encoder.voltage`
+   - `*.drive.output`, `*.drive.velocityMps`
+   - `*.state`, `*.samples.invalid`
+   - `loop.ms`, `loop.hz`, `imu.headingDeg`
+
+`SwerveTuning` is marked configurable for Panels. Start conservative and change one value at a time.
+
+## Step 1: Math And Encoder Sanity
+
+Run `Swerve Kinematics Self Test`.
+
+Check:
+- Forward: all module angles near `0 deg`, equal speed.
+- Strafe: all module angles near `+/-90 deg`, equal speed.
+- Rotate: wheel angles form a rotation pattern around the robot.
+- `angleDifferenceRad(-178, 178)` should show about `+4 deg`.
+- `angleDifferenceRad(178, -178)` should show about `-4 deg`.
+
+Then run `Swerve Encoder Reader`.
+
+Check:
+- Each module state becomes `OK`.
+- Voltage stays inside the expected 0 to 3.3V range.
+- Slowly crossing 0/360 degrees does not create FAULT.
+- No drive or turning output is commanded in this reader.
+
+## Step 2: Gear Ratio And Offset Calibration
+
+Run `Swerve Gear Ratio 1 Verifier`.
+
+Rotate one module by hand through one full physical steering revolution.
+
+Expected:
+- Displayed delta should be close to `+/-360 deg`.
+- If it is not close, stop and verify the mechanical gear ratio before driving.
+
+Run `Swerve Auto Set Offset`.
+
+Procedure:
+- Physically point all four wheels straight forward.
+- Press `A` once to save offsets.
+- Restart the OpMode.
+- Confirm calibrated angles are near `0 deg`.
+
+## Step 3: Turning PID
+
+Run `Swerve TeleOp Gear Ratio 1` with the robot lifted or drive wheels safely unloaded.
+
+Use Panels Graph:
+- Compare `*.angle.currentDeg` and `*.angle.targetDeg`.
+- Watch `*.turn.errorDeg` and `*.turn.output`.
+- Watch `*.state` and `*.samples.invalid`.
+
+Tune in `SwerveTuning`:
+- Increase `turnP` until the wheel reaches target quickly.
+- If it oscillates, reduce `turnP`.
+- Keep `turnI` at `0` at first.
+- Add small `turnD` only if there is overshoot after `turnP` feels close.
+- Keep `turnInitMaxOutput` conservative so init alignment is gentle.
+
+## Step 4: Driving Direction And Field-Oriented Control
+
+Keep speed multipliers low at first.
+
+Check:
+- Push left stick forward: robot moves forward.
+- Push left stick sideways: robot strafes sideways.
+- Push right stick X: robot rotates.
+- Press `A`: heading resets.
+- Press left bumper: toggles field-oriented / robot-oriented.
+- Press `B`: reloads saved offsets; the next voltage-valid sample becomes the new angle anchor without spike rejection.
+
+If motion is wrong:
+- If one wheel drives backward, change that module's drive reversal in `Constants`.
+- If one wheel turns the wrong way, change that module's CRServo reversal.
+- If angle increases opposite expected direction, change that module's analog encoder reversal.
+- If all field-oriented motion is rotated or mirrored, check IMU orientation constants first.

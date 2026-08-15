@@ -6,43 +6,61 @@ public final class Constants {
     private Constants() {
     }
 
+    // 單一 swerve module 會共用的物理量、PID、類比編碼器與安全保護設定。
+    // 比賽前大多數要調的數值，會先放在這裡作為預設值。
     public static final class ModuleConstants {
         private ModuleConstants() {
         }
 
-        public static final double kWheelDiameterMeters = 0.058;
+        // Drive encoder 換算：馬達 encoder ticks -> 輪子走過的公尺。
+        // kDriveGearRatio 代表「馬達轉一圈時，輪子轉幾圈」。
+        public static final double kWheelDiameterMeters = 0.058;  // 58mm
         public static final double kDriveGearRatio = 1.0 / 8.8;
         public static final double kDriveEncoderTicksPerMotorRev = 28.0;
         public static final double kDriveTicksToMeters =
                 (Math.PI * kWheelDiameterMeters * kDriveGearRatio) / kDriveEncoderTicksPerMotorRev;
 
-        public static final double kAnalogEncoderRangeVolts = 3.3;
-        public static final double kServoTurnsPerWheelTurn = 1.0;
+        // Axon 類比絕對編碼器通常用 0V~3.3V 對應 0~360 度。
+        // GearRatio_1 的核心假設是：編碼器一圈 = 轉向輪一圈。
+        public static final double kAnalogEncoderRangeVolts = 3.3;  // 0~3.3V 對應 0~360 度
+        public static final double kServoTurnsPerWheelTurn = 1.0;   // 齒輪比
 
+        // Turning PID 控制 CRServo。這一組是「角度位置控制」，跟 drive PID 分開。
         public static final double kTurnP = 1.0;
         public static final double kTurnI = 0.0;
         public static final double kTurnD = 0.0;
-        public static final double kTurnMaxOutput = 0.60;
-        public static final double kTurnInitMaxOutput = 0.25;
-        public static final double kTurnDeadbandRad = Math.toRadians(1.5);
-        public static final double kTurnIntegralMin = -0.25;
-        public static final double kTurnIntegralMax = 0.25;
 
+        // 一般駕駛與 init 對齊使用不同輸出上限，避免開機時模組大角度甩動。
+        public static final double kTurnMaxOutput = 0.60;      // TeleOp 轉向 PID 輸出上限
+        public static final double kTurnInitMaxOutput = 0.25;  // init 對齊時不需要太快，避免甩動。
+
+        // 角度誤差很小時不再輸出，減少 CRServo 在目標附近抖動。
+        public static final double kTurnDeadbandRad = Math.toRadians(1.5);  // 1.5 度
+
+        // anti-windup：如果之後把 kTurnI 調大，積分項不會無限制累積。
+        public static final double kTurnIntegralMin = -0.25;  // anti-windup
+        public static final double kTurnIntegralMax = 0.25;   // anti-windup
+
+        // v1 預設 drive 開迴路，先讓車能穩定動；速度 PID 可之後再打開調。
         public static final boolean kEnableDrivePID = false;
         public static final double kDriveP = 0.0;
         public static final double kDriveI = 0.0;
         public static final double kDriveD = 0.0;
 
-        public static final double kAnalogMinValidVolts = 0.02;
-        public static final double kAnalogMaxValidVolts = 3.28;
+        // 類比讀值安全檢查：先排除明顯不可能的電壓，再排除角度瞬間跳太大的 spike。
+        // spike 比較一定要用 wrap-aware angleDifferenceRad()，不能直接相減。
+        public static final double kAnalogMinValidVolts = 0.02;  // 0V~3.3V 對應 0~360 度，低於 0.02V 就不太可能是正常值。
+        public static final double kAnalogMaxValidVolts = kAnalogEncoderRangeVolts - 0.02;  // 高於 3.28V 就不太可能是正常值。
         public static final double kAnalogMaxDeltaRadPerLoop = Math.toRadians(45.0);
-        public static final int kAnalogInvalidSampleThreshold = 3;
+        public static final int kAnalogInvalidSampleThreshold = 3;  // 連續三次讀到不合理值就報錯，避免偶爾 spike 造成整台車停擺。
     }
 
+    // 整台車的硬體名稱、模組方向、底盤尺寸、TeleOp 最大速度與 IMU 安裝方向。
     public static final class DriveConstants {
         private DriveConstants() {
         }
 
+        // 這些字串必須跟 Robot Controller app 裡面的 Configuration 名稱完全一致。
         public static final String kFrontLeftDriveMotorName = "FL";
         public static final String kFrontRightDriveMotorName = "FR";
         public static final String kBackLeftDriveMotorName = "BL";
@@ -60,10 +78,11 @@ public final class Constants {
 
         public static final String kImuName = "imu";
 
+        // Drive motor、CRServo、analog encoder 各自獨立反向，調車時不要混在一起改。
         public static final boolean kFrontLeftDriveReversed = false;
-        public static final boolean kFrontRightDriveReversed = true;
+        public static final boolean kFrontRightDriveReversed = false;
         public static final boolean kBackLeftDriveReversed = false;
-        public static final boolean kBackRightDriveReversed = true;
+        public static final boolean kBackRightDriveReversed = false;
 
         public static final boolean kFrontLeftTurningServoReversed = false;
         public static final boolean kFrontRightTurningServoReversed = false;
@@ -75,36 +94,49 @@ public final class Constants {
         public static final boolean kBackLeftAnalogReversed = false;
         public static final boolean kBackRightAnalogReversed = false;
 
+        // SharedPreferences 沒有存過 offset 時才會用 fallback。
+        // 正式校正請跑 Swerve Auto Set Offset，不需要每次改程式重部署。
         public static final double kFrontLeftFallbackOffsetRad = 0.0;
         public static final double kFrontRightFallbackOffsetRad = 0.0;
         public static final double kBackLeftFallbackOffsetRad = 0.0;
         public static final double kBackRightFallbackOffsetRad = 0.0;
 
-        public static final double kTrackWidthMeters = 0.22;
-        public static final double kWheelBaseMeters = 0.22;
+        // 模組相對機器人中心的位置會影響「原地旋轉」時四輪目標角度。
+        public static final double kTrackWidthMeters = 0.22;  //TODO: 先假設 22cm，實際量測後再改。
+        public static final double kWheelBaseMeters = 0.22;   //TODO: 先假設 22cm，實際量測後再改。
 
-        public static final double kPhysicalMaxSpeedMetersPerSecond = 0.764;
-        public static final double kPhysicalMaxAngularSpeedRadiansPerSecond = 10.879;
+        //TODO TeleOp 使用的最大速度。先保守調低也可以，等方向都正確後再拉高。
+        public static final double kPhysicalMaxSpeedMetersPerSecond = 0.764;  // 0.764 m/s
+        public static final double kPhysicalMaxAngularSpeedRadiansPerSecond = 10.879;  // ! 10.879 rad/s = 623.5 deg/s
         public static final double kTeleDriveMaxSpeedMetersPerSecond = kPhysicalMaxSpeedMetersPerSecond;
         public static final double kTeleDriveMaxAngularSpeedRadiansPerSecond =
-                kPhysicalMaxAngularSpeedRadiansPerSecond;
+                kPhysicalMaxAngularSpeedRadiansPerSecond / 4; // ! 先保守調低，等方向都正確後再拉高。
+
+        // TODO: 先保守調低，等方向都正確後再拉高。
+        // TeleOp 使用的最大加速度。這個值會影響「原地旋轉」時四輪目標角度的計算。
         public static final double kTeleDriveMaxAccelerationUnitsPerSecond = 3.0;
         public static final double kTeleDriveMaxAngularAccelerationUnitsPerSecond = 3.0;
 
+        //TODO: Control Hub 安裝方向。如果 field-oriented 方向怪怪的，第一個要檢查這裡。
         public static final RevHubOrientationOnRobot.LogoFacingDirection kImuLogoFacingDirection =
                 RevHubOrientationOnRobot.LogoFacingDirection.UP;
         public static final RevHubOrientationOnRobot.UsbFacingDirection kImuUsbFacingDirection =
                 RevHubOrientationOnRobot.UsbFacingDirection.FORWARD;
     }
 
+    // Driver station 操作相關設定。
     public static final class OIConstants {
         private OIConstants() {
         }
 
-        public static final double kDeadband = 0.06;
+        // 搖桿死區：手放開時微小雜訊不會讓車慢慢漂。
+        public static final double kDeadband = 0.08;
+        // loop 超過這個時間就提醒，因為 swerve 轉向閉迴路很吃更新頻率。
         public static final double kLoopWarningMs = 40.0;
     }
 
+    // Forward offset 存在 Android SharedPreferences。
+    // 用意是：場上跑一次 offset 校正後重開 OpMode 仍保留，不用重編譯。
     public static final class CalibrationConstants {
         private CalibrationConstants() {
         }
