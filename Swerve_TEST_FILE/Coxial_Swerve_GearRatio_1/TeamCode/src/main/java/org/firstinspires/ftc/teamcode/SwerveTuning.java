@@ -10,6 +10,8 @@ public final class SwerveTuning {
     // 這個 class 會出現在 Panels 的 Configurable 頁面。
     // 調 PID 時改這裡的數值，程式每個 loop 會讀最新值，不需要重新部署。
 
+    // ===== Turning PID =====
+
     // Turning PID：控制 CRServo 轉到目標輪角。先從 P 開始調，I/D 初期通常維持 0。
     public static double turnP = Constants.ModuleConstants.kTurnP;
     public static double turnI = Constants.ModuleConstants.kTurnI;
@@ -24,11 +26,15 @@ public final class SwerveTuning {
     public static double turnIntegralMin = Constants.ModuleConstants.kTurnIntegralMin;
     public static double turnIntegralMax = Constants.ModuleConstants.kTurnIntegralMax;
 
+    // ===== Drive PID =====
+
     // Drive PID 先關閉。等輪角、方向、offset 都確認後，再考慮速度閉迴路。
     public static boolean enableDrivePID = Constants.ModuleConstants.kEnableDrivePID;
     public static double driveP = Constants.ModuleConstants.kDriveP;
     public static double driveI = Constants.ModuleConstants.kDriveI;
     public static double driveD = Constants.ModuleConstants.kDriveD;
+
+    // ===== TeleOp 速度倍率 =====
 
     // TeleOp 速度倍率。測試初期請低速，確認沒有輪子方向錯誤再逐步加大。
     public static double teleopTranslationMultiplierStep = 0.05;

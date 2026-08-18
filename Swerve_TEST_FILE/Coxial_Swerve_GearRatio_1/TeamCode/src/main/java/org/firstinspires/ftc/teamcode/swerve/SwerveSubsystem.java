@@ -14,19 +14,22 @@ import org.firstinspires.ftc.teamcode.swerveutil.SwerveModuleState;
 import org.firstinspires.ftc.teamcode.swerveutil.Translation2d;
 
 public class SwerveSubsystem {
+    // ===== Module 與感測器狀態 =====
     // 四顆 module 的順序固定為 FL、FR、BL、BR。
     // 這個順序必須和 kinematics 輸出的 moduleStates 順序完全一致。
     private final SwerveModule frontLeft;
     private final SwerveModule frontRight;
     private final SwerveModule backLeft;
     private final SwerveModule backRight;
+    private final SwerveModule[] modules;
     private final SwerveDriveKinematics kinematics;
     private final IMU imu;
     private double headingOffsetDeg;
 
     public SwerveSubsystem(HardwareMap hardwareMap) {
+        // ===== Module 初始化 =====
         // 建立四顆 module：每顆 module 都有 drive motor、turning CRServo、absolute encoder。
-        frontLeft = new SwerveModule(
+        frontLeft = createModule(
                 hardwareMap,
                 "FL",
                 DriveConstants.kFrontLeftDriveMotorName,
@@ -37,7 +40,7 @@ public class SwerveSubsystem {
                 DriveConstants.kFrontLeftAnalogReversed,
                 DriveConstants.kFrontLeftFallbackOffsetRad,
                 CalibrationConstants.kFrontLeftOffsetKey);
-        frontRight = new SwerveModule(
+        frontRight = createModule(
                 hardwareMap,
                 "FR",
                 DriveConstants.kFrontRightDriveMotorName,
@@ -48,7 +51,7 @@ public class SwerveSubsystem {
                 DriveConstants.kFrontRightAnalogReversed,
                 DriveConstants.kFrontRightFallbackOffsetRad,
                 CalibrationConstants.kFrontRightOffsetKey);
-        backLeft = new SwerveModule(
+        backLeft = createModule(
                 hardwareMap,
                 "BL",
                 DriveConstants.kBackLeftDriveMotorName,
@@ -59,7 +62,7 @@ public class SwerveSubsystem {
                 DriveConstants.kBackLeftAnalogReversed,
                 DriveConstants.kBackLeftFallbackOffsetRad,
                 CalibrationConstants.kBackLeftOffsetKey);
-        backRight = new SwerveModule(
+        backRight = createModule(
                 hardwareMap,
                 "BR",
                 DriveConstants.kBackRightDriveMotorName,
@@ -71,6 +74,10 @@ public class SwerveSubsystem {
                 DriveConstants.kBackRightFallbackOffsetRad,
                 CalibrationConstants.kBackRightOffsetKey);
 
+        // 迴圈化呼叫時維持原本手寫順序：frontLeft、frontRight、backLeft、backRight。
+        modules = new SwerveModule[] {frontLeft, frontRight, backLeft, backRight};
+
+        // ===== Kinematics 初始化 =====
         // module 位置以機器人中心為原點：
         // +X = 前方，+Y = 左方。這會影響純旋轉時四顆輪子的目標角度。
         kinematics = new SwerveDriveKinematics(
@@ -83,6 +90,7 @@ public class SwerveSubsystem {
                 new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,
                         -DriveConstants.kTrackWidthMeters / 2.0));
 
+        // ===== IMU 初始化 =====
         // Control Hub 內建 IMU。Logo/USB 方向要符合機器人實際安裝方向。
         imu = hardwareMap.get(IMU.class, DriveConstants.kImuName);
         imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
@@ -90,13 +98,14 @@ public class SwerveSubsystem {
                 DriveConstants.kImuUsbFacingDirection)));
     }
 
+    // ===== 每圈更新與 heading =====
+
     public void periodic() {
         // 每圈刷新四顆 module 的 absolute encoder 與 fault 狀態。
         // 這裡不直接下達 drive 指令，只更新感測器狀態。
-        frontLeft.refreshAngle();
-        frontRight.refreshAngle();
-        backLeft.refreshAngle();
-        backRight.refreshAngle();
+        for (SwerveModule module : modules) {
+            module.refreshAngle();
+        }
     }
 
     public void zeroHeading() {
@@ -113,6 +122,8 @@ public class SwerveSubsystem {
     public Rotation2d getRotation2d() {
         return Rotation2d.fromDegrees(getHeading());
     }
+
+    // ===== Drive 指令 =====
 
     public void drive(double xSpeedMetersPerSecond, double ySpeedMetersPerSecond,
                       double rotationRadiansPerSecond, boolean fieldOriented) {
@@ -132,18 +143,16 @@ public class SwerveSubsystem {
         // 如果某顆輪子的目標速度超過物理最大速度，整組等比例縮小。
         SwerveDriveKinematics.normalizeWheelSpeeds(
                 states, DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
-        frontLeft.setDesiredState(states[0]);
-        frontRight.setDesiredState(states[1]);
-        backLeft.setDesiredState(states[2]);
-        backRight.setDesiredState(states[3]);
+        for (int i = 0; i < modules.length; i++) {
+            modules[i].setDesiredState(states[i]);
+        }
     }
 
     public void alignAllModulesToZero() {
         // Init 使用：四顆輪子只做轉向對 0 度，drive motor 不出力。
-        frontLeft.alignToZeroForInit();
-        frontRight.alignToZeroForInit();
-        backLeft.alignToZeroForInit();
-        backRight.alignToZeroForInit();
+        for (SwerveModule module : modules) {
+            module.alignToZeroForInit();
+        }
     }
 
     public void setXLockPose() {
@@ -154,27 +163,28 @@ public class SwerveSubsystem {
         backRight.alignTurningOnly(Math.toRadians(45.0), false);
     }
 
+    // ===== 安全停機與校正 =====
+
     public void stopModules() {
-        frontLeft.stop();
-        frontRight.stop();
-        backLeft.stop();
-        backRight.stop();
+        for (SwerveModule module : modules) {
+            module.stop();
+        }
     }
 
     public void stopDriveMotorsOnly() {
-        frontLeft.stopDriveOnly();
-        frontRight.stopDriveOnly();
-        backLeft.stopDriveOnly();
-        backRight.stopDriveOnly();
+        for (SwerveModule module : modules) {
+            module.stopDriveOnly();
+        }
     }
 
     public void reloadCalibration() {
         // 重新讀 SharedPreferences 裡的 offset。通常對應 TeleOp 的 B 鍵。
-        frontLeft.reloadCalibration();
-        frontRight.reloadCalibration();
-        backLeft.reloadCalibration();
-        backRight.reloadCalibration();
+        for (SwerveModule module : modules) {
+            module.reloadCalibration();
+        }
     }
+
+    // ===== Public accessors =====
 
     public SwerveModule getFrontLeft() {
         return frontLeft;
@@ -194,5 +204,28 @@ public class SwerveSubsystem {
 
     public SwerveDriveKinematics getKinematics() {
         return kinematics;
+    }
+
+    private SwerveModule createModule(HardwareMap hardwareMap,
+                                      String moduleName,
+                                      String driveMotorName,
+                                      String turningServoName,
+                                      String absoluteEncoderName,
+                                      boolean driveReversed,
+                                      boolean turningServoReversed,
+                                      boolean analogReversed,
+                                      double fallbackOffsetRad,
+                                      String offsetPreferenceKey) {
+        return new SwerveModule(
+                hardwareMap,
+                moduleName,
+                driveMotorName,
+                turningServoName,
+                absoluteEncoderName,
+                driveReversed,
+                turningServoReversed,
+                analogReversed,
+                fallbackOffsetRad,
+                offsetPreferenceKey);
     }
 }

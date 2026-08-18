@@ -12,6 +12,8 @@ public final class Constants {
         private ModuleConstants() {
         }
 
+        // ===== Drive encoder 換算 =====
+
         // Drive encoder 換算：馬達 encoder ticks -> 輪子走過的公尺。
         // kDriveGearRatio 代表「馬達轉一圈時，輪子轉幾圈」。
         public static final double kWheelDiameterMeters = 0.058;  // 58mm
@@ -24,6 +26,8 @@ public final class Constants {
         // GearRatio_1 的核心假設是：編碼器一圈 = 轉向輪一圈。
         public static final double kAnalogEncoderRangeVolts = 3.3;  // 0~3.3V 對應 0~360 度
         public static final double kServoTurnsPerWheelTurn = 1.0;   // 齒輪比
+
+        // ===== Turning PID =====
 
         // Turning PID 控制 CRServo。這一組是「角度位置控制」，跟 drive PID 分開。
         public static final double kTurnP = 1.0;
@@ -41,11 +45,15 @@ public final class Constants {
         public static final double kTurnIntegralMin = -0.25;  // anti-windup
         public static final double kTurnIntegralMax = 0.25;   // anti-windup
 
+        // ===== Drive PID =====
+
         // v1 預設 drive 開迴路，先讓車能穩定動；速度 PID 可之後再打開調。
         public static final boolean kEnableDrivePID = false;
         public static final double kDriveP = 0.0;
         public static final double kDriveI = 0.0;
         public static final double kDriveD = 0.0;
+
+        // ===== Analog encoder 安全檢查 =====
 
         // 類比讀值安全檢查：先排除明顯不可能的電壓，再排除角度瞬間跳太大的 spike。
         // spike 比較一定要用 wrap-aware angleDifferenceRad()，不能直接相減。
@@ -59,6 +67,8 @@ public final class Constants {
     public static final class DriveConstants {
         private DriveConstants() {
         }
+
+        // ===== Hardware map 名稱 =====
 
         // 這些字串必須跟 Robot Controller app 裡面的 Configuration 名稱完全一致。
         public static final String kFrontLeftDriveMotorName = "FL";
@@ -78,6 +88,8 @@ public final class Constants {
 
         public static final String kImuName = "imu";
 
+        // ===== 硬體反向設定 =====
+
         // Drive motor、CRServo、analog encoder 各自獨立反向，調車時不要混在一起改。
         public static final boolean kFrontLeftDriveReversed = false;
         public static final boolean kFrontRightDriveReversed = false;
@@ -94,6 +106,8 @@ public final class Constants {
         public static final boolean kBackLeftAnalogReversed = false;
         public static final boolean kBackRightAnalogReversed = false;
 
+        // ===== Offset fallback =====
+
         // SharedPreferences 沒有存過 offset 時才會用 fallback。
         // 正式校正請跑 Swerve Auto Set Offset，不需要每次改程式重部署。
         public static final double kFrontLeftFallbackOffsetRad = 0.0;
@@ -101,9 +115,13 @@ public final class Constants {
         public static final double kBackLeftFallbackOffsetRad = 0.0;
         public static final double kBackRightFallbackOffsetRad = 0.0;
 
+        // ===== 底盤尺寸 =====
+
         // 模組相對機器人中心的位置會影響「原地旋轉」時四輪目標角度。
         public static final double kTrackWidthMeters = 0.22;  //TODO: 先假設 22cm，實際量測後再改。
         public static final double kWheelBaseMeters = 0.22;   //TODO: 先假設 22cm，實際量測後再改。
+
+        // ===== TeleOp 速度與加速度 =====
 
         //TODO TeleOp 使用的最大速度。先保守調低也可以，等方向都正確後再拉高。
         public static final double kPhysicalMaxSpeedMetersPerSecond = 0.764;  // 0.764 m/s
@@ -116,6 +134,8 @@ public final class Constants {
         // TeleOp 使用的最大加速度。這個值會影響「原地旋轉」時四輪目標角度的計算。
         public static final double kTeleDriveMaxAccelerationUnitsPerSecond = 3.0;
         public static final double kTeleDriveMaxAngularAccelerationUnitsPerSecond = 3.0;
+
+        // ===== IMU 安裝方向 =====
 
         //TODO: Control Hub 安裝方向。如果 field-oriented 方向怪怪的，第一個要檢查這裡。
         public static final RevHubOrientationOnRobot.LogoFacingDirection kImuLogoFacingDirection =

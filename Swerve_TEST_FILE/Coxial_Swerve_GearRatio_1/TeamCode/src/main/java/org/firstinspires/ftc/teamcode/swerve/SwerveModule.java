@@ -20,6 +20,8 @@ import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
 import org.firstinspires.ftc.teamcode.swerveutil.SwerveModuleState;
 
 public class SwerveModule {
+    // ===== Module fault state =====
+
     // WAITING：還沒有任何一次有效 encoder 讀值，因此 drive/turn 都不允許輸出。
     // OK：encoder 讀值有效，可以正常轉向與驅動。
     // FAULT：曾經正常，但後來連續讀到無效 encoder；drive/turn 都會被鎖 0。
@@ -29,16 +31,26 @@ public class SwerveModule {
         FAULT
     }
 
+    // ===== Hardware references =====
+
     private final String moduleName;
     private final DcMotorEx driveMotor;
     private final CRServo turningServo;
     private final AnalogInput absoluteEncoder;
+
+    // ===== Calibration / configuration =====
+
     private final boolean analogReversed;
     private final double fallbackOffsetRad;
     private final String offsetPreferenceKey;
     private final SharedPreferences offsetPreferences;
+
+    // ===== Controllers =====
+
     private final SimplePidController turningPid;
     private final SimplePidController drivePid;
+
+    // ===== Encoder health and angle state =====
 
     // savedForwardOffsetRad 是「機械輪子直走時，absolute encoder 讀到的角度」。
     // 這個值存在 SharedPreferences，所以重新開機後仍然保留。
@@ -46,16 +58,19 @@ public class SwerveModule {
     private double savedForwardOffsetRad;
     private double lastValidAngleRad;
     private double currentAngleRad;
-    private double targetAngleRad;
-    private double targetSpeedMps;
-    private double turningErrorRad;
-    private double turningOutput;
-    private double driveOutput;
     private double lastVoltage;
     private int invalidSampleCount;
     private int validRecoveryCount;
     private boolean hasAcceptedAngle;
     private boolean angleAnchorStale;
+
+    // ===== Command / output state =====
+
+    private double targetAngleRad;
+    private double targetSpeedMps;
+    private double turningErrorRad;
+    private double turningOutput;
+    private double driveOutput;
 
     public SwerveModule(HardwareMap hardwareMap,
                         String moduleName,
@@ -106,6 +121,8 @@ public class SwerveModule {
 
         forceOutputsZero();
     }
+
+    // ===== Encoder refresh and calibration =====
 
     public boolean refreshAngle() {
         // 這個函式只負責讀 encoder、驗證讀值、更新目前角度與 fault state。
@@ -178,6 +195,8 @@ public class SwerveModule {
         refreshAngle();
     }
 
+    // ===== Module command methods =====
+
     public void setDesiredState(SwerveModuleState desiredState) {
         setDesiredState(desiredState, false);
     }
@@ -239,6 +258,8 @@ public class SwerveModule {
         driveOutput = 0.0;
         driveMotor.setPower(0.0);
     }
+
+    // ===== Public state accessors =====
 
     public SwerveModuleState getState() {
         // 回報目前 module 狀態，供 telemetry 或未來 odometry 使用。
@@ -304,6 +325,8 @@ public class SwerveModule {
         return invalidSampleCount;
     }
 
+    // ===== Angle conversion helpers =====
+
     private double loadSavedForwardOffset() {
         return offsetPreferences.getFloat(offsetPreferenceKey, (float) fallbackOffsetRad);
     }
@@ -325,6 +348,8 @@ public class SwerveModule {
         // 這樣「機械直走方向」會被定義成 0 度。
         return SwerveMath.normalizeRadians(voltageToRawWheelAngleRad(voltage) - savedForwardOffsetRad);
     }
+
+    // ===== Encoder fault / recovery state machine =====
 
     private void acceptAngleWithoutSpikeCheck(double newAngle) {
         // 用於第一次讀值、FAULT 復原第一筆、reloadCalibration 後第一筆。
@@ -396,6 +421,8 @@ public class SwerveModule {
         turningPid.reset();
         drivePid.reset();
     }
+
+    // ===== Motor output helpers =====
 
     private void updateTurningOutput(double maxOutput) {
         // 每圈重新讀 SwerveTuning，讓 Panels 上改 PID 後可以即時生效。

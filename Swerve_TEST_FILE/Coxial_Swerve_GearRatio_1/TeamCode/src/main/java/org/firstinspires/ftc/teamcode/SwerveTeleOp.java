@@ -12,8 +12,11 @@ import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.swerveutil.SlewRateLimiter;
 import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
 
-@TeleOp(name = "Swerve TeleOp Gear Ratio 1", group = "Swerve")
+@TeleOp(name = "Swerve TeleOp", group = "Swerve")
 public class SwerveTeleOp extends LinearOpMode {
+    private static final double kIdleSpeedThreshold = 0.001;
+
+    // ===== Driver mode 狀態 =====
     // fieldOriented = true：搖桿方向以場地為基準。
     // fieldOriented = false：搖桿方向以機器人車頭為基準。
     private boolean fieldOriented = true;
@@ -34,21 +37,21 @@ public class SwerveTeleOp extends LinearOpMode {
     private double translationMultiplier = SwerveTuning.teleopInitialTranslationMultiplier;
     private double rotationMultiplier = SwerveTuning.teleopInitialRotationMultiplier;
 
+    // SlewRateLimiter 內部會記住上一圈輸出，所以必須跨 loop 存活，不能每圈重建。
+    private SlewRateLimiter xLimiter;
+    private SlewRateLimiter yLimiter;
+    private SlewRateLimiter rotLimiter;
+
     @Override
     public void runOpMode() {
+        // ===== 硬體與 telemetry 初始化 =====
         // SwerveSubsystem 負責四顆 module、IMU、kinematics 和整體 drive 指令。
         SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
 
         // Panels Graph / Telemetry：會把角度、PID error、輸出、電壓等資料送到瀏覽器。
         SwerveDashboardTelemetry dashboardTelemetry = new SwerveDashboardTelemetry();
 
-        // SlewRateLimiter 讓搖桿輸入不要瞬間跳變，降低車子暴衝與 module 突然大轉角。
-        SlewRateLimiter xLimiter = new SlewRateLimiter(
-                DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
-        SlewRateLimiter yLimiter = new SlewRateLimiter(
-                DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
-        SlewRateLimiter rotLimiter = new SlewRateLimiter(
-                DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
+        initializeInputLimiters();
 
         telemetry.addLine("Swerve initialized");
         telemetry.addLine("Init: aligning modules to 0 deg when encoder reads are valid");
@@ -75,6 +78,7 @@ public class SwerveTeleOp extends LinearOpMode {
         int slowLoopCount = 0;
 
         while (opModeIsActive()) {
+            // ===== Loop time 監控 =====
             // 監控 loop time。Swerve 對更新頻率敏感，loop 太慢時 PID 會比較容易震盪。
             double loopMs = loopTimer.milliseconds();
             loopTimer.reset();
@@ -86,49 +90,21 @@ public class SwerveTeleOp extends LinearOpMode {
 
             handleButtons(swerve);
 
-            // FTC gamepad 推上通常是負值，所以前進軸要取負號，讓「推上 = 前進」。
-            double xInput = SwerveMath.applyDeadband(-gamepad1.left_stick_y, OIConstants.kDeadband);
-            double yInput = SwerveMath.applyDeadband(-gamepad1.left_stick_x, OIConstants.kDeadband);
-            double rotInput = SwerveMath.applyDeadband(-gamepad1.right_stick_x, OIConstants.kDeadband);
-
-            // 搖桿值先經過倍率與加速度限制，再轉成真實速度單位。
-            double xSpeed = xLimiter.calculate(xInput * translationMultiplier)
-                    * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
-            double ySpeed = yLimiter.calculate(yInput * translationMultiplier)
-                    * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
-            double rotSpeed = rotLimiter.calculate(rotInput * rotationMultiplier)
-                    * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
-
-            boolean sticksIdle = Math.abs(xSpeed) < 0.001
-                    && Math.abs(ySpeed) < 0.001
-                    && Math.abs(rotSpeed) < 0.001;
-            if (sticksIdle && idleXLock) {
-                // X-Lock 模式：搖桿放開時輪子擺成 X 型，但 drive motor 保持 0。
-                swerve.setXLockPose();
-                swerve.stopDriveMotorsOnly();
-            } else {
-                // 一般駕駛：把 x/y/旋轉速度交給 subsystem 做 swerve kinematics。
-                swerve.drive(xSpeed, ySpeed, rotSpeed, fieldOriented);
-            }
+            // ===== 駕駛輸入與底盤控制 =====
+            DriveCommand command = readDriveCommand();
+            applyDriveCommand(swerve, command);
 
             // 每圈都刷新 encoder/fault 狀態，並送 telemetry。
             swerve.periodic();
 
-            telemetry.addData("Mode", fieldOriented ? "Field" : "Robot");
-            telemetry.addData("Idle X Lock", idleXLock);
-            telemetry.addData("Heading deg", "%.1f", swerve.getHeading());
-            telemetry.addData("Speed Mult", "%.0f%%", translationMultiplier * 100.0);
-            telemetry.addData("Turn Mult", "%.0f%%", rotationMultiplier * 100.0);
-            telemetry.addData("Loop", "%.1f ms / %.1f Hz", loopMs, loopMs > 0.0 ? 1000.0 / loopMs : 0.0);
-            telemetry.addData("Panels", dashboardTelemetry.isAvailable()
-                    ? "available at robot-ip:8001" : "not detected; DS telemetry still active");
-            if (slowLoopCount >= 3) {
-                telemetry.addLine("WARNING: loop period repeatedly exceeded target");
-            }
-            addModuleSummary(swerve);
+            // ===== Driver Station / Panels telemetry =====
+            addDriverTelemetry(swerve, dashboardTelemetry, loopMs, slowLoopCount);
 
             // 送到 Panels Graph。Driver Station telemetry 仍然會正常顯示。
-            dashboardTelemetry.send(telemetry, swerve, loopMs, xSpeed, ySpeed, rotSpeed);
+            dashboardTelemetry.send(telemetry, swerve, loopMs,
+                    command.xSpeedMetersPerSecond,
+                    command.ySpeedMetersPerSecond,
+                    command.rotationRadiansPerSecond);
             telemetry.update();
         }
 
@@ -136,6 +112,7 @@ public class SwerveTeleOp extends LinearOpMode {
     }
 
     private void handleButtons(SwerveSubsystem swerve) {
+        // ===== 按鍵 edge-trigger 處理 =====
         // A：歸零 IMU heading，只影響 field-oriented 的方向基準。
         if (gamepad1.a && !lastA) {
             swerve.zeroHeading();
@@ -183,6 +160,64 @@ public class SwerveTeleOp extends LinearOpMode {
         lastDpadRight = gamepad1.dpad_right;
     }
 
+    private void initializeInputLimiters() {
+        // SlewRateLimiter 讓搖桿輸入不要瞬間跳變，降低車子暴衝與 module 突然大轉角。
+        xLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+        yLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+        rotLimiter = new SlewRateLimiter(
+                DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
+    }
+
+    private DriveCommand readDriveCommand() {
+        // FTC gamepad 推上通常是負值，所以前進軸要取負號，讓「推上 = 前進」。
+        double xInput = SwerveMath.applyDeadband(-gamepad1.left_stick_y, OIConstants.kDeadband);
+        double yInput = SwerveMath.applyDeadband(gamepad1.left_stick_x, OIConstants.kDeadband);
+        double rotInput = SwerveMath.applyDeadband(gamepad1.right_stick_x, OIConstants.kDeadband);
+
+        // 搖桿值先經過倍率與加速度限制，再轉成真實速度單位。
+        double xSpeed = xLimiter.calculate(xInput * translationMultiplier)
+                * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
+        double ySpeed = yLimiter.calculate(yInput * translationMultiplier)
+                * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
+        double rotSpeed = rotLimiter.calculate(rotInput * rotationMultiplier)
+                * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
+
+        return new DriveCommand(xSpeed, ySpeed, rotSpeed);
+    }
+
+    private void applyDriveCommand(SwerveSubsystem swerve, DriveCommand command) {
+        if (command.isIdle() && idleXLock) {
+            // X-Lock 模式：搖桿放開時輪子擺成 X 型，但 drive motor 保持 0。
+            swerve.setXLockPose();
+            swerve.stopDriveMotorsOnly();
+        } else {
+            // 一般駕駛：把 x/y/旋轉速度交給 subsystem 做 swerve kinematics。
+            swerve.drive(command.xSpeedMetersPerSecond,
+                    command.ySpeedMetersPerSecond,
+                    command.rotationRadiansPerSecond,
+                    fieldOriented);
+        }
+    }
+
+    private void addDriverTelemetry(SwerveSubsystem swerve,
+                                    SwerveDashboardTelemetry dashboardTelemetry,
+                                    double loopMs,
+                                    int slowLoopCount) {
+        telemetry.addData("Mode", fieldOriented ? "Field" : "Robot");
+        telemetry.addData("Idle X Lock", idleXLock);
+        telemetry.addData("Heading deg", "%.1f", swerve.getHeading());
+        telemetry.addData("Speed Mult", "%.0f%%", translationMultiplier * 100.0);
+        telemetry.addData("Turn Mult", "%.0f%%", rotationMultiplier * 100.0);
+        telemetry.addData("Loop", "%.1f ms / %.1f Hz",
+                loopMs, loopMs > 0.0 ? 1000.0 / loopMs : 0.0);
+        telemetry.addData("Panels", dashboardTelemetry.isAvailable()
+                ? "available at robot-ip:8001" : "not detected; DS telemetry still active");
+        if (slowLoopCount >= 3) {
+            telemetry.addLine("WARNING: loop period repeatedly exceeded target");
+        }
+        addModuleSummary(swerve);
+    }
+
     private void addModuleSummary(SwerveSubsystem swerve) {
         addModuleTelemetry(swerve.getFrontLeft());
         addModuleTelemetry(swerve.getFrontRight());
@@ -203,5 +238,25 @@ public class SwerveTeleOp extends LinearOpMode {
                 module.getDriveOutput(),
                 module.getLastVoltage(),
                 module.getInvalidSampleCount());
+    }
+
+    private static class DriveCommand {
+        final double xSpeedMetersPerSecond;
+        final double ySpeedMetersPerSecond;
+        final double rotationRadiansPerSecond;
+
+        DriveCommand(double xSpeedMetersPerSecond,
+                     double ySpeedMetersPerSecond,
+                     double rotationRadiansPerSecond) {
+            this.xSpeedMetersPerSecond = xSpeedMetersPerSecond;
+            this.ySpeedMetersPerSecond = ySpeedMetersPerSecond;
+            this.rotationRadiansPerSecond = rotationRadiansPerSecond;
+        }
+
+        boolean isIdle() {
+            return Math.abs(xSpeedMetersPerSecond) < kIdleSpeedThreshold
+                    && Math.abs(ySpeedMetersPerSecond) < kIdleSpeedThreshold
+                    && Math.abs(rotationRadiansPerSecond) < kIdleSpeedThreshold;
+        }
     }
 }
