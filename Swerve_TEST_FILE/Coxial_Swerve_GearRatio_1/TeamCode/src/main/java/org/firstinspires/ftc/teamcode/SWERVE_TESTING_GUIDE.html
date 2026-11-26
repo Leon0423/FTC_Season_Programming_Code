@@ -122,7 +122,7 @@
         <li>Deploy robot code 到 Control Hub。</li>
         <li>電腦連到 robot Wi-Fi。</li>
         <li>瀏覽器開啟 <code>http://192.168.43.1:8001</code>。</li>
-        <li>執行 <code>Swerve TeleOp Gear Ratio 1</code> 或 <code>Swerve Encoder Reader</code>。</li>
+        <li>執行 <code>Swerve_TeleOp</code> 或 <code>Swerve Encoder Reader</code>。</li>
         <li>在 Panels Graph 裡選擇要看的數據 series。</li>
       </ol>
       <table>
@@ -314,7 +314,7 @@
             <li>Push right stick X: robot rotates。</li>
             <li>Press <code>A</code>: heading resets。</li>
             <li>Press left bumper: toggles field-oriented / robot-oriented。</li>
-            <li>Press <code>B</code>: reloads saved offsets; next voltage-valid sample becomes the new angle anchor without spike rejection。</li>
+            <li>Stop the drive, then press <code>B</code>: reloads saved offsets; next voltage-valid sample becomes the new angle anchor without spike rejection。Pressing <code>B</code> while moving is ignored。</li>
           </ul>
         </div>
         <div class="card warn">

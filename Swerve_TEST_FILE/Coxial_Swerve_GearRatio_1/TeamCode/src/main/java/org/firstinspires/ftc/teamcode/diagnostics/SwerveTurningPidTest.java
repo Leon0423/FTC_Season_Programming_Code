@@ -48,8 +48,10 @@ public class SwerveTurningPidTest extends LinearOpMode {
             loopTimer.reset();
 
             handleButtons();
-            commandSelectedModules(swerve);
+            // Refresh once before issuing turning commands. Module accessors
+            // used by telemetry return this cached sample.
             swerve.periodic();
+            commandSelectedModules(swerve);
             swerve.stopDriveMotorsOnly();
 
             telemetry.addData("Selection", selection);

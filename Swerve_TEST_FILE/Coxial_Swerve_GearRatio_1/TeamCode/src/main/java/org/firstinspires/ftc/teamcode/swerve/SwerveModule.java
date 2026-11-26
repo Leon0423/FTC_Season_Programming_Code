@@ -58,6 +58,7 @@ public class SwerveModule {
     private double savedForwardOffsetRad;
     private double lastValidAngleRad;
     private double currentAngleRad;
+    private double lastRawWheelAngleRad;
     private double lastVoltage;
     private int invalidSampleCount;
     private int validRecoveryCount;
@@ -132,6 +133,10 @@ public class SwerveModule {
         try {
             voltage = absoluteEncoder.getVoltage();
             lastVoltage = voltage;
+            if (!Double.isFinite(voltage)) {
+                rejectInvalidSample();
+                return false;
+            }
             // 電壓超出合理範圍，通常代表接線/類比讀值異常。
             if (voltage < ModuleConstants.kAnalogMinValidVolts
                     || voltage > ModuleConstants.kAnalogMaxValidVolts) {
@@ -174,9 +179,17 @@ public class SwerveModule {
     public void saveCurrentPositionAsForward() {
         // 校正用：把「目前物理輪角」存成直走方向 offset。
         // 使用前必須先把四顆輪子手動對正直走。
-        double voltage = absoluteEncoder.getVoltage();
-        if (voltage < ModuleConstants.kAnalogMinValidVolts
+        double voltage;
+        try {
+            voltage = absoluteEncoder.getVoltage();
+        } catch (RuntimeException e) {
+            rejectInvalidSample();
+            return;
+        }
+        if (!Double.isFinite(voltage)
+                || voltage < ModuleConstants.kAnalogMinValidVolts
                 || voltage > ModuleConstants.kAnalogMaxValidVolts) {
+            rejectInvalidSample();
             return;
         }
         double rawWheelAngle = voltageToRawWheelAngleRad(voltage);
@@ -202,7 +215,9 @@ public class SwerveModule {
     }
 
     public void setDesiredState(SwerveModuleState desiredState, boolean initMode) {
-        refreshAngle();
+        // The owning subsystem refreshes all modules once before issuing a
+        // command. Do not read the encoder again here: repeated reads would
+        // make one loop count as several fault/recovery samples.
         if (!isSafeToCommand()) {
             // 沒有可靠角度時，不能讓 drive motor 照搖桿輸出，否則輪子可能用錯角度拖車。
             forceOutputsZero();
@@ -237,7 +252,7 @@ public class SwerveModule {
 
     public void alignTurningOnly(double targetAngleRad, boolean initMode) {
         // 只控制轉向角，不讓 drive motor 出力。X-lock 和 init alignment 會用到。
-        refreshAngle();
+        // The owning subsystem or diagnostic OpMode refreshes before calling.
         if (!isSafeToCommand()) {
             forceOutputsZero();
             return;
@@ -262,8 +277,8 @@ public class SwerveModule {
     // ===== Public state accessors =====
 
     public SwerveModuleState getState() {
-        // 回報目前 module 狀態，供 telemetry 或未來 odometry 使用。
-        refreshAngle();
+        // 回報最近一次 periodic() 讀到的 module 狀態，避免 telemetry
+        // 在同一個控制迴圈重複讀 encoder 並改變 fault 計數。
         return new SwerveModuleState(getDriveVelocityMetersPerSecond(),
                 Rotation2d.fromRadians(currentAngleRad));
     }
@@ -281,7 +296,7 @@ public class SwerveModule {
     }
 
     public double getCurrentAngleRad() {
-        refreshAngle();
+        // Encoder 只在 periodic() 刷新；getter 只讀快取。
         return currentAngleRad;
     }
 
@@ -314,7 +329,19 @@ public class SwerveModule {
     }
 
     public double getRawWheelAngleRad() {
-        return voltageToRawWheelAngleRad(absoluteEncoder.getVoltage());
+        try {
+            double voltage = absoluteEncoder.getVoltage();
+            if (Double.isFinite(voltage)) {
+                double rawAngle = voltageToRawWheelAngleRad(voltage);
+                if (Double.isFinite(rawAngle)) {
+                    lastRawWheelAngleRad = rawAngle;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Keep the last raw angle available to diagnostics if the sensor
+            // briefly throws while being unplugged or powered up.
+        }
+        return lastRawWheelAngleRad;
     }
 
     public double getDriveVelocityMetersPerSecond() {
@@ -433,15 +460,20 @@ public class SwerveModule {
                 SwerveTuning.turnIntegralMin,
                 SwerveTuning.turnIntegralMax);
         turningErrorRad = SwerveMath.angleDifferenceRad(targetAngleRad, currentAngleRad);
-        if (Math.abs(turningErrorRad) <= Math.toRadians(SwerveTuning.turnDeadbandDeg)) {
+        double deadbandDeg = Double.isFinite(SwerveTuning.turnDeadbandDeg)
+                ? Math.max(0.0, SwerveTuning.turnDeadbandDeg) : 0.0;
+        double safeMaxOutput = Double.isFinite(maxOutput)
+                ? SwerveMath.clamp(maxOutput, 0.0, 1.0) : 0.0;
+        if (safeMaxOutput <= 0.0
+                || Math.abs(turningErrorRad) <= Math.toRadians(deadbandDeg)) {
             // 進入 deadband：停止輸出並清掉 integral，避免小誤差附近積分累積造成抖動。
             turningOutput = 0.0;
             turningPid.reset();
         } else {
-            turningOutput = SwerveMath.clamp(
-                    turningPid.calculateFromError(turningErrorRad),
-                    -maxOutput,
-                    maxOutput);
+            double pidOutput = turningPid.calculateFromError(turningErrorRad);
+            turningOutput = Double.isFinite(pidOutput)
+                    ? SwerveMath.clamp(pidOutput, -safeMaxOutput, safeMaxOutput)
+                    : 0.0;
         }
         turningServo.setPower(turningOutput);
     }
@@ -460,7 +492,8 @@ public class SwerveModule {
         } else {
             driveOutput = targetSpeedMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
         }
-        driveOutput = SwerveMath.clamp(driveOutput, -1.0, 1.0);
+        driveOutput = Double.isFinite(driveOutput)
+                ? SwerveMath.clamp(driveOutput, -1.0, 1.0) : 0.0;
         driveMotor.setPower(driveOutput);
     }
 

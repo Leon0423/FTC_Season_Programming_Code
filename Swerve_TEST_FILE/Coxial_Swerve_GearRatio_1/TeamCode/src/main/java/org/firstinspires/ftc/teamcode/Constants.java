@@ -167,4 +167,37 @@ public final class Constants {
         public static final String kBackLeftOffsetKey = "back_left_forward_offset_rad";
         public static final String kBackRightOffsetKey = "back_right_forward_offset_rad";
     }
+
+    /**
+     * GoBilda Pinpoint configuration used by autonomous localization.
+     *
+     * <p>The two offsets follow the Pinpoint convention: the X (forward) pod
+     * offset is measured sideways from the tracking point and the Y (strafe)
+     * pod offset is measured forwards from the tracking point.  Leave the
+     * values at zero until the pod is physically measured on the robot.</p>
+     */
+    public static final class PinpointConstants {
+        private PinpointConstants() {
+        }
+
+        public static final String kHardwareName = "pinpoint";
+
+        // Millimetres.  Positive X-pod offset is to the robot's left;
+        // positive Y-pod offset is toward the robot's front.
+        public static final double kXPodOffsetMm = 0.0;
+        public static final double kYPodOffsetMm = 0.0;
+
+        // Set this true only when using a non-goBILDA pod and fill in the
+        // number of encoder ticks per millimetre below.
+        public static final boolean kUseCustomEncoderResolution = false;
+        public static final double kCustomEncoderTicksPerMm = 0.0;
+
+        public static final boolean kForwardEncoderReversed = false;
+        public static final boolean kStrafeEncoderReversed = false;
+        public static final double kYawScalar = 1.0;
+
+        // Pinpoint health and velocity settings.
+        public static final int kMaxConsecutiveInvalidUpdates = 3;
+        public static final double kMinimumVelocityDtSeconds = 1.0e-4;
+    }
 }

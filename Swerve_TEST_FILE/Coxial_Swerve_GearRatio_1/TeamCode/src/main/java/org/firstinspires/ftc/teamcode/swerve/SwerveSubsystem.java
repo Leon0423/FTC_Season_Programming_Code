@@ -25,8 +25,18 @@ public class SwerveSubsystem {
     private final SwerveDriveKinematics kinematics;
     private final IMU imu;
     private double headingOffsetDeg;
+    private ChassisSpeeds lastCommandedChassisSpeeds = new ChassisSpeeds();
 
     public SwerveSubsystem(HardwareMap hardwareMap) {
+        this(hardwareMap, true);
+    }
+
+    /**
+     * Creates the drivetrain and optionally initializes the Control Hub IMU.
+     * Autonomous modes using Pinpoint can disable the second IMU because their
+     * field heading comes from Localization instead.
+     */
+    public SwerveSubsystem(HardwareMap hardwareMap, boolean useControlHubImu) {
         // ===== Module 初始化 =====
         // 建立四顆 module：每顆 module 都有 drive motor、turning CRServo、absolute encoder。
         frontLeft = createModule(
@@ -92,10 +102,14 @@ public class SwerveSubsystem {
 
         // ===== IMU 初始化 =====
         // Control Hub 內建 IMU。Logo/USB 方向要符合機器人實際安裝方向。
-        imu = hardwareMap.get(IMU.class, DriveConstants.kImuName);
-        imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
-                DriveConstants.kImuLogoFacingDirection,
-                DriveConstants.kImuUsbFacingDirection)));
+        if (useControlHubImu) {
+            imu = hardwareMap.get(IMU.class, DriveConstants.kImuName);
+            imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
+                    DriveConstants.kImuLogoFacingDirection,
+                    DriveConstants.kImuUsbFacingDirection)));
+        } else {
+            imu = null;
+        }
     }
 
     // ===== 每圈更新與 heading =====
@@ -110,11 +124,13 @@ public class SwerveSubsystem {
 
     public void zeroHeading() {
         // 不重設 IMU 硬體本身，只記住目前角度當作新的 0 度。
+        requireControlHubImu();
         headingOffsetDeg = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
     }
 
     public double getHeading() {
         // 回傳以 zeroHeading() 為基準的 heading，範圍約為 -180 到 +180 度。
+        requireControlHubImu();
         double raw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
         return Math.IEEEremainder(raw - headingOffsetDeg, 360.0);
     }
@@ -127,24 +143,75 @@ public class SwerveSubsystem {
 
     public void drive(double xSpeedMetersPerSecond, double ySpeedMetersPerSecond,
                       double rotationRadiansPerSecond, boolean fieldOriented) {
-        // fieldOriented = true 時，先把場地座標速度轉成機器人座標速度。
-        ChassisSpeeds chassisSpeeds = fieldOriented
-                ? ChassisSpeeds.fromFieldRelativeSpeeds(
-                xSpeedMetersPerSecond,
-                ySpeedMetersPerSecond,
-                rotationRadiansPerSecond,
-                getRotation2d())
-                : new ChassisSpeeds(xSpeedMetersPerSecond, ySpeedMetersPerSecond,
-                rotationRadiansPerSecond);
-        setModuleStates(kinematics.toSwerveModuleStates(chassisSpeeds));
+        if (fieldOriented) {
+            driveFieldRelative(
+                    xSpeedMetersPerSecond,
+                    ySpeedMetersPerSecond,
+                    rotationRadiansPerSecond,
+                    getRotation2d());
+        } else {
+            driveRobotRelative(
+                    xSpeedMetersPerSecond,
+                    ySpeedMetersPerSecond,
+                    rotationRadiansPerSecond);
+        }
+    }
+
+    /** Drive using velocities expressed in the robot frame. */
+    public void driveRobotRelative(double vxMetersPerSecond,
+                                   double vyMetersPerSecond,
+                                   double omegaRadiansPerSecond) {
+        ChassisSpeeds command = new ChassisSpeeds(
+                vxMetersPerSecond, vyMetersPerSecond, omegaRadiansPerSecond);
+        lastCommandedChassisSpeeds = command;
+        setModuleStates(kinematics.toSwerveModuleStates(command));
+    }
+
+    /**
+     * Drive using field-frame velocities and an explicitly supplied heading.
+     * Autonomous code should pass its Localization heading here so it does not
+     * silently mix the Pinpoint IMU with the Control Hub IMU.
+     */
+    public void driveFieldRelative(double vxMetersPerSecond,
+                                   double vyMetersPerSecond,
+                                   double omegaRadiansPerSecond,
+                                   Rotation2d heading) {
+        if (heading == null) {
+            throw new IllegalArgumentException("Field-relative drive requires a heading");
+        }
+        ChassisSpeeds command = ChassisSpeeds.fromFieldRelativeSpeeds(
+                vxMetersPerSecond,
+                vyMetersPerSecond,
+                omegaRadiansPerSecond,
+                heading);
+        lastCommandedChassisSpeeds = command;
+        setModuleStates(kinematics.toSwerveModuleStates(command));
     }
 
     public void setModuleStates(SwerveModuleState[] states) {
-        // 如果某顆輪子的目標速度超過物理最大速度，整組等比例縮小。
+        if (states == null || states.length != modules.length) {
+            throw new IllegalArgumentException("Expected one state for each swerve module");
+        }
+
+        // Copy caller-owned state objects before normalization.  The follower can
+        // safely reuse its command array on the next loop without having its
+        // values changed by this subsystem.
+        SwerveModuleState[] commandStates = new SwerveModuleState[states.length];
+        for (int i = 0; i < states.length; i++) {
+            if (states[i] == null || states[i].angle == null
+                    || !Double.isFinite(states[i].speedMetersPerSecond)
+                    || !Double.isFinite(states[i].angle.getRadians())) {
+                throw new IllegalArgumentException("Swerve module state must be finite");
+            }
+            commandStates[i] = new SwerveModuleState(
+                    states[i].speedMetersPerSecond,
+                    Rotation2d.fromRadians(states[i].angle.getRadians()));
+        }
         SwerveDriveKinematics.normalizeWheelSpeeds(
-                states, DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
+                commandStates, DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
+        lastCommandedChassisSpeeds = kinematics.toChassisSpeeds(commandStates);
         for (int i = 0; i < modules.length; i++) {
-            modules[i].setDesiredState(states[i]);
+            modules[i].setDesiredState(commandStates[i]);
         }
     }
 
@@ -166,15 +233,51 @@ public class SwerveSubsystem {
     // ===== 安全停機與校正 =====
 
     public void stopModules() {
+        lastCommandedChassisSpeeds = new ChassisSpeeds();
         for (SwerveModule module : modules) {
             module.stop();
         }
     }
 
     public void stopDriveMotorsOnly() {
+        lastCommandedChassisSpeeds = new ChassisSpeeds();
         for (SwerveModule module : modules) {
             module.stopDriveOnly();
         }
+    }
+
+    /** True when any module is waiting for or has lost a valid steering angle. */
+    public boolean hasModuleFault() {
+        for (SwerveModule module : modules) {
+            if (module.getModuleState() != SwerveModule.ModuleState.OK) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when every module can safely accept a drive command. */
+    public boolean isReadyForCommand() {
+        for (SwerveModule module : modules) {
+            if (!module.isSafeToCommand()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Snapshot of measured module states in FL, FR, BL, BR order. */
+    public SwerveModuleState[] getModuleStates() {
+        SwerveModuleState[] states = new SwerveModuleState[modules.length];
+        for (int i = 0; i < modules.length; i++) {
+            states[i] = modules[i].getState();
+        }
+        return states;
+    }
+
+    /** Most recent chassis command in robot coordinates. */
+    public ChassisSpeeds getLastCommandedChassisSpeeds() {
+        return lastCommandedChassisSpeeds;
     }
 
     public void reloadCalibration() {
@@ -227,5 +330,12 @@ public class SwerveSubsystem {
                 analogReversed,
                 fallbackOffsetRad,
                 offsetPreferenceKey);
+    }
+
+    private void requireControlHubImu() {
+        if (imu == null) {
+            throw new IllegalStateException(
+                    "Control Hub IMU is disabled; use Pinpoint heading for this autonomous mode");
+        }
     }
 }

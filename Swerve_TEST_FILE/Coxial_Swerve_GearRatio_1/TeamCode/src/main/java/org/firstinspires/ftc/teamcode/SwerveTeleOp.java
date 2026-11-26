@@ -12,7 +12,7 @@ import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.swerveutil.SlewRateLimiter;
 import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
 
-@TeleOp(name = "Swerve TeleOp", group = "Swerve")
+@TeleOp(name = "Swerve_TeleOp", group = "Swerve")
 public class SwerveTeleOp extends LinearOpMode {
     private static final double kIdleSpeedThreshold = 0.001;
 
@@ -34,6 +34,7 @@ public class SwerveTeleOp extends LinearOpMode {
     private boolean lastDpadDown;
     private boolean lastDpadLeft;
     private boolean lastDpadRight;
+    private boolean calibrationReloadBlocked;
     private double translationMultiplier = SwerveTuning.teleopInitialTranslationMultiplier;
     private double rotationMultiplier = SwerveTuning.teleopInitialRotationMultiplier;
 
@@ -60,8 +61,8 @@ public class SwerveTeleOp extends LinearOpMode {
         // Init 階段：還沒按 Start 前，嘗試把四顆輪子溫和地對到 0 度。
         // 如果 encoder 還沒有有效讀值，SwerveModule 內部會自動鎖住輸出為 0，避免亂動。
         while (!isStarted() && !isStopRequested()) {
-            swerve.alignAllModulesToZero();
             swerve.periodic();
+            swerve.alignAllModulesToZero();
             addModuleSummary(swerve);
             telemetry.update();
             idle();
@@ -73,6 +74,11 @@ public class SwerveTeleOp extends LinearOpMode {
         }
 
         waitForStart();
+        // Do not carry a joystick position from the pre-start period into the
+        // first control cycle. Start each limiter from a stopped command.
+        xLimiter.reset(0.0);
+        yLimiter.reset(0.0);
+        rotLimiter.reset(0.0);
         swerve.zeroHeading();
         ElapsedTime loopTimer = new ElapsedTime();
         int slowLoopCount = 0;
@@ -88,14 +94,14 @@ public class SwerveTeleOp extends LinearOpMode {
                 slowLoopCount--;
             }
 
-            handleButtons(swerve);
-
             // ===== 駕駛輸入與底盤控制 =====
             DriveCommand command = readDriveCommand();
-            applyDriveCommand(swerve, command);
-
-            // 每圈都刷新 encoder/fault 狀態，並送 telemetry。
+            handleButtons(swerve, command.isIdle());
+            // One cached absolute-encoder sample per loop.  Drive, X-lock and
+            // telemetry below consume this snapshot instead of refreshing it
+            // repeatedly inside command methods.
             swerve.periodic();
+            applyDriveCommand(swerve, command);
 
             // ===== Driver Station / Panels telemetry =====
             addDriverTelemetry(swerve, dashboardTelemetry, loopMs, slowLoopCount);
@@ -106,23 +112,30 @@ public class SwerveTeleOp extends LinearOpMode {
                     command.ySpeedMetersPerSecond,
                     command.rotationRadiansPerSecond);
             telemetry.update();
+            idle();
         }
 
         swerve.stopModules();
     }
 
-    private void handleButtons(SwerveSubsystem swerve) {
+    private void handleButtons(SwerveSubsystem swerve, boolean driveIdle) {
         // ===== 按鍵 edge-trigger 處理 =====
+        calibrationReloadBlocked = false;
+
         // A：歸零 IMU heading，只影響 field-oriented 的方向基準。
         if (gamepad1.a && !lastA) {
             swerve.zeroHeading();
         }
         lastA = gamepad1.a;
 
-        // B：重新讀取 SharedPreferences 裡儲存的 forward offset。
-        // 下一筆電壓有效的 encoder 讀值會直接成為新的 anchor，不做 spike check。
+        // B：停止時重新讀取 SharedPreferences 裡儲存的 forward offset。
+        // 行進中拒絕 reload，避免輪角基準突然改變造成轉向跳動。
         if (gamepad1.b && !lastB) {
-            swerve.reloadCalibration();
+            if (driveIdle) {
+                swerve.reloadCalibration();
+            } else {
+                calibrationReloadBlocked = true;
+            }
         }
         lastB = gamepad1.b;
 
@@ -212,6 +225,9 @@ public class SwerveTeleOp extends LinearOpMode {
                 loopMs, loopMs > 0.0 ? 1000.0 / loopMs : 0.0);
         telemetry.addData("Panels", dashboardTelemetry.isAvailable()
                 ? "available at robot-ip:8001" : "not detected; DS telemetry still active");
+        if (calibrationReloadBlocked) {
+            telemetry.addLine("B reload ignored while moving; release sticks and press B again");
+        }
         if (slowLoopCount >= 3) {
             telemetry.addLine("WARNING: loop period repeatedly exceeded target");
         }

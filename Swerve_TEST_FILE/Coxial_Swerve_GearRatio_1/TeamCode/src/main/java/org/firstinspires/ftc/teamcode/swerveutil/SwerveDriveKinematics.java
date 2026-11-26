@@ -29,6 +29,53 @@ public class SwerveDriveKinematics {
         return states;
     }
 
+    /**
+     * Reconstruct chassis velocity from measured module states.
+     *
+     * <p>This is useful for bench tests and future drive-encoder odometry.  It
+     * uses the symmetric least-squares solution for the module locations and
+     * does not mutate the supplied states.</p>
+     */
+    public ChassisSpeeds toChassisSpeeds(SwerveModuleState[] moduleStates) {
+        if (moduleStates == null || moduleStates.length != moduleLocations.length) {
+            throw new IllegalArgumentException("Module state count must match module locations");
+        }
+        double sumVx = 0.0;
+        double sumVy = 0.0;
+        double omegaNumerator = 0.0;
+        double omegaDenominator = 0.0;
+        for (int i = 0; i < moduleStates.length; i++) {
+            SwerveModuleState state = moduleStates[i];
+            if (state == null || state.angle == null
+                    || !Double.isFinite(state.speedMetersPerSecond)
+                    || !Double.isFinite(state.angle.getRadians())) {
+                throw new IllegalArgumentException("Module state must be finite");
+            }
+            Translation2d location = moduleLocations[i];
+            double wheelVx = state.speedMetersPerSecond * state.angle.getCos();
+            double wheelVy = state.speedMetersPerSecond * state.angle.getSin();
+            sumVx += wheelVx;
+            sumVy += wheelVy;
+            omegaNumerator += -location.getY() * wheelVx + location.getX() * wheelVy;
+            omegaDenominator += location.getX() * location.getX()
+                    + location.getY() * location.getY();
+        }
+        double omega = omegaDenominator > 1.0e-9
+                ? omegaNumerator / omegaDenominator : 0.0;
+        double vx = 0.0;
+        double vy = 0.0;
+        for (int i = 0; i < moduleStates.length; i++) {
+            Translation2d location = moduleLocations[i];
+            double wheelVx = moduleStates[i].speedMetersPerSecond
+                    * moduleStates[i].angle.getCos();
+            double wheelVy = moduleStates[i].speedMetersPerSecond
+                    * moduleStates[i].angle.getSin();
+            vx += wheelVx + omega * location.getY();
+            vy += wheelVy - omega * location.getX();
+        }
+        return new ChassisSpeeds(vx / moduleStates.length, vy / moduleStates.length, omega);
+    }
+
     public static void normalizeWheelSpeeds(SwerveModuleState[] moduleStates,
                                             double attainableMaxSpeedMetersPerSecond) {
         // 如果混合平移+旋轉後有輪子超過最大速度，四顆一起等比例縮小，保持方向比例不變。

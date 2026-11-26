@@ -5,7 +5,7 @@
 1. Deploy the robot code.
 2. Connect the computer to the robot Wi-Fi.
 3. Open `http://192.168.43.1:8001`.
-4. Run `Swerve TeleOp Gear Ratio 1` or `Swerve Encoder Reader`.
+4. Run `Swerve_TeleOp` or `Swerve Encoder Reader`.
 5. In Panels Graph, select useful series:
    - `FL.angle.currentDeg`, `FL.angle.targetDeg`, `FL.turn.errorDeg`, `FL.turn.output`
    - Repeat for `FR`, `BL`, `BR`
@@ -55,7 +55,7 @@ Procedure:
 
 ## Step 3: Turning PID
 
-Run `Swerve TeleOp Gear Ratio 1` with the robot lifted or drive wheels safely unloaded.
+Run `Swerve_TeleOp` with the robot lifted or drive wheels safely unloaded.
 
 Use Panels Graph:
 - Compare `*.angle.currentDeg` and `*.angle.targetDeg`.
@@ -79,10 +79,29 @@ Check:
 - Push right stick X: robot rotates.
 - Press `A`: heading resets.
 - Press left bumper: toggles field-oriented / robot-oriented.
-- Press `B`: reloads saved offsets; the next voltage-valid sample becomes the new angle anchor without spike rejection.
+- Stop the drive, then press `B`: reloads saved offsets; the next voltage-valid sample becomes the new angle anchor without spike rejection. Pressing `B` while moving is ignored.
 
 If motion is wrong:
 - If one wheel drives backward, change that module's drive reversal in `Constants`.
 - If one wheel turns the wrong way, change that module's CRServo reversal.
 - If angle increases opposite expected direction, change that module's analog encoder reversal.
 - If all field-oriented motion is rotated or mirrored, check IMU orientation constants first.
+
+## Step 5: Pinpoint Localization And Autonomous
+
+1. Configure the GoBilda Pinpoint device as `pinpoint` in the Robot Controller.
+2. Measure the X pod sideways offset and Y pod forward/back offset from the
+   tracking point. Enter them in `Constants.PinpointConstants` in millimetres.
+3. Run `Pinpoint Localization Test` while pushing the robot by hand:
+   - forward motion must increase `+X`;
+   - left motion must increase `+Y`;
+   - counter-clockwise rotation must increase heading.
+4. Correct `kForwardEncoderReversed`, `kStrafeEncoderReversed`, or
+   `kYawScalar` only after checking the mechanical installation.
+5. Use `Swerve Pinpoint Path Demo` at low speed with the robot lifted first,
+   then repeat on the floor after the pose and module directions are correct.
+
+The native path classes live under `pathing/`. A path can be assembled with
+`PathSequence.line(...)`, `bezier(...)`, heading interpolation, velocity limits,
+and named distance events. The offline editor is
+`tools/swerve-path-editor/index.html`; its Java output uses metres and radians.
