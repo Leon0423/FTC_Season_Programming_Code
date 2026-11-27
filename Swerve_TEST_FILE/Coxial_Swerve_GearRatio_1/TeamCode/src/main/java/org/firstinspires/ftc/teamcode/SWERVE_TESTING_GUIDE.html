@@ -166,7 +166,8 @@
           <ul class="checklist">
             <li>按 START 後，用手把每顆 module 慢慢轉 4-5 圈。</li>
             <li>看 Driver Hub 上每顆 encoder 的 <code>min</code>、<code>max</code>、<code>span</code>。</li>
-            <li>正常應接近 0V 到 3.3V，span 應該接近 3.3V。</li>
+            <li>四顆 encoder 的 min/max 要分別記錄；不要把一顆的範圍套用到其他顆。</li>
+            <li>把各顆量到的 min/max 填回 <code>Constants.DriveConstants</code> 對應欄位。</li>
             <li>如果 span 很小、電壓卡住、或某顆完全不變，先查 V+/GND/signal 接線。</li>
             <li><code>A</code> 可以重設目前記錄到的 min/max。</li>
           </ul>

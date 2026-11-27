@@ -41,6 +41,8 @@ public class SwerveModule {
     // ===== Calibration / configuration =====
 
     private final boolean analogReversed;
+    private final double analogMinVolts;
+    private final double analogMaxVolts;
     private final double fallbackOffsetRad;
     private final String offsetPreferenceKey;
     private final SharedPreferences offsetPreferences;
@@ -81,10 +83,23 @@ public class SwerveModule {
                         boolean driveReversed,
                         boolean turningServoReversed,
                         boolean analogReversed,
+                        double analogMinVolts,
+                        double analogMaxVolts,
                         double fallbackOffsetRad,
                         String offsetPreferenceKey) {
         this.moduleName = moduleName;
         this.analogReversed = analogReversed;
+        if (!Double.isFinite(analogMinVolts)
+                || !Double.isFinite(analogMaxVolts)
+                || analogMinVolts < 0.0
+                || analogMaxVolts > ModuleConstants.kAnalogEncoderRangeVolts
+                || analogMaxVolts <= analogMinVolts) {
+            throw new IllegalArgumentException(
+                    "Invalid analog min/max for " + moduleName + ": "
+                            + analogMinVolts + "V to " + analogMaxVolts + "V");
+        }
+        this.analogMinVolts = analogMinVolts;
+        this.analogMaxVolts = analogMaxVolts;
         this.fallbackOffsetRad = fallbackOffsetRad;
         this.offsetPreferenceKey = offsetPreferenceKey;
         // 讀取場上校正過的 forward offset；如果還沒校正，就使用 Constants fallback。
@@ -138,8 +153,7 @@ public class SwerveModule {
                 return false;
             }
             // 電壓超出合理範圍，通常代表接線/類比讀值異常。
-            if (voltage < ModuleConstants.kAnalogMinValidVolts
-                    || voltage > ModuleConstants.kAnalogMaxValidVolts) {
+            if (!isValidEncoderVoltage(voltage)) {
                 rejectInvalidSample();
                 return false;
             }
@@ -186,9 +200,7 @@ public class SwerveModule {
             rejectInvalidSample();
             return;
         }
-        if (!Double.isFinite(voltage)
-                || voltage < ModuleConstants.kAnalogMinValidVolts
-                || voltage > ModuleConstants.kAnalogMaxValidVolts) {
+        if (!isValidEncoderVoltage(voltage)) {
             rejectInvalidSample();
             return;
         }
@@ -358,10 +370,18 @@ public class SwerveModule {
         return offsetPreferences.getFloat(offsetPreferenceKey, (float) fallbackOffsetRad);
     }
 
+    private boolean isValidEncoderVoltage(double voltage) {
+        double margin = ModuleConstants.kAnalogVoltageValidityMarginVolts;
+        return Double.isFinite(voltage)
+                && voltage >= analogMinVolts - margin
+                && voltage <= analogMaxVolts + margin;
+    }
+
     private double voltageToRawWheelAngleRad(double voltage) {
-        // 0 到 3.3V 對應 0 到 360 度。
+        // 每顆 encoder 用自己的校正 min/max 對應 0 到 360 度。
         // Gear Ratio 1：servo/encoder 角度和 wheel steering angle 是 1:1。
-        double sensorFraction = voltage / ModuleConstants.kAnalogEncoderRangeVolts;
+        double sensorFraction = (voltage - analogMinVolts)
+                / (analogMaxVolts - analogMinVolts);
         sensorFraction = SwerveMath.clamp(sensorFraction, 0.0, 1.0);
         double rawServoAngle = sensorFraction * 2.0 * Math.PI;
         if (analogReversed) {

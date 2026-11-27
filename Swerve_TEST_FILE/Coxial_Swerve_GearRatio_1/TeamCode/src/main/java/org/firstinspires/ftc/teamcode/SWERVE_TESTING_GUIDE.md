@@ -31,9 +31,14 @@ Then run `Swerve Encoder Reader`.
 
 Check:
 - Each module state becomes `OK`.
-- Voltage stays inside the expected 0 to 3.3V range.
+- Voltage stays inside each encoder's configured min/max range.
 - Slowly crossing 0/360 degrees does not create FAULT.
 - No drive or turning output is commanded in this reader.
+
+Before driving, run `Swerve Analog Min Max Tuner` and rotate every module by hand
+through several full turns. Copy each module's captured `min` and `max` into its
+own `DriveConstants.k...AnalogMinVolts` and `k...AnalogMaxVolts` fields, then
+redeploy. The runtime angle conversion uses these four ranges independently.
 
 ## Step 2: Gear Ratio And Offset Calibration
 

@@ -48,6 +48,8 @@ public class SwerveSubsystem {
                 DriveConstants.kFrontLeftDriveReversed,
                 DriveConstants.kFrontLeftTurningServoReversed,
                 DriveConstants.kFrontLeftAnalogReversed,
+                DriveConstants.kFrontLeftAnalogMinVolts,
+                DriveConstants.kFrontLeftAnalogMaxVolts,
                 DriveConstants.kFrontLeftFallbackOffsetRad,
                 CalibrationConstants.kFrontLeftOffsetKey);
         frontRight = createModule(
@@ -59,6 +61,8 @@ public class SwerveSubsystem {
                 DriveConstants.kFrontRightDriveReversed,
                 DriveConstants.kFrontRightTurningServoReversed,
                 DriveConstants.kFrontRightAnalogReversed,
+                DriveConstants.kFrontRightAnalogMinVolts,
+                DriveConstants.kFrontRightAnalogMaxVolts,
                 DriveConstants.kFrontRightFallbackOffsetRad,
                 CalibrationConstants.kFrontRightOffsetKey);
         backLeft = createModule(
@@ -70,6 +74,8 @@ public class SwerveSubsystem {
                 DriveConstants.kBackLeftDriveReversed,
                 DriveConstants.kBackLeftTurningServoReversed,
                 DriveConstants.kBackLeftAnalogReversed,
+                DriveConstants.kBackLeftAnalogMinVolts,
+                DriveConstants.kBackLeftAnalogMaxVolts,
                 DriveConstants.kBackLeftFallbackOffsetRad,
                 CalibrationConstants.kBackLeftOffsetKey);
         backRight = createModule(
@@ -81,6 +87,8 @@ public class SwerveSubsystem {
                 DriveConstants.kBackRightDriveReversed,
                 DriveConstants.kBackRightTurningServoReversed,
                 DriveConstants.kBackRightAnalogReversed,
+                DriveConstants.kBackRightAnalogMinVolts,
+                DriveConstants.kBackRightAnalogMaxVolts,
                 DriveConstants.kBackRightFallbackOffsetRad,
                 CalibrationConstants.kBackRightOffsetKey);
 
@@ -317,6 +325,8 @@ public class SwerveSubsystem {
                                       boolean driveReversed,
                                       boolean turningServoReversed,
                                       boolean analogReversed,
+                                      double analogMinVolts,
+                                      double analogMaxVolts,
                                       double fallbackOffsetRad,
                                       String offsetPreferenceKey) {
         return new SwerveModule(
@@ -328,6 +338,8 @@ public class SwerveSubsystem {
                 driveReversed,
                 turningServoReversed,
                 analogReversed,
+                analogMinVolts,
+                analogMaxVolts,
                 fallbackOffsetRad,
                 offsetPreferenceKey);
     }

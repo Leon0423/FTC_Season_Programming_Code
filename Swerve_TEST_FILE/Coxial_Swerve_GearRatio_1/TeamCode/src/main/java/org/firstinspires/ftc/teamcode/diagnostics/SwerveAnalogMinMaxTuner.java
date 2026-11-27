@@ -6,7 +6,6 @@ import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
 
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
-import org.firstinspires.ftc.teamcode.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
 
 @TeleOp(name = "Swerve Analog Min Max Tuner", group = "Swerve Diagnostics")
@@ -23,6 +22,18 @@ public class SwerveAnalogMinMaxTuner extends LinearOpMode {
             DriveConstants.kFrontRightTurningServoName,
             DriveConstants.kBackLeftTurningServoName,
             DriveConstants.kBackRightTurningServoName
+    };
+    private static final double[] CONFIGURED_MIN_VOLTS = {
+            DriveConstants.kFrontLeftAnalogMinVolts,
+            DriveConstants.kFrontRightAnalogMinVolts,
+            DriveConstants.kBackLeftAnalogMinVolts,
+            DriveConstants.kBackRightAnalogMinVolts
+    };
+    private static final double[] CONFIGURED_MAX_VOLTS = {
+            DriveConstants.kFrontLeftAnalogMaxVolts,
+            DriveConstants.kFrontRightAnalogMaxVolts,
+            DriveConstants.kBackLeftAnalogMaxVolts,
+            DriveConstants.kBackRightAnalogMaxVolts
     };
 
     private final double[] minVolts = new double[MODULE_NAMES.length];
@@ -65,15 +76,18 @@ public class SwerveAnalogMinMaxTuner extends LinearOpMode {
             }
 
             telemetry.addLine("A: reset min/max");
-            telemetry.addLine("Expected: close to 0.0V min and 3.3V max after several turns.");
+            telemetry.addLine("Rotate each encoder several turns, then copy each captured min/max to Constants.");
             telemetry.addLine("If range is tiny or stuck, check power/signal wiring first.");
             for (int i = 0; i < MODULE_NAMES.length; i++) {
                 double span = maxVolts[i] - minVolts[i];
+                double configuredSpan = CONFIGURED_MAX_VOLTS[i] - CONFIGURED_MIN_VOLTS[i];
                 double rawDeg = SwerveMath.normalizeRadiansZeroToTwoPi(
-                        lastVolts[i] / ModuleConstants.kAnalogEncoderRangeVolts * 2.0 * Math.PI);
+                        (lastVolts[i] - CONFIGURED_MIN_VOLTS[i]) / configuredSpan
+                                * 2.0 * Math.PI);
                 telemetry.addData(MODULE_NAMES[i],
-                        "now %.3fV min %.3fV max %.3fV span %.3fV raw %.1fdeg",
-                        lastVolts[i], minVolts[i], maxVolts[i], span, Math.toDegrees(rawDeg));
+                        "now %.3fV captured %.3f..%.3f (%.3fV) configured %.3f..%.3f raw %.1fdeg",
+                        lastVolts[i], minVolts[i], maxVolts[i], span,
+                        CONFIGURED_MIN_VOLTS[i], CONFIGURED_MAX_VOLTS[i], Math.toDegrees(rawDeg));
             }
             telemetry.update();
             idle();

@@ -22,9 +22,10 @@ public final class Constants {
         public static final double kDriveTicksToMeters =
                 (Math.PI * kWheelDiameterMeters * kDriveGearRatio) / kDriveEncoderTicksPerMotorRev;
 
-        // Axon 類比絕對編碼器通常用 0V~3.3V 對應 0~360 度。
+        // Axon 類比絕對編碼器通常用約 0V~3.3V 對應 0~360 度。
         // GearRatio_1 的核心假設是：編碼器一圈 = 轉向輪一圈。
-        public static final double kAnalogEncoderRangeVolts = 3.3;  // 0~3.3V 對應 0~360 度
+        // 每顆 encoder 的實際 min/max 會在 DriveConstants 中獨立設定。
+        public static final double kAnalogEncoderRangeVolts = 3.3;  // 硬體供電範圍上限
         public static final double kServoTurnsPerWheelTurn = 1.0;   // 齒輪比
 
         // ===== Turning PID =====
@@ -57,8 +58,8 @@ public final class Constants {
 
         // 類比讀值安全檢查：先排除明顯不可能的電壓，再排除角度瞬間跳太大的 spike。
         // spike 比較一定要用 wrap-aware angleDifferenceRad()，不能直接相減。
-        public static final double kAnalogMinValidVolts = 0.02;  // 0V~3.3V 對應 0~360 度，低於 0.02V 就不太可能是正常值。
-        public static final double kAnalogMaxValidVolts = kAnalogEncoderRangeVolts - 0.02;  // 高於 3.28V 就不太可能是正常值。
+        // 讀值允許比「該顆 encoder 的校正 min/max」多一點邊界，避免量測雜訊造成誤判。
+        public static final double kAnalogVoltageValidityMarginVolts = 0.02;
         public static final double kAnalogMaxDeltaRadPerLoop = Math.toRadians(45.0);
         public static final int kAnalogInvalidSampleThreshold = 3;  // 連續三次讀到不合理值就報錯，避免偶爾 spike 造成整台車停擺。
     }
@@ -105,6 +106,19 @@ public final class Constants {
         public static final boolean kFrontRightAnalogReversed = false;
         public static final boolean kBackLeftAnalogReversed = false;
         public static final boolean kBackRightAnalogReversed = false;
+
+        // ===== 每顆 analog encoder 的獨立電壓校正 =====
+        // 請在 Swerve Analog Min Max Tuner 轉動各模組數圈後，
+        // 將 FL/FR/BL/BR 各自量到的 min/max 填入對應欄位。
+        // 不要把某一顆 encoder 的範圍直接套用到其他模組。
+        public static final double kFrontLeftAnalogMinVolts = 0.00;
+        public static final double kFrontLeftAnalogMaxVolts = 3.30;
+        public static final double kFrontRightAnalogMinVolts = 0.00;
+        public static final double kFrontRightAnalogMaxVolts = 3.30;
+        public static final double kBackLeftAnalogMinVolts = 0.00;
+        public static final double kBackLeftAnalogMaxVolts = 3.30;
+        public static final double kBackRightAnalogMinVolts = 0.00;
+        public static final double kBackRightAnalogMaxVolts = 3.30;
 
         // ===== Offset fallback =====
 
