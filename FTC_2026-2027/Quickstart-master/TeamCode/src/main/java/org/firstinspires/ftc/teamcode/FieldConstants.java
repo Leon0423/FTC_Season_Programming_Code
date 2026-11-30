@@ -34,9 +34,8 @@ public final class FieldConstants {
     public static final double[] RED_CELL_A  = { RED_PIVOT_X,  RED_PIVOT_Y + CELL_HALF_SPAN };
     public static final double[] RED_CELL_B  = { RED_PIVOT_X,  RED_PIVOT_Y - CELL_HALF_SPAN };
 
-    // BLUE HIVE 轉軸。新 TeleOp 會比較 RED_CELL 與 BLUE_CELL 的距離，
-    // 因此機器跨過中線後可以自動選擇較近的 HIVE；若規則只允許單一目標，
-    // 可在該 TeleOp 將 AUTO_SELECT_NEAREST_HIVE 改成 false。
+    // BLUE HIVE 轉軸。Blue 版 TeleOp 固定瞄準 BLUE HIVE，
+    // 並在 BLUE_CELL_A 與 BLUE_CELL_B 之間選擇距離較短的 cell。
     // ⚠ TODO: X, Y 從 CAD 量取；下列為估算值，正式使用前要以官方 CAD/實測更新。
 
     public static final double BLUE_PIVOT_X  = +13.0;

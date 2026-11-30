@@ -23,11 +23,13 @@ public class SwerveEncoderDirectionTest extends LinearOpMode {
     public void runOpMode() {
         // 用途：檢查每顆 analog encoder 的方向是否需要 reverse。
         // 這個測試不讓馬達/servo 出力；請用手轉 module 觀察角度增加或減少。
-        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
+        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap, false);
         telemetry.addLine("Hand-turn one module at a time.");
         telemetry.addLine("Convention: CCW from top should increase delta. If opposite, flip AnalogReversed.");
         telemetry.update();
         waitForStart();
+        // Establish the first accepted sample before taking the delta origin.
+        swerve.periodic();
         captureStarts(swerve);
 
         while (opModeIsActive()) {
@@ -39,14 +41,18 @@ public class SwerveEncoderDirectionTest extends LinearOpMode {
             }
             lastA = gamepad1.a;
 
-            flAccum += updateDelta(swerve.getFrontLeft(), flLast);
-            frAccum += updateDelta(swerve.getFrontRight(), frLast);
-            blAccum += updateDelta(swerve.getBackLeft(), blLast);
-            brAccum += updateDelta(swerve.getBackRight(), brLast);
-            flLast = swerve.getFrontLeft().getRawWheelAngleRad();
-            frLast = swerve.getFrontRight().getRawWheelAngleRad();
-            blLast = swerve.getBackLeft().getRawWheelAngleRad();
-            brLast = swerve.getBackRight().getRawWheelAngleRad();
+            double flCurrent = swerve.getFrontLeft().readRawWheelAngleForDiagnostic();
+            double frCurrent = swerve.getFrontRight().readRawWheelAngleForDiagnostic();
+            double blCurrent = swerve.getBackLeft().readRawWheelAngleForDiagnostic();
+            double brCurrent = swerve.getBackRight().readRawWheelAngleForDiagnostic();
+            flAccum += updateDelta(flCurrent, flLast);
+            frAccum += updateDelta(frCurrent, frLast);
+            blAccum += updateDelta(blCurrent, blLast);
+            brAccum += updateDelta(brCurrent, brLast);
+            flLast = flCurrent;
+            frLast = frCurrent;
+            blLast = blCurrent;
+            brLast = brCurrent;
 
             telemetry.addLine("A: reset deltas");
             telemetry.addLine("Turn viewed from top: CCW should be positive, CW should be negative.");
@@ -63,18 +69,18 @@ public class SwerveEncoderDirectionTest extends LinearOpMode {
     }
 
     private void captureStarts(SwerveSubsystem swerve) {
-        flLast = swerve.getFrontLeft().getRawWheelAngleRad();
-        frLast = swerve.getFrontRight().getRawWheelAngleRad();
-        blLast = swerve.getBackLeft().getRawWheelAngleRad();
-        brLast = swerve.getBackRight().getRawWheelAngleRad();
+        flLast = swerve.getFrontLeft().readRawWheelAngleForDiagnostic();
+        frLast = swerve.getFrontRight().readRawWheelAngleForDiagnostic();
+        blLast = swerve.getBackLeft().readRawWheelAngleForDiagnostic();
+        brLast = swerve.getBackRight().readRawWheelAngleForDiagnostic();
         flAccum = 0.0;
         frAccum = 0.0;
         blAccum = 0.0;
         brAccum = 0.0;
     }
 
-    private double updateDelta(SwerveModule module, double lastAngle) {
-        return SwerveMath.angleDifferenceRad(module.getRawWheelAngleRad(), lastAngle);
+    private double updateDelta(double currentAngle, double lastAngle) {
+        return SwerveMath.angleDifferenceRad(currentAngle, lastAngle);
     }
 
     private void addDelta(String name, double accumulatedRad) {

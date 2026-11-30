@@ -37,8 +37,9 @@ public final class SwerveTuning {
     // ===== TeleOp 速度倍率 =====
 
     // TeleOp 速度倍率。測試初期請低速，確認沒有輪子方向錯誤再逐步加大。
-    public static double teleopTranslationMultiplierStep = 0.05;
-    public static double teleopMinMultiplier = 0.10;
-    public static double teleopInitialTranslationMultiplier = 0.35;
-    public static double teleopInitialRotationMultiplier = 0.35;
+    public static double teleopTranslationMultiplierStep = 0.05; // TODO: driver tuning value.
+    public static double teleopRotationMultiplierStep = 0.05; // TODO: driver tuning value.
+    public static double teleopMinMultiplier = 0.10; // TODO: minimum safe driver speed.
+    public static double teleopInitialTranslationMultiplier = 0.35; // TODO: initial driver speed.
+    public static double teleopInitialRotationMultiplier = 0.35; // TODO: initial driver turn speed.
 }

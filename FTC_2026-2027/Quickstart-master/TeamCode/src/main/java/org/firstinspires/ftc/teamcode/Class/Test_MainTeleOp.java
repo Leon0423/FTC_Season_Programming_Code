@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode;
+package org.firstinspires.ftc.teamcode.Class;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -15,8 +15,8 @@ import com.seattlesolvers.solverslib.hardware.motors.MotorEx;
 @TeleOp(name = "Test_MainTeleOp", group = "Test")
 public class Test_MainTeleOp extends OpMode {
 
-    // ===================== Constants =====================
-    private static final double SUB_DRIVE_SCALE = 0.1;       // Driver 2 底盤倍率
+    // 常數
+    private static final double SUB_DRIVE_SCALE = 0.1;
     private static final double STICK_DEADZONE = 0.05;
 
     private static final double SERVO_RANGE_DEG = 355.0;
@@ -24,21 +24,21 @@ public class Test_MainTeleOp extends OpMode {
 
     private static final double INTAKE_POWER = 1.0;
 
-    private static final double SHOVEL_MIN_DEG = 130.0;      // 舉高
-    private static final double SHOVEL_MAX_DEG = 250.0;      // 放下
+    private static final double SHOVEL_MIN_DEG = 130.0;
+    private static final double SHOVEL_MAX_DEG= 250.0;
     private static final double SHOVEL_MIN_POS = SHOVEL_MIN_DEG / SERVO_RANGE_DEG;
     private static final double SHOVEL_MAX_POS = SHOVEL_MAX_DEG / SERVO_RANGE_DEG;
 
     private static final double TURRET_INIT_POS = 0.5;
     private static final double TURRET_MIN_DEG = 0.0;
-    private static final double TURRET_MAX_DEG = 340.0;      // 軟體限位
+    private static final double TURRET_MAX_DEG = 340.0;
     private static final double TURRET_MIN_POS = TURRET_MIN_DEG / SERVO_RANGE_DEG;
     private static final double TURRET_MAX_POS = TURRET_MAX_DEG / SERVO_RANGE_DEG;
 
     private static final double FLYWHEEL_TARGET_RPM = 4200.0;
     private static final double FLYWHEEL_TICKS_PER_REV = 28.0;
 
-    // ===================== Hardware =====================
+    // 硬體
     private MecanumDrive drive;
     private RevIMU imu;
     private DcMotorEx intakeL;
@@ -48,17 +48,18 @@ public class Test_MainTeleOp extends OpMode {
     private Servo turret;
     private DcMotorEx flywheel;
 
-    // ===================== State =====================
+    // 狀態
     private double shovelPos = SHOVEL_MIN_POS;
     private double turretPos = TURRET_INIT_POS;
     private double turretTargetPos = TURRET_INIT_POS;
-    private boolean flywheelOn = false;
+    private boolean flywheelOn;
 
     @Override
     public void init() {
         initHardware();
-        telemetry.addLine("Test_MainTeleOp ready");
-        telemetry.addLine("按下 START 後，loop() 才會依照 gamepad 條件驅動機構");
+
+        telemetry.addData("Status", "Initialized");
+        telemetry.addData("Instructions", "G1: LB=吸入、RB=吐出、A=Shovel切換、X/Y=飛輪開關");
         telemetry.update();
     }
 
@@ -72,24 +73,22 @@ public class Test_MainTeleOp extends OpMode {
         updateTurretPosition();
         stopIntake();
         stopFlywheel();
-
-        telemetry.addLine("Started");
-        telemetry.update();
     }
 
     @Override
     public void loop() {
-        // * ===================== Drive =====================
-        double strafe  = dz( gamepad1.left_stick_x ) + SUB_DRIVE_SCALE * dz( gamepad2.left_stick_x );
-        double forward = dz(-gamepad1.left_stick_y ) + SUB_DRIVE_SCALE * dz(-gamepad2.left_stick_y );
-        double turn    = dz( gamepad1.right_stick_x) + SUB_DRIVE_SCALE * dz( gamepad2.right_stick_x);
+        // 底盤：在 loop 直接計算搖桿輸入，再送出馬達輸出。
+        double strafe  = dz(gamepad1.left_stick_x)  + SUB_DRIVE_SCALE * dz(gamepad2.left_stick_x);
+        double forward = dz(-gamepad1.left_stick_y) + SUB_DRIVE_SCALE * dz(-gamepad2.left_stick_y);
+        double turn    = dz(gamepad1.right_stick_x) + SUB_DRIVE_SCALE * dz(gamepad2.right_stick_x);
 
-        strafe  = Range.clip(strafe, -1.0, 1.0);
-        forward = Range.clip(forward, -1.0, 1.0);
-        turn    = Range.clip(turn, -1.0, 1.0);
-        updateDrive(strafe, forward, turn);
+        updateDrive(
+                Range.clip(strafe, -1.0, 1.0),
+                Range.clip(forward, -1.0, 1.0),
+                Range.clip(turn, -1.0, 1.0)
+        );
 
-        // * ===================== Intake =====================
+        // Intake：按住肩鍵運轉，兩個肩鍵都放開時停止。
         if (gamepad1.left_bumper) {
             runIntakeIn();
         } else if (gamepad1.right_bumper) {
@@ -98,12 +97,10 @@ public class Test_MainTeleOp extends OpMode {
             stopIntake();
         }
 
-        // * ===================== Shovel =====================
-        // * gamepad1
+        // 鏟花：G1 A 切換端點，G2 Y/A 每次按下移動一個固定步進。
         if (gamepad1.aWasPressed()) {
             toggleShovel();
         }
-        // * gamepad2
         if (gamepad2.yWasPressed()) {
             raiseShovelOneStep();
         }
@@ -111,7 +108,7 @@ public class Test_MainTeleOp extends OpMode {
             lowerShovelOneStep();
         }
 
-        // * ===================== Turret =====================
+        // 砲台：每次按下 D-pad，目標位置移動一個固定步進。
         if (gamepad2.dpadRightWasPressed()) {
             moveTurretRight();
         }
@@ -119,7 +116,7 @@ public class Test_MainTeleOp extends OpMode {
             moveTurretLeft();
         }
 
-        // * ===================== Flywheel =====================
+        // 飛輪：X/Y 改變狀態，loop 再依狀態持續輸出速度。
         if (gamepad1.xWasPressed()) {
             turnFlywheelOn();
         } else if (gamepad1.yWasPressed()) {
@@ -151,7 +148,7 @@ public class Test_MainTeleOp extends OpMode {
         }
     }
 
-    // * ===================== Hardware Initialization =====================
+    // 硬體初始化
     private void initHardware() {
         MotorEx frontLeft = new MotorEx(hardwareMap, "frontLeft");
         MotorEx frontRight = new MotorEx(hardwareMap, "frontRight");
@@ -189,16 +186,17 @@ public class Test_MainTeleOp extends OpMode {
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
     }
 
-    // ===================== Drive Output =====================
+    // 底盤輸出
     private void updateDrive(double strafe, double forward, double turn) {
         drive.driveFieldCentric(strafe, forward, turn, imu.getHeading());
     }
 
     private double dz(double value) {
+        // 小於死區的輸入視為 0，避免搖桿未完全回中時機構慢慢移動。
         return Math.abs(value) < STICK_DEADZONE ? 0.0 : value;
     }
 
-    // ===================== Intake Output =====================
+    // Intake 動作與輸出
     private void runIntakeIn() {
         updateIntakePower(INTAKE_POWER);
     }
@@ -216,7 +214,7 @@ public class Test_MainTeleOp extends OpMode {
         intakeR.setPower(power);
     }
 
-    // ===================== Shovel Output =====================
+    // 鏟花動作與輸出
     private void toggleShovel() {
         shovelPos = isNear(shovelPos, SHOVEL_MIN_POS)
                 ? SHOVEL_MAX_POS
@@ -235,12 +233,13 @@ public class Test_MainTeleOp extends OpMode {
     }
 
     private void updateShovelPosition() {
+        // 先套用 130°～250° 軟體限位，再同步寫入左右兩顆 servo。
         shovelPos = Range.clip(shovelPos, SHOVEL_MIN_POS, SHOVEL_MAX_POS);
         shovelL.setPosition(shovelPos);
         shovelR.setPosition(shovelPos);
     }
 
-    // ===================== Turret Output =====================
+    // 砲台動作與輸出
     private void moveTurretRight() {
         turretTargetPos += SERVO_STEP;
         updateTurretPosition();
@@ -252,12 +251,13 @@ public class Test_MainTeleOp extends OpMode {
     }
 
     private void updateTurretPosition() {
+        // 砲台只接受 0°～340° 範圍內的目標位置。
         turretTargetPos = Range.clip(turretTargetPos, TURRET_MIN_POS, TURRET_MAX_POS);
         turret.setPosition(turretTargetPos);
         turretPos = turret.getPosition();
     }
 
-    // ===================== Flywheel Output =====================
+    // 飛輪動作與輸出
     private void turnFlywheelOn() {
         flywheelOn = true;
         updateFlywheelVelocity(rpmToTicksPerSec(FLYWHEEL_TARGET_RPM));
@@ -280,13 +280,13 @@ public class Test_MainTeleOp extends OpMode {
         flywheel.setVelocity(ticksPerSecond);
     }
 
-    // ===================== Helpers =====================
+    // 輔助函式與遙測
     private boolean isNear(double value, double target) {
         return Math.abs(value - target) < SERVO_STEP / 2.0;
     }
 
-    // ===================== Telemetry =====================
     private double rpmToTicksPerSec(double rpm) {
+        // DcMotorEx.setVelocity() 使用每秒 encoder ticks，因此先由 RPM 換算。
         return rpm * FLYWHEEL_TICKS_PER_REV / 60.0;
     }
 
@@ -307,7 +307,7 @@ public class Test_MainTeleOp extends OpMode {
                         + SUB_DRIVE_SCALE * dz(-gamepad2.left_stick_y),
                 dz(gamepad1.right_stick_x)
                         + SUB_DRIVE_SCALE * dz(gamepad2.right_stick_x));
-        telemetry.addLine("G1: 左 bumper=吸、右 bumper=吐、A=鏟花切換、X/Y=飛輪開/關");
+        telemetry.addLine("G1: LB=吸入、RB=吐出、A=鏟花切換、X/Y=飛輪開關");
         telemetry.addLine("G2: Y/A=鏟花微調、D-pad 左/右=砲台微調");
 
         telemetry.addLine("=== INTAKE ===");

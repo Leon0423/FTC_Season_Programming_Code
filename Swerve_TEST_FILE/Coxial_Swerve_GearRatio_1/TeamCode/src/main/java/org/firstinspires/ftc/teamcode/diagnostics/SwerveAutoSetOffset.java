@@ -16,7 +16,7 @@ public class SwerveAutoSetOffset extends LinearOpMode {
     public void runOpMode() {
         // 用途：把「目前手動擺好的直走方向」存成每顆 module 的 forward offset。
         // 存完後，下次上電會自動讀這個 offset，不需要重新編譯。
-        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
+        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap, false);
         telemetry.addLine("Point all wheels physically forward, then press A to save offsets.");
         telemetry.addLine("Press X to clear saved offsets and use Constants fallback.");
         telemetry.update();

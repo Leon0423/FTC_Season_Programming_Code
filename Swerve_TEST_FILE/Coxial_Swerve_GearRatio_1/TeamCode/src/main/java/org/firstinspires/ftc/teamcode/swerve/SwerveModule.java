@@ -144,6 +144,7 @@ public class SwerveModule {
         // 這個函式只負責讀 encoder、驗證讀值、更新目前角度與 fault state。
         // 它不會重新讀 offset，也不會歸零 IMU。
         double voltage;
+        double rawWheelAngle;
         double newAngle;
         try {
             voltage = absoluteEncoder.getVoltage();
@@ -157,7 +158,11 @@ public class SwerveModule {
                 rejectInvalidSample();
                 return false;
             }
-            newAngle = voltageToCalibratedAngleRad(voltage);
+            // Keep the raw angle in the same accepted sample as the
+            // calibrated angle. Diagnostics must not perform a second direct
+            // AnalogInput read after the health checks above.
+            rawWheelAngle = voltageToRawWheelAngleRad(voltage);
+            newAngle = SwerveMath.normalizeRadians(rawWheelAngle - savedForwardOffsetRad);
         } catch (RuntimeException e) {
             rejectInvalidSample();
             return false;
@@ -166,6 +171,7 @@ public class SwerveModule {
         // 第一次有效讀值，或 FAULT/reload 後的第一次有效讀值，不做 spike check。
         // 否則 lastValidAngle 可能是舊 anchor，會把正常角度誤判成尖峰。
         if (!hasAcceptedAngle || angleAnchorStale) {
+            lastRawWheelAngleRad = rawWheelAngle;
             acceptAngleWithoutSpikeCheck(newAngle);
             return true;
         }
@@ -178,6 +184,7 @@ public class SwerveModule {
             return false;
         }
 
+        lastRawWheelAngleRad = rawWheelAngle;
         acceptAnchoredAngle(newAngle);
         return true;
     }
@@ -187,7 +194,7 @@ public class SwerveModule {
         // 所以下一筆電壓有效讀值會被當成新的 anchor。
         savedForwardOffsetRad = loadSavedForwardOffset();
         markAnchorStale();
-        refreshAngle();
+        forceOutputsZero();
     }
 
     public void saveCurrentPositionAsForward() {
@@ -210,14 +217,14 @@ public class SwerveModule {
                 .putFloat(offsetPreferenceKey, (float) savedForwardOffsetRad)
                 .apply();
         markAnchorStale();
-        refreshAngle();
+        forceOutputsZero();
     }
 
     public void clearSavedOffset() {
         offsetPreferences.edit().remove(offsetPreferenceKey).apply();
         savedForwardOffsetRad = fallbackOffsetRad;
         markAnchorStale();
-        refreshAngle();
+        forceOutputsZero();
     }
 
     // ===== Module command methods =====
@@ -341,17 +348,29 @@ public class SwerveModule {
     }
 
     public double getRawWheelAngleRad() {
+        // Return the cached, health-checked sample from refreshAngle(). A
+        // getter must not bypass spike rejection or consume another sample in
+        // the same control loop.
+        return lastRawWheelAngleRad;
+    }
+
+    /**
+     * Reads a raw angle for a hand-turn diagnostic. This deliberately does not
+     * update the control-loop fault state because the gear-ratio/direction
+     * tests may be turned faster than the runtime spike limit. It is never used
+     * to command a motor or servo.
+     */
+    public double readRawWheelAngleForDiagnostic() {
         try {
             double voltage = absoluteEncoder.getVoltage();
-            if (Double.isFinite(voltage)) {
+            if (isValidEncoderVoltage(voltage)) {
                 double rawAngle = voltageToRawWheelAngleRad(voltage);
                 if (Double.isFinite(rawAngle)) {
-                    lastRawWheelAngleRad = rawAngle;
+                    return rawAngle;
                 }
             }
         } catch (RuntimeException ignored) {
-            // Keep the last raw angle available to diagnostics if the sensor
-            // briefly throws while being unplugged or powered up.
+            // Keep the last accepted diagnostic value when a read is unavailable.
         }
         return lastRawWheelAngleRad;
     }
@@ -501,7 +520,7 @@ public class SwerveModule {
     private void updateDriveOutput() {
         // v1 預設 open-loop drive：目標速度除以最大速度，轉成 -1 到 1 power。
         // 如果之後需要速度閉環，再打開 SwerveTuning.enableDrivePID。
-        if (Math.abs(targetSpeedMps) < 0.001) {
+        if (Math.abs(targetSpeedMps) < ModuleConstants.kDriveStopSpeedThresholdMps) {
             driveOutput = 0.0;
         } else if (SwerveTuning.enableDrivePID) {
             drivePid.setGains(SwerveTuning.driveP, SwerveTuning.driveI, SwerveTuning.driveD,

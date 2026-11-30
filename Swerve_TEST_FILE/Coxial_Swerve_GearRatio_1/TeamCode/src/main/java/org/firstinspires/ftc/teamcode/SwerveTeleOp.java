@@ -14,7 +14,7 @@ import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
 
 @TeleOp(name = "Swerve_TeleOp", group = "Swerve")
 public class SwerveTeleOp extends LinearOpMode {
-    private static final double kIdleSpeedThreshold = 0.001;
+    private static final double kIdleSpeedThreshold = OIConstants.kIdleSpeedThresholdMps;
 
     // ===== Driver mode 狀態 =====
     // fieldOriented = true：搖桿方向以場地為基準。
@@ -153,19 +153,19 @@ public class SwerveTeleOp extends LinearOpMode {
 
         if (gamepad1.dpad_up && !lastDpadUp) {
             translationMultiplier = Math.min(1.0,
-                    translationMultiplier + SwerveTuning.teleopTranslationMultiplierStep);
+                    translationMultiplier + safeStep(SwerveTuning.teleopTranslationMultiplierStep));
         }
         if (gamepad1.dpad_down && !lastDpadDown) {
             translationMultiplier = Math.max(SwerveTuning.teleopMinMultiplier,
-                    translationMultiplier - SwerveTuning.teleopTranslationMultiplierStep);
+                    translationMultiplier - safeStep(SwerveTuning.teleopTranslationMultiplierStep));
         }
         if (gamepad1.dpad_right && !lastDpadRight) {
             rotationMultiplier = Math.min(1.0,
-                    rotationMultiplier + SwerveTuning.teleopTranslationMultiplierStep);
+                    rotationMultiplier + safeStep(SwerveTuning.teleopRotationMultiplierStep));
         }
         if (gamepad1.dpad_left && !lastDpadLeft) {
             rotationMultiplier = Math.max(SwerveTuning.teleopMinMultiplier,
-                    rotationMultiplier - SwerveTuning.teleopTranslationMultiplierStep);
+                    rotationMultiplier - safeStep(SwerveTuning.teleopRotationMultiplierStep));
         }
         lastDpadUp = gamepad1.dpad_up;
         lastDpadDown = gamepad1.dpad_down;
@@ -183,9 +183,14 @@ public class SwerveTeleOp extends LinearOpMode {
 
     private DriveCommand readDriveCommand() {
         // FTC gamepad 推上通常是負值，所以前進軸要取負號，讓「推上 = 前進」。
-        double xInput = SwerveMath.applyDeadband(-gamepad1.left_stick_y, OIConstants.kDeadband);
-        double yInput = SwerveMath.applyDeadband(gamepad1.left_stick_x, OIConstants.kDeadband);
-        double rotInput = SwerveMath.applyDeadband(gamepad1.right_stick_x, OIConstants.kDeadband);
+        double xInput = safeStickInput(-gamepad1.left_stick_y);
+        double yInput = safeStickInput(gamepad1.left_stick_x);
+        double rotInput = safeStickInput(gamepad1.right_stick_x);
+
+        // Panels can edit the multipliers while TeleOp is running. Clamp or
+        // replace malformed values before they reach the slew limiters.
+        translationMultiplier = safeMultiplier(translationMultiplier);
+        rotationMultiplier = safeMultiplier(rotationMultiplier);
 
         // 搖桿值先經過倍率與加速度限制，再轉成真實速度單位。
         double xSpeed = xLimiter.calculate(xInput * translationMultiplier)
@@ -196,6 +201,25 @@ public class SwerveTeleOp extends LinearOpMode {
                 * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
 
         return new DriveCommand(xSpeed, ySpeed, rotSpeed);
+    }
+
+    private double safeStickInput(double value) {
+        if (!Double.isFinite(value)) {
+            return 0.0;
+        }
+        return SwerveMath.applyDeadband(SwerveMath.clamp(value, -1.0, 1.0),
+                OIConstants.kDeadband);
+    }
+
+    private double safeMultiplier(double value) {
+        double minimum = Double.isFinite(SwerveTuning.teleopMinMultiplier)
+                ? SwerveMath.clamp(SwerveTuning.teleopMinMultiplier, 0.0, 1.0)
+                : 0.10;
+        return Double.isFinite(value) ? SwerveMath.clamp(value, minimum, 1.0) : minimum;
+    }
+
+    private double safeStep(double value) {
+        return Double.isFinite(value) ? SwerveMath.clamp(Math.abs(value), 0.0, 1.0) : 0.0;
     }
 
     private void applyDriveCommand(SwerveSubsystem swerve, DriveCommand command) {

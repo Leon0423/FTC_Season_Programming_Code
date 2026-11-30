@@ -16,6 +16,37 @@
 
 `SwerveTuning` is marked configurable for Panels. Start conservative and change one value at a time.
 
+## Step 0: Manual continuous-input and fault test
+
+Run `Swerve_TeleOp` with the drive wheels lifted first. Keep the translation
+and rotation multipliers low, then hold each input for several seconds and
+change directly to the next one:
+
+1. forward, reverse, strafe left, strafe right;
+2. rotate counter-clockwise and clockwise;
+3. forward + strafe, forward + rotation, then strafe + rotation;
+4. all three axes together, then release all sticks;
+5. toggle field/robot-oriented mode and repeat the same sequence.
+
+Expected behavior:
+
+- each transition remains finite and the slew limiters prevent a one-loop
+  command jump;
+- releasing the sticks holds each module's current angle; enable the explicit
+  X-lock option when an X pose is desired;
+- mixed translation + rotation keeps all four wheel speeds within the
+  configured maximum after equal scaling;
+- a single bad analog sample is rejected, while three consecutive bad samples
+  put that module in `FAULT` and stop the complete drivetrain;
+- after the encoder returns, three consecutive valid samples are required
+  before drive output is enabled again. The first valid recovery sample creates
+  a new angle anchor, so it is not compared with the stale angle.
+
+Use the displayed `state`, `bad`, and `drive` fields to verify these transitions.
+This is a manual sensor test: the Robot Controller cannot inject an analog
+voltage in software, so deliberately wiggle or disconnect one encoder signal
+only while the robot is lifted and supervised.
+
 ## Step 1: Math And Encoder Sanity
 
 Run `Swerve Kinematics Self Test`.
@@ -39,6 +70,12 @@ Before driving, run `Swerve Analog Min Max Tuner` and rotate every module by han
 through several full turns. Copy each module's captured `min` and `max` into its
 own `DriveConstants.k...AnalogMinVolts` and `k...AnalogMaxVolts` fields, then
 redeploy. The runtime angle conversion uses these four ranges independently.
+
+The encoder reader, direction, gear-ratio, offset, turning-PID, and AutoTune
+diagnostics do not use heading. They intentionally construct
+`SwerveSubsystem(hardwareMap, false)`, so an IMU configuration is not required
+to test those module paths. `Swerve_TeleOp` and field-oriented driving still
+require the configured Control Hub IMU.
 
 ## Step 2: Gear Ratio And Offset Calibration
 

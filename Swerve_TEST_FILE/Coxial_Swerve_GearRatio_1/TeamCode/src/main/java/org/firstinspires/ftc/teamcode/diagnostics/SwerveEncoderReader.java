@@ -13,7 +13,9 @@ public class SwerveEncoderReader extends LinearOpMode {
     public void runOpMode() {
         // 用途：只讀取四顆 module 的 absolute encoder 狀態。
         // 這個 OpMode 不應該讓 drive motor 或 turning servo 出力，適合第一步硬體檢查。
-        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
+        // This diagnostic only reads modules; it must also work when no IMU is
+        // configured yet.  The TeleOp is the mode that requires the Control Hub IMU.
+        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap, false);
         SwerveDashboardTelemetry dashboardTelemetry = new SwerveDashboardTelemetry();
         waitForStart();
 

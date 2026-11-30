@@ -128,6 +128,13 @@ public class PinpointLocalizer implements Localization {
     }
 
     private void configure() {
+        if (!Double.isFinite(PinpointConstants.kXPodOffsetMm)
+                || !Double.isFinite(PinpointConstants.kYPodOffsetMm)
+                || !Double.isFinite(PinpointConstants.kYawScalar)
+                || PinpointConstants.kYawScalar <= 0.0) {
+            throw new IllegalArgumentException(
+                    "Pinpoint offsets and yaw scalar must be finite; yaw scalar must be positive");
+        }
         pinpoint.setOffsets(
                 PinpointConstants.kXPodOffsetMm,
                 PinpointConstants.kYPodOffsetMm,

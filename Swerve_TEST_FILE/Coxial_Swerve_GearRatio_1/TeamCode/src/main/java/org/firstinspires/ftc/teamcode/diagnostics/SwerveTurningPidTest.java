@@ -33,7 +33,9 @@ public class SwerveTurningPidTest extends LinearOpMode {
     public void runOpMode() {
         // 參考 Pedro 的 pod PIDF tuning 思路，但不使用 localization/odometry。
         // 這個 OpMode 只測 turning CRServo，drive motor 永遠保持 0。
-        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
+        // PID tuning does not use heading; do not make this test depend on an
+        // IMU configuration that is unrelated to the steering loop.
+        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap, false);
         SwerveDashboardTelemetry dashboardTelemetry = new SwerveDashboardTelemetry();
         ElapsedTime loopTimer = new ElapsedTime();
 

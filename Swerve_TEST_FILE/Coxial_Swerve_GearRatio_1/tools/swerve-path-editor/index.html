@@ -3,107 +3,62 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Swerve Path Editor</title>
+  <title>Pedro Pathing Visualizer</title>
   <style>
-    :root { color-scheme: dark; font-family: Segoe UI, sans-serif; }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #111827; color: #e5e7eb; }
-    header { padding: 14px 18px; border-bottom: 1px solid #374151; }
-    header h1 { margin: 0 0 4px; font-size: 20px; }
-    header p { margin: 0; color: #9ca3af; font-size: 13px; }
-    main { display: grid; grid-template-columns: minmax(420px, 1fr) 360px; gap: 14px; padding: 14px; max-width: 1280px; margin: auto; }
-    .card { background: #1f2937; border: 1px solid #374151; border-radius: 8px; padding: 12px; }
-    canvas { display: block; width: 100%; aspect-ratio: 1; background: #d1d5db; border-radius: 5px; touch-action: none; }
-    .toolbar, .row { display: flex; flex-wrap: wrap; gap: 7px; align-items: end; }
-    .toolbar { margin-bottom: 10px; }
-    button, select, input, textarea { font: inherit; }
-    button { color: #f9fafb; background: #374151; border: 1px solid #4b5563; border-radius: 5px; padding: 7px 9px; cursor: pointer; }
-    button:hover { background: #4b5563; }
-    button.primary { background: #2563eb; border-color: #3b82f6; }
-    button.primary:hover { background: #1d4ed8; }
-    label { display: grid; gap: 4px; color: #9ca3af; font-size: 12px; flex: 1 1 120px; }
-    input, select, textarea { color: #f9fafb; background: #111827; border: 1px solid #4b5563; border-radius: 4px; padding: 6px; }
-    input[type=number] { width: 100%; }
-    h2 { font-size: 15px; margin: 0 0 8px; }
-    .section { border-top: 1px solid #374151; margin-top: 12px; padding-top: 12px; }
-    textarea { width: 100%; min-height: 130px; resize: vertical; font-family: Consolas, monospace; font-size: 12px; }
-    pre { margin: 0; min-height: 170px; max-height: 300px; overflow: auto; white-space: pre-wrap; background: #111827; border: 1px solid #4b5563; border-radius: 4px; padding: 8px; color: #d1d5db; font: 12px/1.45 Consolas, monospace; }
-    #status { min-height: 18px; color: #93c5fd; font-size: 12px; margin-top: 8px; }
-    #events { margin: 8px 0 0; padding-left: 18px; color: #d1d5db; font-size: 12px; }
-    .hint { color: #9ca3af; font-size: 12px; line-height: 1.45; }
-    @media (max-width: 850px) { main { grid-template-columns: 1fr; } }
+    :root { color-scheme: dark; font-family: "Segoe UI", "Noto Sans TC", sans-serif; --bg:#111116; --panel:#19191f; --panel-soft:#24242c; --line:#34343e; --line-strong:#454550; --text:#f4f2f7; --muted:#9c9aa8; --accent:#00B4D8; --yellow:#f6c945; }
+    * { box-sizing:border-box; } html,body { width:100%;height:100%;overflow:hidden; } body { margin:0; background:radial-gradient(circle at 50% -20%,#12313b 0,var(--bg) 48rem); color:var(--text); }
+    button,select,input,textarea { font:inherit; } button { color:var(--text); background:var(--panel-soft); border:1px solid var(--line-strong); border-radius:8px; padding:8px 11px; cursor:pointer; transition:background .16s,border-color .16s,transform .16s; } button:hover:not(:disabled){background:#30303a;border-color:#686875;} button:active:not(:disabled){transform:translateY(1px);} button:disabled{opacity:.42;cursor:not-allowed;} button.primary{background:var(--accent);border-color:#4ed9f0;color:#062630;font-weight:700;} button.primary:hover:not(:disabled){background:#12c8e8;} button.icon-button{width:36px;height:36px;padding:0;display:inline-grid;place-items:center;font-size:18px;} input,select,textarea{color:var(--text);background:#111116;border:1px solid var(--line-strong);border-radius:8px;padding:9px 10px;outline:none;} input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgb(0 180 216 / 14%);} input[type=number]{width:100%;}
+    .topbar{height:60px;display:flex;align-items:center;gap:22px;padding:0 18px;border-bottom:1px solid var(--line);background:rgb(17 17 22 / 92%);backdrop-filter:blur(14px);position:relative;z-index:5;} .brand{display:flex;align-items:center;gap:11px;min-width:240px;} .brand-mark{width:30px;height:30px;display:grid;place-items:center;border-radius:9px;color:#062630;background:var(--accent);box-shadow:0 4px 18px rgb(0 180 216 / 28%);font-size:18px;} .brand strong{font-size:15px;letter-spacing:.01em;} .brand small{display:block;margin-top:2px;color:var(--muted);font-size:11px;} .document-name{color:#c8c5cf;font-size:14px;border-left:1px solid var(--line);padding-left:22px;} .top-actions{margin-left:auto;display:flex;align-items:center;gap:8px;} .top-actions .quiet{border-color:transparent;background:transparent;color:var(--muted);}
+    .app-grid{display:grid;grid-template-columns:220px minmax(420px,1fr) 300px;gap:12px;padding:12px;height:calc(100vh - 60px);max-width:1800px;margin:0 auto;min-height:0;transition:grid-template-columns .22s ease;} .app-grid.sidebar-collapsed{grid-template-columns:52px minmax(420px,1fr) 300px;} .app-grid.inspector-collapsed{grid-template-columns:220px minmax(420px,1fr) 52px;} .app-grid.sidebar-collapsed.inspector-collapsed{grid-template-columns:52px minmax(420px,1fr) 52px;} .panel{background:linear-gradient(160deg,rgb(33 33 42 / 92%),rgb(23 23 29 / 96%));border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px rgb(0 0 0 / 22%);min-height:0;} .sidebar,.inspector{min-height:0;padding:12px;overflow:hidden;} .sidebar{display:flex;flex-direction:column;gap:12px;overflow:auto;} .panel-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px;} .panel-title h2{margin:0;font-size:14px;letter-spacing:.02em;} .panel-title span{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.12em;} .drawer-toggle{width:28px;height:28px;padding:0;border-radius:7px;background:transparent;color:var(--muted);font-size:16px;} .drawer-toggle:hover{color:var(--accent);border-color:var(--accent);} .stack{display:grid;gap:6px;} .section-divider{height:1px;background:var(--line);margin:2px 0;} .path-list{display:grid;gap:6px;} .path-row{display:flex;align-items:center;gap:9px;width:100%;padding:9px 10px;border:1px solid transparent;border-radius:9px;color:#d9d6df;background:transparent;text-align:left;cursor:pointer;} .path-row:hover{background:#202f35;} .path-row.selected{border-color:#087e96;background:linear-gradient(90deg,rgb(0 180 216 / 17%),transparent);color:#fff;} .path-dot{width:9px;height:9px;flex:0 0 auto;border-radius:50%;background:var(--yellow);box-shadow:0 0 0 3px rgb(246 201 69 / 12%);} .path-row small{margin-left:auto;color:var(--muted);font-size:11px;} .sidebar-note{margin-top:auto;padding:10px;color:var(--muted);background:rgb(255 255 255 / 3%);border:1px solid var(--line);border-radius:10px;font-size:11px;line-height:1.45;} .sequence-list{display:grid;gap:5px;margin-top:8px;} .sequence-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;color:var(--muted);font-size:11px;} .sequence-row button{margin-left:auto;padding:1px 6px;color:#fca5a5;}
+    .workspace{min-width:0;display:flex;flex-direction:column;padding:10px;} .workspace-toolbar{display:flex;align-items:center;gap:7px;padding:1px 2px 7px;} .toolbar-spacer{flex:1;} .canvas-frame{position:relative;min-height:0;flex:1;display:grid;place-items:center;overflow:hidden;padding:12px;border:1px solid var(--line);border-radius:12px;background:#16171c;} .canvas-frame::after{content:"FIELD VIEW";position:absolute;right:14px;top:12px;color:rgb(255 255 255 / 35%);font-size:10px;letter-spacing:.16em;pointer-events:none;} canvas{display:block;width:min(100%,760px);height:auto;max-height:100%;aspect-ratio:1;object-fit:contain;background:#1b2025;border-radius:8px;touch-action:none;} .timeline{display:grid;grid-template-columns:auto auto minmax(100px,1fr) auto auto auto auto;align-items:center;gap:8px;padding:9px 4px 0;} .timeline button{padding:6px 9px;} #timelineRange{width:100%;accent-color:var(--accent);cursor:pointer;} .time-readout{min-width:116px;color:#d5d2dc;font-variant-numeric:tabular-nums;font-size:12px;text-align:right;} .speed-control{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:11px;} .speed-control select{width:64px;padding:6px 5px;font-size:12px;}
+    .inspector{overflow:auto;} .floating-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:7px 8px;border:1px solid var(--line);border-radius:10px;background:rgb(17 17 22 / 72%);box-shadow:0 8px 24px rgb(0 0 0 / 18%);} .floating-toolbar .tool-label{margin-right:3px;color:#d5d2dc;font-size:11px;font-weight:600;letter-spacing:.04em;} .floating-toolbar button{padding:6px 8px;font-size:11px;} .sidebar-utilities{display:grid;gap:8px;padding-top:2px;} .sidebar-utilities-title{display:flex;align-items:center;justify-content:space-between;color:#d5d2dc;font-size:12px;font-weight:600;} .utility-section{border:1px solid var(--line);border-radius:9px;background:rgb(255 255 255 / 2%);overflow:hidden;} .utility-section summary{padding:8px 9px;color:#d5d2dc;font-size:11px;font-weight:600;cursor:pointer;list-style:none;} .utility-section summary::-webkit-details-marker{display:none;} .utility-section summary::after{content:"⌄";float:right;color:var(--muted);} .utility-section[open] summary::after{content:"⌃";} .utility-section .utility-content{padding:0 9px 9px;} .utility-content h3{margin:0 0 8px;color:#d5d2dc;font-size:12px;font-weight:600;} .utility-section .file-actions{grid-template-columns:1fr;} .sidebar-utilities textarea{min-height:90px;} .sidebar-utilities pre{max-height:150px;} .inspector>h2{margin:1px 0 14px;font-size:15px;display:flex;align-items:center;justify-content:space-between;} .field-section{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;} .field-section:first-of-type{border-top:0;margin-top:0;padding-top:0;} .field-section.collapsed{padding-bottom:0;} .section-toggle{float:right;margin-top:-5px;width:25px;height:25px;padding:0;border:0;background:transparent;color:var(--muted);font-size:14px;} .section-toggle:hover{color:var(--accent);} .section-body.is-hidden{display:none;} .row{display:flex;flex-wrap:wrap;gap:8px;align-items:end;} label{display:grid;gap:5px;flex:1 1 110px;color:var(--muted);font-size:11px;} label.full{flex-basis:100%;} .field-section h3{margin:0 0 9px;color:#d5d2dc;font-size:12px;font-weight:600;} #events{margin:9px 0 0;padding:0;list-style:none;display:grid;gap:5px;color:#d7d4dc;font-size:11px;} #events li{display:flex;align-items:center;gap:6px;padding:6px 7px;background:rgb(255 255 255 / 4%);border-radius:6px;} #events li button{margin-left:auto;padding:3px 7px;font-size:11px;} #status{min-height:18px;margin:7px 2px 0;color:#8dd7e5;font-size:11px;} #savedState{margin:0 2px;font-size:11px;} #validationOutput{max-height:150px;margin:9px 0 0;padding:9px;overflow:auto;white-space:pre-wrap;color:#c8c5cf;background:#111116;border:1px solid var(--line);border-radius:8px;font:11px/1.45 Consolas,monospace;} textarea{width:100%;min-height:100px;resize:vertical;font-family:Consolas,monospace;font-size:11px;} pre{margin:0;min-height:110px;max-height:190px;overflow:auto;white-space:pre-wrap;color:#d7d4dc;background:#111116;border:1px solid var(--line);border-radius:8px;padding:9px;font:11px/1.45 Consolas,monospace;} .subtle{color:var(--muted);font-size:11px;line-height:1.45;} .file-actions{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;}
+    .sidebar-collapsed .sidebar>div:first-child>*:not(.panel-title),.sidebar-collapsed .sidebar>div:not(:first-child),.sidebar-collapsed .sidebar>.sidebar-note,.inspector-collapsed .inspector>*:not(h2){display:none;} .sidebar-collapsed .sidebar,.inspector-collapsed .inspector{padding:10px 8px;} .sidebar-collapsed .panel-title,.inspector-collapsed .inspector>h2{justify-content:center;} .sidebar-collapsed .panel-title h2,.sidebar-collapsed .panel-title span,.inspector-collapsed .inspector>h2{font-size:0;} .sidebar-collapsed .panel-title h2:before{content:'☰';font-size:17px;color:var(--accent);} .inspector-collapsed .inspector>h2:before{content:'⚙';font-size:17px;color:var(--accent);}
+    @media (max-width:1180px){.app-grid{grid-template-columns:52px minmax(0,1fr) 52px}.app-grid:not(.sidebar-collapsed){grid-template-columns:220px minmax(0,1fr) 52px}.app-grid:not(.inspector-collapsed){grid-template-columns:52px minmax(0,1fr) 300px}.app-grid:not(.sidebar-collapsed):not(.inspector-collapsed){grid-template-columns:220px minmax(0,1fr) 300px}.sidebar,.inspector{position:absolute;top:72px;bottom:12px;width:300px;z-index:4}.sidebar{left:12px}.inspector{right:12px}.sidebar-collapsed .sidebar,.inspector-collapsed .inspector{display:flex;position:relative;inset:auto;width:auto;z-index:auto;}.app-grid:not(.sidebar-collapsed) .sidebar{display:flex}.app-grid:not(.inspector-collapsed) .inspector{display:block}} @media (max-width:760px){.topbar{padding:0 12px;gap:12px}.brand{min-width:0}.document-name{display:none}.top-actions .quiet{display:none}.app-grid{display:grid;grid-template-columns:42px minmax(0,1fr) 42px;padding:7px;height:calc(100vh - 60px)}.app-grid:not(.sidebar-collapsed):not(.inspector-collapsed){grid-template-columns:42px minmax(0,1fr) 42px}.sidebar,.inspector{top:67px;bottom:7px}.workspace{min-height:0}.timeline{grid-template-columns:auto auto 1fr auto}.time-readout{grid-column:1 / -1;text-align:left}.speed-control{grid-column:3 / -1;justify-content:end}}
   </style>
 </head>
 <body>
-<header>
-  <h1>Swerve Path Editor</h1>
-  <p>座標：+X = 前方、+Y = 左方；畫布單位為 inches，程式輸出會轉成 metres/radians。</p>
-</header>
-<main>
-  <section class="card">
-    <div class="toolbar">
-      <button id="addLine" class="primary">新增直線</button>
-      <button id="addBezier">新增 Bézier</button>
-      <button id="deleteSegment">刪除選取段</button>
-      <button id="play">播放</button>
-      <button id="resetAnimation">重設動畫</button>
-    </div>
-    <canvas id="field" width="720" height="720" aria-label="可拖拉的 FTC 場地路徑編輯器"></canvas>
-    <div id="status" aria-live="polite"></div>
-    <div id="savedState" class="hint">Saved</div>
-    <pre id="validationOutput" aria-live="polite"></pre>
-    <p class="hint">拖拉彩色控制點修改路徑；在 Constant/Linear 模式拖拉箭頭尖端可修改 heading。播放時會顯示機器人 footprint。</p>
-  </section>
-
-  <aside class="card">
-    <h2>路徑段</h2>
-    <div class="row">
-      <label>選取段<select id="segmentSelect"></select></label>
-      <label>Heading 模式<select id="headingMode">
-        <option value="tangent">Tangent</option>
-        <option value="reversedTangent">Reversed tangent</option>
-        <option value="constant">Constant</option>
-        <option value="linear">Linear</option>
-      </select></label>
-    </div>
-    <div class="row section">
-      <label>起始 heading (deg)<input id="headingStart" type="number" step="1"></label>
-      <label>結束 heading (deg)<input id="headingEnd" type="number" step="1"></label>
-    </div>
-    <div class="row section">
-      <label>最大速度 (m/s)<input id="maxVelocity" type="number" min="0.01" step="0.01"></label>
-      <label>結束速度 (m/s)<input id="endVelocity" type="number" min="0" step="0.01"></label>
-    </div>
-
-    <div class="section">
-      <h2>事件標記</h2>
-      <div class="row">
-        <label>事件名稱<input id="eventName" type="text" placeholder="例如 intakeOn"></label>
-        <label>距離 (in)<input id="eventDistance" type="number" min="0" step="1"></label>
-        <button id="addEvent">加入</button>
+  <header class="topbar"><div class="brand"><div class="brand-mark">✦</div><div><strong>Pedro Pathing Visualizer</strong><small>FTC autonomous route planner</small></div></div><div class="document-name" id="documentName">Untitled path</div><div class="top-actions"><button class="quiet" id="undo" title="復原">↶</button><button class="quiet" id="redo" title="重做">↷</button><button class="primary" id="copyJava">複製 Java</button></div></header>
+  <main class="app-grid">
+    <aside class="panel sidebar">
+      <div class="sidebar-layers">
+        <div class="panel-title"><h2>Layers</h2><span>Route</span><button class="drawer-toggle" id="toggleSidebar" title="收合圖層與工具">‹</button></div>
+        <div class="path-list" id="pathList"></div>
+        <div class="sequence-list" id="sequenceList"></div>
       </div>
-      <ul id="events"></ul>
-    </div>
-
-    <div class="section">
-      <div class="row">
-        <button id="undo">復原</button>
-        <button id="redo">重做</button>
-        <button id="copyJson">複製 JSON</button>
-        <button id="downloadJson">下載 JSON</button>
-        <button id="loadJson">從 JSON 載入</button>
-        <button id="loadJsonFile">讀取 JSON 檔</button>
-        <input id="jsonFile" type="file" accept="application/json,.json" hidden>
-        <button id="copyJava" class="primary">複製 Java</button>
+      <div class="section-divider"></div>
+      <div class="sidebar-utilities">
+        <div class="sidebar-utilities-title"><span>輸出與檢查</span><span class="subtle">可展開</span></div>
+        <details class="utility-section">
+          <summary>Validation</summary>
+          <div class="utility-content"><div id="validationOutput" aria-live="polite"></div></div>
+        </details>
+        <details class="utility-section">
+          <summary>Project files</summary>
+          <div class="utility-content"><div class="file-actions"><button id="copyJson">複製 PP JSON</button><button id="downloadJson">下載 .pp.json</button><button id="saveLocal">儲存本機</button><button id="loadLocal">載入本機</button><button id="loadJson">從 JSON 載入</button><button id="loadJsonFile">讀取 JSON 檔</button><input id="jsonFile" type="file" accept="application/json,.json,.pp" hidden></div></div>
+        </details>
+        <details class="utility-section">
+          <summary>JSON / 匯出預覽</summary>
+          <div class="utility-content"><h3>JSON</h3><textarea id="jsonOutput" spellcheck="false"></textarea><h3 style="margin-top:14px">Pedro Java</h3><button id="copyPedroJava">複製 Pedro Java</button><pre id="javaOutput"></pre><h3 style="margin-top:14px">Kotlin</h3><button id="copyKotlin">複製 Kotlin</button><pre id="kotlinOutput"></pre><h3 style="margin-top:14px">Points Array</h3><pre id="pointsOutput"></pre></div>
+        </details>
       </div>
-      <h2 style="margin-top:12px">JSON</h2>
-      <textarea id="jsonOutput" spellcheck="false"></textarea>
-      <h2 style="margin-top:12px">Java</h2>
-      <pre id="javaOutput"></pre>
-    </div>
-  </aside>
-</main>
-<script src="editor.js"></script>
+      <div class="sidebar-note">拖曳畫布上的節點調整路線。動畫可以暫停、拖曳時間軸，或用 ◀ ▶ 逐步檢查每一段。鏡像會保留 Pedro 的場地中心座標與角度正負號。</div>
+    </aside>
+    <section class="panel workspace">
+      <div class="workspace-toolbar"><button class="drawer-toggle" id="openSidebar" title="顯示圖層與輸出">☰</button><span class="subtle">Field preview · 144 × 144 in</span><span class="toolbar-spacer"></span><button id="openInspector">設定</button><button id="exportPng">匯出 PNG</button><button class="icon-button" id="resetView" title="重設視圖">⌂</button><button class="icon-button" id="toggleGrid" title="切換場地圖層">▦</button></div>
+      <div class="floating-toolbar" role="toolbar" aria-label="路徑工具"><span class="tool-label">Path tools</span><button id="addLine" class="primary">＋ 直線</button><button id="addBezier">＋ Bézier</button><button id="addThrough">＋ Through 曲線</button><button id="addWait">＋ 等待節點</button><button id="toggleLock">鎖定／解鎖</button><button id="deleteSegment">刪除選取段</button><button id="mirrorPath">左右鏡像</button></div>
+      <div class="canvas-frame"><canvas id="field" width="900" height="900" aria-label="可拖拉的 FTC 場地路徑編輯器"></canvas></div>
+      <div class="timeline"><button id="stepBack" title="往回 1/20 路徑">◀</button><button id="play" class="primary">▶ 播放</button><input id="timelineRange" type="range" min="0" max="1" value="0" step="0.01" aria-label="動畫時間軸"><button id="stepForward" title="往前 1/20 路徑">▶</button><button id="resetAnimation" title="重設動畫">↺</button><span class="speed-control">速度 <select id="animationSpeed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></span><span class="time-readout" id="timelineReadout">0.0 in / 0.0 in</span></div>
+      <div id="status" aria-live="polite"></div><div id="savedState">Saved</div>
+    </section>
+    <aside class="panel inspector"><h2>Path inspector <button class="drawer-toggle" id="toggleInspector" title="收合設定面板">›</button></h2>
+      <div class="field-section"><div class="row"><label class="full">選取段<select id="segmentSelect"></select></label></div><div class="row" style="margin-top:9px"><label>名稱<input id="segmentName" type="text" placeholder="例如 scorePath"></label><label>顏色<input id="segmentColor" type="color" value="#00B4D8"></label></div><div class="row" style="margin-top:9px"><label class="full">Heading 模式<select id="headingMode"><option value="tangent">Tangent</option><option value="reversedTangent">Reverse Tangent</option><option value="constant">Constant</option><option value="linear">Linear</option><option value="facingPoint">Facing Point</option><option value="piecewise">Piecewise</option></select></label></div></div>
+      <div class="field-section"><h3>Heading</h3><div class="row"><label>起始角度<input id="headingStart" type="number" step="1"></label><label>結束角度<input id="headingEnd" type="number" step="1"></label></div><div class="row" style="margin-top:9px"><label>Facing X (in)<input id="facingX" type="number" step="0.1"></label><label>Facing Y (in)<input id="facingY" type="number" step="0.1"></label></div><div class="row" style="margin-top:9px"><label>Piecewise 中間角度<input id="piecewiseAngle" type="number" step="1"></label><label>中間進度 (0–1)<input id="piecewiseAt" type="number" min="0" max="1" step="0.01"></label></div></div>
+      <div class="field-section"><h3>Velocity constraints</h3><div class="row"><label>最大速度 (m/s)<input id="maxVelocity" type="number" min="0.01" step="0.01"></label><label>結束速度 (m/s)<input id="endVelocity" type="number" min="0" step="0.01"></label></div></div>
+      <div class="field-section"><h3>Robot footprint</h3><div class="row"><label>長度 (in)<input id="robotLength" type="number" min="0" step="0.1"></label><label>寬度 (in)<input id="robotWidth" type="number" min="0" step="0.1"></label></div><div class="row" style="margin-top:9px"><label>中心偏移 X<input id="robotOffsetX" type="number" step="0.1"></label><label>中心偏移 Y<input id="robotOffsetY" type="number" step="0.1"></label></div></div>
+      <div class="field-section"><h3>Obstacles</h3><div class="row"><label>X 中心<input id="obstacleX" type="number" step="0.1"></label><label>Y 中心<input id="obstacleY" type="number" step="0.1"></label></div><div class="row" style="margin-top:9px"><label>寬度<input id="obstacleWidth" type="number" min="0.1" step="0.1"></label><label>高度<input id="obstacleHeight" type="number" min="0.1" step="0.1"></label><button id="addObstacle">加入</button></div><ul id="obstacles"></ul></div>
+      <div class="field-section"><h3>Event markers</h3><div class="row"><label>事件名稱<input id="eventName" type="text" placeholder="例如 intakeOn"></label><label>距離 (in)<input id="eventDistance" type="number" min="0" step="1"></label><button id="addEvent">加入</button></div><ul id="events"></ul></div>
+    </aside>
+  </main>
+  <script src="editor.js"></script>
 </body>
 </html>
-

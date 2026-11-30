@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.IMU;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.teamcode.Constants.CalibrationConstants;
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
+import org.firstinspires.ftc.teamcode.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.swerveutil.ChassisSpeeds;
 import org.firstinspires.ftc.teamcode.swerveutil.Rotation2d;
 import org.firstinspires.ftc.teamcode.swerveutil.SwerveDriveKinematics;
@@ -37,6 +38,7 @@ public class SwerveSubsystem {
      * field heading comes from Localization instead.
      */
     public SwerveSubsystem(HardwareMap hardwareMap, boolean useControlHubImu) {
+        validateDriveConfiguration();
         // ===== Module 初始化 =====
         // 建立四顆 module：每顆 module 都有 drive motor、turning CRServo、absolute encoder。
         frontLeft = createModule(
@@ -217,6 +219,33 @@ public class SwerveSubsystem {
         }
         SwerveDriveKinematics.normalizeWheelSpeeds(
                 commandStates, DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
+
+        // A zero joystick command should hold the current wheel angles. Sending
+        // atan2(0, 0) as a new 0-degree target makes every module turn after
+        // the robot stops, which adds a discontinuity before the next input.
+        boolean holdWheelAngles = true;
+        for (SwerveModuleState state : commandStates) {
+            if (Math.abs(state.speedMetersPerSecond)
+                    > ModuleConstants.kDriveStopSpeedThresholdMps) {
+                holdWheelAngles = false;
+                break;
+            }
+        }
+        if (holdWheelAngles) {
+            for (int i = 0; i < commandStates.length; i++) {
+                commandStates[i].angle = Rotation2d.fromRadians(
+                        modules[i].getCurrentAngleRad());
+            }
+        }
+
+        // A single steering encoder fault makes the whole wheel-state command
+        // unsafe.  Stopping only the failed module would leave the other three
+        // wheels pushing the chassis with an unknown force direction.
+        if (!isReadyForCommand()) {
+            stopModules();
+            return;
+        }
+
         lastCommandedChassisSpeeds = kinematics.toChassisSpeeds(commandStates);
         for (int i = 0; i < modules.length; i++) {
             modules[i].setDesiredState(commandStates[i]);
@@ -232,6 +261,10 @@ public class SwerveSubsystem {
 
     public void setXLockPose() {
         // X-Lock：四顆輪子交叉擺放，讓機器人比較不容易被外力推動。
+        if (!isReadyForCommand()) {
+            stopModules();
+            return;
+        }
         frontLeft.alignTurningOnly(Math.toRadians(45.0), false);
         frontRight.alignTurningOnly(Math.toRadians(-45.0), false);
         backLeft.alignTurningOnly(Math.toRadians(-45.0), false);
@@ -348,6 +381,69 @@ public class SwerveSubsystem {
         if (imu == null) {
             throw new IllegalStateException(
                     "Control Hub IMU is disabled; use Pinpoint heading for this autonomous mode");
+        }
+    }
+
+    private static void validateDriveConfiguration() {
+        if (!Double.isFinite(ModuleConstants.kWheelDiameterMeters)
+                || ModuleConstants.kWheelDiameterMeters <= 0.0
+                || !Double.isFinite(ModuleConstants.kDriveGearRatio)
+                || ModuleConstants.kDriveGearRatio <= 0.0
+                || !Double.isFinite(ModuleConstants.kDriveEncoderTicksPerMotorRev)
+                || ModuleConstants.kDriveEncoderTicksPerMotorRev <= 0.0
+                || !Double.isFinite(ModuleConstants.kAnalogEncoderRangeVolts)
+                || ModuleConstants.kAnalogEncoderRangeVolts <= 0.0
+                || !Double.isFinite(ModuleConstants.kServoTurnsPerWheelTurn)
+                || ModuleConstants.kServoTurnsPerWheelTurn <= 0.0) {
+            throw new IllegalArgumentException("Invalid drive encoder or steering gear configuration");
+        }
+        if (!Double.isFinite(DriveConstants.kWheelBaseMeters)
+                || DriveConstants.kWheelBaseMeters <= 0.0
+                || !Double.isFinite(DriveConstants.kTrackWidthMeters)
+                || DriveConstants.kTrackWidthMeters <= 0.0
+                || !Double.isFinite(DriveConstants.kPhysicalMaxSpeedMetersPerSecond)
+                || DriveConstants.kPhysicalMaxSpeedMetersPerSecond <= 0.0
+                || !Double.isFinite(DriveConstants.kTeleDriveMaxSpeedMetersPerSecond)
+                || DriveConstants.kTeleDriveMaxSpeedMetersPerSecond <= 0.0
+                || !Double.isFinite(DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond)
+                || DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond <= 0.0
+                || !Double.isFinite(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond)
+                || DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond < 0.0
+                || !Double.isFinite(DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond)
+                || DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond < 0.0) {
+            throw new IllegalArgumentException("Invalid swerve geometry or speed configuration");
+        }
+        if (!Double.isFinite(ModuleConstants.kAnalogVoltageValidityMarginVolts)
+                || ModuleConstants.kAnalogVoltageValidityMarginVolts < 0.0
+                || ModuleConstants.kAnalogVoltageValidityMarginVolts
+                        >= ModuleConstants.kAnalogEncoderRangeVolts
+                || !Double.isFinite(ModuleConstants.kAnalogMaxDeltaRadPerLoop)
+                || ModuleConstants.kAnalogMaxDeltaRadPerLoop <= 0.0
+                || ModuleConstants.kAnalogInvalidSampleThreshold <= 0) {
+            throw new IllegalArgumentException("Invalid analog encoder fault configuration");
+        }
+        if (!Double.isFinite(ModuleConstants.kTurnP)
+                || !Double.isFinite(ModuleConstants.kTurnI)
+                || !Double.isFinite(ModuleConstants.kTurnD)
+                || !Double.isFinite(ModuleConstants.kTurnMaxOutput)
+                || ModuleConstants.kTurnMaxOutput < 0.0
+                || ModuleConstants.kTurnMaxOutput > 1.0
+                || !Double.isFinite(ModuleConstants.kTurnInitMaxOutput)
+                || ModuleConstants.kTurnInitMaxOutput < 0.0
+                || ModuleConstants.kTurnInitMaxOutput > 1.0
+                || !Double.isFinite(ModuleConstants.kTurnDeadbandRad)
+                || ModuleConstants.kTurnDeadbandRad < 0.0
+                || !Double.isFinite(ModuleConstants.kTurnIntegralMin)
+                || !Double.isFinite(ModuleConstants.kTurnIntegralMax)
+                || ModuleConstants.kTurnIntegralMin > ModuleConstants.kTurnIntegralMax
+                || !Double.isFinite(ModuleConstants.kDriveP)
+                || !Double.isFinite(ModuleConstants.kDriveI)
+                || !Double.isFinite(ModuleConstants.kDriveD)
+                || !Double.isFinite(ModuleConstants.kDriveStopSpeedThresholdMps)
+                || ModuleConstants.kDriveStopSpeedThresholdMps < 0.0
+                || ModuleConstants.kDriveStopSpeedThresholdMps
+                        > DriveConstants.kPhysicalMaxSpeedMetersPerSecond) {
+            throw new IllegalArgumentException("Invalid swerve PID configuration");
         }
     }
 }

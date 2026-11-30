@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1440">
+  <defs>
+    <pattern id="floor" width="48" height="48" patternUnits="userSpaceOnUse"><rect width="48" height="48" fill="#20262b"/><path d="M48 0H0V48" fill="none" stroke="#fff" stroke-opacity=".045"/></pattern>
+    <linearGradient id="red" x1="0" x2="1"><stop stop-color="#d94c72" stop-opacity=".23"/><stop offset="1" stop-color="#d94c72" stop-opacity=".04"/></linearGradient>
+    <linearGradient id="blue" x1="0" x2="1"><stop stop-color="#447ee2" stop-opacity=".04"/><stop offset="1" stop-color="#447ee2" stop-opacity=".23"/></linearGradient>
+  </defs>
+  <rect width="1440" height="1440" fill="url(#floor)"/>
+  <rect x="0" y="0" width="175" height="1440" fill="url(#red)"/><rect x="1265" y="0" width="175" height="1440" fill="url(#blue)"/>
+  <path d="M720 0V1440M0 720H1440" stroke="#eef1f4" stroke-opacity=".48" stroke-width="4"/>
+  <path d="M185 0V1440M1255 0V1440" stroke="#d7dde2" stroke-opacity=".55" stroke-width="5"/>
+  <rect x="0" y="600" width="180" height="240" fill="#f6c945" fill-opacity=".11" stroke="#f6c945" stroke-opacity=".6" stroke-width="4"/><rect x="1260" y="600" width="180" height="240" fill="#f6c945" fill-opacity=".11" stroke="#f6c945" stroke-opacity=".6" stroke-width="4"/>
+  <circle cx="720" cy="720" r="180" fill="#f6c945" fill-opacity=".07" stroke="#f6c945" stroke-opacity=".7" stroke-width="5"/><circle cx="720" cy="720" r="68" fill="#f6c945" fill-opacity=".08" stroke="#f6c945" stroke-opacity=".72" stroke-width="4"/>
+  <path d="M630 720h180M720 630v180" stroke="#f6c945" stroke-opacity=".5" stroke-width="3"/>
+  <rect x="42" y="42" width="1356" height="1356" fill="none" stroke="#9aa4ad" stroke-opacity=".7" stroke-width="8"/>
+</svg>

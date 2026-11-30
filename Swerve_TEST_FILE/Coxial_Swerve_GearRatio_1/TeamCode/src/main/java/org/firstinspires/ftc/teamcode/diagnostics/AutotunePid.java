@@ -79,7 +79,7 @@ public class AutotunePid extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
+        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap, false);
         SwerveDashboardTelemetry dashboard = new SwerveDashboardTelemetry();
 
         telemetry.addLine("Swerve turning AutoTune");

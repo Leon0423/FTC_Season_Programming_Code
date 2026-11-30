@@ -15,7 +15,7 @@ import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
 /** Minimal autonomous example proving the Pinpoint-to-Swerve control loop. */
 @Autonomous(name = "Swerve Pinpoint Path Demo", group = "Swerve")
 public class SwervePinpointPathDemo extends LinearOpMode {
-    private static final double DEMO_MAX_VELOCITY_MPS = 0.25;
+    private static final double DEMO_MAX_VELOCITY_MPS = 0.25; // TODO: set after measuring the assembled robot's safe autonomous speed.
 
     @Override
     public void runOpMode() {
