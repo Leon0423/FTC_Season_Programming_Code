@@ -6,11 +6,8 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.teamcode.swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
 
-@TeleOp(name = "Swerve Auto Set Offset", group = "Swerve Diagnostics")
-public class SwerveAutoSetOffset extends LinearOpMode {
-    // lastA / lastX 用來避免按住按鍵時重複存取 SharedPreferences。
-    private boolean lastA;
-    private boolean lastX;
+@TeleOp(name = "_4_Swerve Auto Set Offset", group = "Swerve Diagnostics")
+public class _4_SwerveAutoSetOffset extends LinearOpMode {
 
     @Override
     public void runOpMode() {
@@ -24,22 +21,20 @@ public class SwerveAutoSetOffset extends LinearOpMode {
 
         while (opModeIsActive()) {
             swerve.periodic();
-            if (gamepad1.a && !lastA) {
+            if (gamepad1.aWasPressed()) {
                 // A：把目前四顆輪子的 raw wheel angle 存成直走方向。
                 swerve.getFrontLeft().saveCurrentPositionAsForward();
                 swerve.getFrontRight().saveCurrentPositionAsForward();
                 swerve.getBackLeft().saveCurrentPositionAsForward();
                 swerve.getBackRight().saveCurrentPositionAsForward();
             }
-            if (gamepad1.x && !lastX) {
+            if (gamepad1.xWasPressed()) {
                 // X：清除場上校正值，回到 Constants 裡的 fallback offset。
                 swerve.getFrontLeft().clearSavedOffset();
                 swerve.getFrontRight().clearSavedOffset();
                 swerve.getBackLeft().clearSavedOffset();
                 swerve.getBackRight().clearSavedOffset();
             }
-            lastA = gamepad1.a;
-            lastX = gamepad1.x;
 
             telemetry.addLine("A: save current physical forward offsets");
             telemetry.addLine("X: clear saved offsets");

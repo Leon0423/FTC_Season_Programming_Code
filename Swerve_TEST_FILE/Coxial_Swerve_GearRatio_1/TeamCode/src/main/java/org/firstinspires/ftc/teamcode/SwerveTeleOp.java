@@ -6,11 +6,11 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Constants.OIConstants;
-import org.firstinspires.ftc.teamcode.dashboard.SwerveDashboardTelemetry;
+import org.firstinspires.ftc.teamcode.swerve.dashboard.SwerveDashboardTelemetry;
 import org.firstinspires.ftc.teamcode.swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
-import org.firstinspires.ftc.teamcode.swerveutil.SlewRateLimiter;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SlewRateLimiter;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
 @TeleOp(name = "Swerve_TeleOp", group = "Swerve")
 public class SwerveTeleOp extends LinearOpMode {

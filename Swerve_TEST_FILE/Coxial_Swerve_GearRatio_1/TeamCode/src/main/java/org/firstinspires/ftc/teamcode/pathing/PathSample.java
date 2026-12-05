@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.pathing;
 
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 
 /** A point sampled from a path, including its travel direction and constraints. */
 public final class PathSample {

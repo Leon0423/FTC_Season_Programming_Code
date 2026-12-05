@@ -7,10 +7,10 @@ import com.qualcomm.robotcore.hardware.CRServo;
 
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Constants.ModuleConstants;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
-@TeleOp(name = "Swerve Analog Min Max Tuner", group = "Swerve Diagnostics")
-public class SwerveAnalogMinMaxTuner extends LinearOpMode {
+@TeleOp(name = "_2_Swerve Analog Min Max Tuner", group = "Swerve Diagnostics")
+public class _2_SwerveAnalogMinMaxTuner extends LinearOpMode {
     private static final String[] MODULE_NAMES = {"FL", "FR", "BL", "BR"};
     private static final String[] ENCODER_NAMES = {
             DriveConstants.kFrontLeftAbsoluteEncoderName,
@@ -41,7 +41,6 @@ public class SwerveAnalogMinMaxTuner extends LinearOpMode {
     private final double[] maxVolts = new double[MODULE_NAMES.length];
     private final double[] lastVolts = new double[MODULE_NAMES.length];
     private final int[] invalidSamples = new int[MODULE_NAMES.length];
-    private boolean lastA;
 
     @Override
     public void runOpMode() {
@@ -62,10 +61,9 @@ public class SwerveAnalogMinMaxTuner extends LinearOpMode {
         waitForStart();
 
         while (opModeIsActive()) {
-            if (gamepad1.a && !lastA) {
+            if (gamepad1.aWasPressed()) {
                 resetMinMax();
             }
-            lastA = gamepad1.a;
 
             for (int i = 0; i < MODULE_NAMES.length; i++) {
                 // 持續送 CRServo 中立訊號，避免 servo 控制端浮著；實際供電仍取決於硬體接線。

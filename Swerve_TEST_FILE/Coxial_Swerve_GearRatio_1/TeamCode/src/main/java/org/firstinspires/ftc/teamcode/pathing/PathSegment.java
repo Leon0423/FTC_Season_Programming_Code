@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode.pathing;
 
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
 /** Base class for line and cubic Bézier path segments. */
 public abstract class PathSegment {

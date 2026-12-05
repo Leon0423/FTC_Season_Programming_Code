@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.swerveutil;
+package org.firstinspires.ftc.teamcode.swerve.swerveutil;
 
 public class Translation2d {
     // 表示一個 2D 位置。這裡主要用來描述每顆 module 相對於機器人中心的位置。

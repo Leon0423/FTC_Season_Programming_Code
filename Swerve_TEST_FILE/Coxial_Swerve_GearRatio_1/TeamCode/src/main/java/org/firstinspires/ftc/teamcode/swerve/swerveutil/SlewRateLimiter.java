@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.swerveutil;
+package org.firstinspires.ftc.teamcode.swerve.swerveutil;
 
 public class SlewRateLimiter {
     private final double rateLimit;

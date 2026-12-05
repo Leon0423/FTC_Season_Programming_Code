@@ -1,9 +1,9 @@
 package org.firstinspires.ftc.teamcode.pathing;
 
-import org.firstinspires.ftc.teamcode.swerveutil.ChassisSpeeds;
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
-import org.firstinspires.ftc.teamcode.swerveutil.Rotation2d;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Rotation2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
 /**
  * Small holonomic follower for the native Swerve stack.

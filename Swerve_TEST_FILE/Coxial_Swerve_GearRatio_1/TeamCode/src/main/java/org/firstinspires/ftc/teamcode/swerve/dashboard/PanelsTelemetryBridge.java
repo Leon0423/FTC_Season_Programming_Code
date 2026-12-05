@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.dashboard;
+package org.firstinspires.ftc.teamcode.swerve.dashboard;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 

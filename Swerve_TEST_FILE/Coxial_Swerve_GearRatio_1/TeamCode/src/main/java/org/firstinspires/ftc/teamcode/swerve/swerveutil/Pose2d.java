@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.swerveutil;
+package org.firstinspires.ftc.teamcode.swerve.swerveutil;
 
 /**
  * A small immutable 2D pose/value type used by localization and pathing.

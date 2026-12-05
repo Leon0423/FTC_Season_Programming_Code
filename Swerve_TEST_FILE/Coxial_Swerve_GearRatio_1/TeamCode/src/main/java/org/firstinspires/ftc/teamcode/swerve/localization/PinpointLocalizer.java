@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.localization;
+package org.firstinspires.ftc.teamcode.swerve.localization;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -7,8 +7,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.teamcode.Constants.PinpointConstants;
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
 /**
  * Localization adapter for the GoBilda Pinpoint two-wheel odometry computer.

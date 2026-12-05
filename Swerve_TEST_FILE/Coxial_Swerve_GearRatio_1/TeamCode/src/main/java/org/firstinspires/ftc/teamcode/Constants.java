@@ -6,8 +6,6 @@ public final class Constants {
     private Constants() {
     }
 
-    // 單一 swerve module 會共用的物理量、PID、類比編碼器與安全保護設定。
-    // 比賽前大多數要調的數值，會先放在這裡作為預設值。
     public static final class ModuleConstants {
         private ModuleConstants() {
         }
@@ -72,7 +70,7 @@ public final class Constants {
 
         // ===== Hardware map 名稱 =====
 
-        // 這些字串必須跟 Robot Controller app 裡面的 Configuration 名稱完全一致。
+        // TODO:
         public static final String kFrontLeftDriveMotorName = "FL";
         public static final String kFrontRightDriveMotorName = "FR";
         public static final String kBackLeftDriveMotorName = "BL";
@@ -92,7 +90,7 @@ public final class Constants {
 
         // ===== 硬體反向設定 =====
 
-        // Drive motor、CRServo、analog encoder 各自獨立反向，調車時不要混在一起改。
+        // TODO: Drive motor、CRServo、analog encoder 反向
         public static final boolean kFrontLeftDriveReversed = false;
         public static final boolean kFrontRightDriveReversed = false;
         public static final boolean kBackLeftDriveReversed = false;
@@ -140,7 +138,7 @@ public final class Constants {
 
         //TODO TeleOp 使用的最大速度。先保守調低也可以，等方向都正確後再拉高。
         public static final double kPhysicalMaxSpeedMetersPerSecond = 0.764;  // TODO: measure the assembled robot's safe maximum speed.
-        public static final double kPhysicalMaxAngularSpeedRadiansPerSecond = 10.879;  // TODO: measure the assembled robot's safe maximum angular speed.
+        public static final double kPhysicalMaxAngularSpeedRadiansPerSecond = 2 * Math.PI;  // TODO: measure the assembled robot's safe maximum angular speed..
         public static final double kTeleDriveMaxSpeedMetersPerSecond = kPhysicalMaxSpeedMetersPerSecond;
         public static final double kTeleDriveMaxAngularSpeedRadiansPerSecond =
                 kPhysicalMaxAngularSpeedRadiansPerSecond / 4; // TODO: choose the driver limit after field testing.

@@ -1,6 +1,6 @@
-package org.firstinspires.ftc.teamcode.localization;
+package org.firstinspires.ftc.teamcode.swerve.localization;
 
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 
 /** Common pose source used by autonomous path followers. */
 public interface Localization {

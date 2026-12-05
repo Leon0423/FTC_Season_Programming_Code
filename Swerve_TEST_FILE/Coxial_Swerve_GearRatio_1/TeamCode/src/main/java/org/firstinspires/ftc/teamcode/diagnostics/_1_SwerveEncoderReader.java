@@ -3,12 +3,12 @@ package org.firstinspires.ftc.teamcode.diagnostics;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
-import org.firstinspires.ftc.teamcode.dashboard.SwerveDashboardTelemetry;
+import org.firstinspires.ftc.teamcode.swerve.dashboard.SwerveDashboardTelemetry;
 import org.firstinspires.ftc.teamcode.swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
 
-@TeleOp(name = "Swerve Encoder Reader", group = "Swerve Diagnostics")
-public class SwerveEncoderReader extends LinearOpMode {
+@TeleOp(name = "_1_Swerve Encoder Reader", group = "Swerve Diagnostics")
+public class _1_SwerveEncoderReader extends LinearOpMode {
     @Override
     public void runOpMode() {
         // 用途：只讀取四顆 module 的 absolute encoder 狀態。

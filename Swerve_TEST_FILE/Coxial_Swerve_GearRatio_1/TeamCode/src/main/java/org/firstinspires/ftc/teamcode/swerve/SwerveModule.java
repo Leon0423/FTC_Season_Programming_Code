@@ -14,10 +14,10 @@ import org.firstinspires.ftc.teamcode.Constants.CalibrationConstants;
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.SwerveTuning;
-import org.firstinspires.ftc.teamcode.swerveutil.Rotation2d;
-import org.firstinspires.ftc.teamcode.swerveutil.SimplePidController;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveModuleState;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Rotation2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SimplePidController;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveModuleState;
 
 public class SwerveModule {
     // ===== Module fault state =====

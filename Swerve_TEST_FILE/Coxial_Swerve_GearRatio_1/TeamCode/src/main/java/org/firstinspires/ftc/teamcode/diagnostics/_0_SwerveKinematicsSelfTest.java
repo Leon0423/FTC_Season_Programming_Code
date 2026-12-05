@@ -4,14 +4,14 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
-import org.firstinspires.ftc.teamcode.swerveutil.ChassisSpeeds;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveDriveKinematics;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveModuleState;
-import org.firstinspires.ftc.teamcode.swerveutil.Translation2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveDriveKinematics;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveModuleState;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Translation2d;
 
-@TeleOp(name = "Swerve Kinematics Self Test", group = "Swerve Diagnostics")
-public class SwerveKinematicsSelfTest extends LinearOpMode {
+@TeleOp(name = "_0_Swerve Kinematics Self Test", group = "Swerve Diagnostics")
+public class _0_SwerveKinematicsSelfTest extends LinearOpMode {
     @Override
     public void runOpMode() {
         // 用途：純數學檢查，不會控制任何硬體。

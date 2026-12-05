@@ -4,12 +4,12 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.dashboard.SwerveDashboardTelemetry;
+import org.firstinspires.ftc.teamcode.swerve.dashboard.SwerveDashboardTelemetry;
 import org.firstinspires.ftc.teamcode.swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
 
-@TeleOp(name = "Swerve Turning PID Test", group = "Swerve Diagnostics")
-public class SwerveTurningPidTest extends LinearOpMode {
+@TeleOp(name = "_7_Swerve Turning PID Test", group = "Swerve Diagnostics")
+public class _7_SwerveTurningPidTest extends LinearOpMode {
     private enum Selection {
         ALL,
         FL,

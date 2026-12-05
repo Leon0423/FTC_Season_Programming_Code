@@ -4,8 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveMath;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
 /** Mutable builder and immutable-after-build view of a sequence of path segments. */
 public class PathSequence {

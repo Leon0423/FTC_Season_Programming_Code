@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode.pathing;
 
-import org.firstinspires.ftc.teamcode.swerveutil.ChassisSpeeds;
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 
 /** Common contract allowing the path follower implementation to be replaced. */
 public interface PathFollowerBackend {

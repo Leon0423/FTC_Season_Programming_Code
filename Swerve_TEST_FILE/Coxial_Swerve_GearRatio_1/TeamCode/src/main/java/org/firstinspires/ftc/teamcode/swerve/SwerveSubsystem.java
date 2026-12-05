@@ -8,11 +8,11 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.teamcode.Constants.CalibrationConstants;
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Constants.ModuleConstants;
-import org.firstinspires.ftc.teamcode.swerveutil.ChassisSpeeds;
-import org.firstinspires.ftc.teamcode.swerveutil.Rotation2d;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveDriveKinematics;
-import org.firstinspires.ftc.teamcode.swerveutil.SwerveModuleState;
-import org.firstinspires.ftc.teamcode.swerveutil.Translation2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Rotation2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveDriveKinematics;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveModuleState;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Translation2d;
 
 public class SwerveSubsystem {
     // ===== Module 與感測器狀態 =====

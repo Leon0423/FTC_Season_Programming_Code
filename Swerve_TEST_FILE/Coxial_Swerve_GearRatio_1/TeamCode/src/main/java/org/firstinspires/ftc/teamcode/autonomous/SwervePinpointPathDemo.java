@@ -4,13 +4,13 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.localization.PinpointLocalizer;
+import org.firstinspires.ftc.teamcode.swerve.localization.PinpointLocalizer;
 import org.firstinspires.ftc.teamcode.pathing.OwnSwerveFollowerBackend;
 import org.firstinspires.ftc.teamcode.pathing.PathFollowerBackend;
 import org.firstinspires.ftc.teamcode.pathing.PathSequence;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
-import org.firstinspires.ftc.teamcode.swerveutil.ChassisSpeeds;
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 
 /** Minimal autonomous example proving the Pinpoint-to-Swerve control loop. */
 @Autonomous(name = "Swerve Pinpoint Path Demo", group = "Swerve")

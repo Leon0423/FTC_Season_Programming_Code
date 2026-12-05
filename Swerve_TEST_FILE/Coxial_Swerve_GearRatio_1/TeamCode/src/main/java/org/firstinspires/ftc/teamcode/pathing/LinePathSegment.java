@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.pathing;
 
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 
 /** Straight-line path segment. */
 public final class LinePathSegment extends PathSegment {

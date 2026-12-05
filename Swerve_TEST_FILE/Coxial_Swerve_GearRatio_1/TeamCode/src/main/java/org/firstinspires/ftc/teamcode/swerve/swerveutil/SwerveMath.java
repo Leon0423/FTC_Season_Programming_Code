@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.swerveutil;
+package org.firstinspires.ftc.teamcode.swerve.swerveutil;
 
 public final class SwerveMath {
     private SwerveMath() {

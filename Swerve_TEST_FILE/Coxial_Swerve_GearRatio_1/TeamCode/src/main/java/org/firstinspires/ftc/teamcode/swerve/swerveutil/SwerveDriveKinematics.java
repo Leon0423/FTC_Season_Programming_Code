@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.swerveutil;
+package org.firstinspires.ftc.teamcode.swerve.swerveutil;
 
 public class SwerveDriveKinematics {
     private final Translation2d[] moduleLocations;

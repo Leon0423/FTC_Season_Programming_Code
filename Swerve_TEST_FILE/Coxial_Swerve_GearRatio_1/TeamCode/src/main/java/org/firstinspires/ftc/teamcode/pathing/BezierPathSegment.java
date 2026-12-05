@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.pathing;
 
-import org.firstinspires.ftc.teamcode.swerveutil.Pose2d;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 
 /** Cubic Bézier path segment with two draggable control points. */
 public final class BezierPathSegment extends PathSegment {
