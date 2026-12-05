@@ -131,7 +131,7 @@
           <tr><td>轉向 PID</td><td><code>FL.angle.currentDeg</code>, <code>FL.angle.targetDeg</code>, <code>FL.turn.errorDeg</code>, <code>FL.turn.output</code>，FR/BL/BR 同理</td></tr>
           <tr><td>Encoder 健康度</td><td><code>*.encoder.voltage</code>, <code>*.state</code>, <code>*.samples.invalid</code></td></tr>
           <tr><td>Drive 輸出</td><td><code>*.drive.output</code>, <code>*.drive.targetMps</code>, <code>*.drive.velocityMps</code></td></tr>
-          <tr><td>整體狀態</td><td><code>loop.ms</code>, <code>loop.hz</code>, <code>imu.headingDeg</code></td></tr>
+          <tr><td>整體狀態</td><td><code>loop.ms</code>, <code>loop.hz</code>, <code>heading.source</code>, <code>pinpoint.headingDeg</code> / <code>pinpoint.xM</code> / <code>pinpoint.yM</code>（Pinpoint）或 <code>imu.headingDeg</code>（IMU）</td></tr>
         </tbody>
       </table>
     </section>
@@ -326,7 +326,7 @@
               <tr><td>單顆輪子 drive 方向相反</td><td><code>*.drive.output</code> 正負號和實際輪子方向</td><td>改該 module 的 drive reversal in <code>Constants</code>。</td></tr>
               <tr><td>單顆輪子轉向越修越遠</td><td><code>*.turn.errorDeg</code> 沒變小，<code>*.turn.output</code> 有輸出</td><td>先改該 module 的 CRServo reversal。</td></tr>
               <tr><td>手轉輪子時角度方向反了</td><td><code>*.angle.currentDeg</code> 變化方向和預期相反</td><td>改該 module 的 analog encoder reversal。</td></tr>
-              <tr><td>Robot-oriented 正常，field-oriented 怪</td><td><code>imu.headingDeg</code></td><td>按 <code>A</code> reset heading；仍怪就檢查 IMU orientation constants。</td></tr>
+              <tr><td>Robot-oriented 正常，field-oriented 怪</td><td><code>pinpoint.headingDeg</code> 或 <code>imu.headingDeg</code></td><td>按 <code>A</code> reset heading；仍怪就檢查 Pinpoint 設定或 IMU orientation constants。</td></tr>
               <tr><td>搖桿放開仍有 module 被鎖住</td><td><code>*.state</code>, <code>*.samples.invalid</code></td><td>如果進 <code>FAULT</code>，先查 encoder 接線/電壓；如果 Y lock 開啟，按 <code>Y</code> 關閉 idle X-lock。</td></tr>
             </tbody>
           </table>

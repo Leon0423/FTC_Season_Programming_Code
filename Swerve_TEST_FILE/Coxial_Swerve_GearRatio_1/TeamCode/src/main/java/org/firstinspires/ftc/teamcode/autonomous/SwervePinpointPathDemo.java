@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.swerve.dashboard.SwerveDashboardTelemetry;
 import org.firstinspires.ftc.teamcode.swerve.localization.PinpointLocalizer;
 import org.firstinspires.ftc.teamcode.pathing.OwnSwerveFollowerBackend;
 import org.firstinspires.ftc.teamcode.pathing.PathFollowerBackend;
@@ -12,15 +13,25 @@ import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 
-/** Minimal autonomous example proving the Pinpoint-to-Swerve control loop. */
+/**
+ * Minimal autonomous example proving the Pinpoint-to-Swerve control loop.
+ *
+ * <p>The heading/position source is chosen by {@link SwerveSubsystem} from
+ * {@code Constants.DriveConstants.kUsePinpoint}.  Path following needs a
+ * robot position, so this OpMode only drives when Pinpoint was detected; with
+ * the Control Hub IMU (heading only) it reports why and stays still.</p>
+ */
 @Autonomous(name = "Swerve Pinpoint Path Demo", group = "Swerve")
 public class SwervePinpointPathDemo extends LinearOpMode {
     private static final double DEMO_MAX_VELOCITY_MPS = 0.25; // TODO: set after measuring the assembled robot's safe autonomous speed.
 
     @Override
     public void runOpMode() {
-        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap, false);
-        PinpointLocalizer localizer = new PinpointLocalizer(hardwareMap);
+        // 陀螺儀自動判斷：Pinpoint 偵測成功時，localizer 就是 subsystem 內的 Pinpoint，
+        // swerve.periodic() 每圈會負責更新它，這裡不要再重複呼叫 update()。
+        SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
+        PinpointLocalizer localizer = swerve.getPinpointLocalizer();
+        SwerveDashboardTelemetry dashboardTelemetry = new SwerveDashboardTelemetry();
         PathFollowerBackend follower = new OwnSwerveFollowerBackend();
 
         Pose2d start = new Pose2d(0.0, 0.0, 0.0);
@@ -43,10 +54,9 @@ public class SwervePinpointPathDemo extends LinearOpMode {
         while (!isStarted() && !isStopRequested()) {
             swerve.periodic();
             swerve.alignAllModulesToZero();
-            localizer.update();
-            telemetry.addData("Pinpoint", localizer.getStatus());
-            telemetry.addData("Pose", localizer.getPose());
+            addLocalizationTelemetry(swerve, localizer);
             telemetry.addData("Modules ready", swerve.isReadyForCommand());
+            dashboardTelemetry.send(telemetry, swerve, 0.0, 0.0, 0.0, 0.0);
             telemetry.update();
             idle();
         }
@@ -57,6 +67,19 @@ public class SwervePinpointPathDemo extends LinearOpMode {
         }
 
         waitForStart();
+
+        if (swerve.getHeadingSource() != SwerveSubsystem.HeadingSource.PINPOINT) {
+            // Control Hub IMU 只有角度、沒有位置，無法做路徑追蹤，所以不出力。
+            swerve.stopModules();
+            while (opModeIsActive()) {
+                telemetry.addLine("PATH DISABLED: path following needs Pinpoint position");
+                addLocalizationTelemetry(swerve, localizer);
+                telemetry.update();
+                idle();
+            }
+            return;
+        }
+
         localizer.resetPose(start);
         follower.follow(path);
         ElapsedTime timer = new ElapsedTime();
@@ -64,7 +87,6 @@ public class SwervePinpointPathDemo extends LinearOpMode {
         boolean safetyStopped = false;
 
         while (opModeIsActive() && follower.isBusy()) {
-            localizer.update();
             swerve.periodic();
 
             double now = timer.seconds();
@@ -72,10 +94,11 @@ public class SwervePinpointPathDemo extends LinearOpMode {
             previousTime = now;
             follower.update(localizer.getPose(), localizer.getVelocity(), dt);
 
-            if (!localizer.isHealthy() || swerve.hasModuleFault()) {
+            // Pinpoint 失效時 subsystem 可能已切到 IMU；IMU 沒有位置，所以自動階段要停下來。
+            if (!swerve.hasPosition() || swerve.hasModuleFault()) {
                 follower.stop();
                 safetyStopped = true;
-                telemetry.addLine("SAFETY STOP: localization or module fault");
+                telemetry.addLine("SAFETY STOP: Pinpoint position lost or module fault");
                 break;
             }
 
@@ -85,19 +108,47 @@ public class SwervePinpointPathDemo extends LinearOpMode {
                     command.vyMetersPerSecond,
                     command.omegaRadiansPerSecond);
 
-            telemetry.addData("Pose", localizer.getPose());
-            telemetry.addData("Velocity", localizer.getVelocity());
+            addLocalizationTelemetry(swerve, localizer);
+            telemetry.addData("Pinpoint Velocity", localizer.getVelocity());
             telemetry.addData("Progress", "%.1f%%", follower.getProgress() * 100.0);
             telemetry.addData("Command", command);
+            dashboardTelemetry.send(telemetry, swerve, dt * 1000.0,
+                    command.vxMetersPerSecond,
+                    command.vyMetersPerSecond,
+                    command.omegaRadiansPerSecond);
             telemetry.update();
             idle();
         }
 
         follower.stop();
         swerve.stopModules();
+        addLocalizationTelemetry(swerve, localizer);
         telemetry.addData("Path result", safetyStopped
                 ? "SAFETY STOP"
                 : (follower.isTimedOut() ? "TIMEOUT" : "COMPLETE"));
         telemetry.update();
+    }
+
+    private void addLocalizationTelemetry(SwerveSubsystem swerve, PinpointLocalizer localizer) {
+        SwerveSubsystem.HeadingSource source = swerve.getHeadingSource();
+        telemetry.addData("Gyro", source.getDisplayName()
+                + (swerve.isPinpointFallbackActive() ? " (Pinpoint fallback)" : ""));
+        telemetry.addData("Gyro Reason", swerve.getHeadingSourceReason());
+        switch (source) {
+            case PINPOINT:
+                telemetry.addData("Pinpoint Status", "%s / device %s",
+                        localizer.getStatus(), localizer.getDeviceStatusName());
+                telemetry.addData("Pinpoint Heading deg", "%.1f", swerve.getHeading());
+                telemetry.addData("Pinpoint Pose", localizer.getPose());
+                break;
+            case CONTROL_HUB_IMU:
+                telemetry.addData("IMU Heading deg", "%.1f", swerve.getHeading());
+                telemetry.addData("Position", "N/A (Control Hub IMU reports heading only)");
+                break;
+            default:
+                telemetry.addData("Heading", "unavailable");
+                telemetry.addData("Position", "unavailable");
+                break;
+        }
     }
 }

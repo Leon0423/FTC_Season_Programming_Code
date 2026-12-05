@@ -9,6 +9,8 @@ import org.firstinspires.ftc.teamcode.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.swerve.dashboard.SwerveDashboardTelemetry;
 import org.firstinspires.ftc.teamcode.swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
+import org.firstinspires.ftc.teamcode.swerve.localization.PinpointLocalizer;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.SlewRateLimiter;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
@@ -46,7 +48,8 @@ public class SwerveTeleOp extends LinearOpMode {
     @Override
     public void runOpMode() {
         // ===== 硬體與 telemetry 初始化 =====
-        // SwerveSubsystem 負責四顆 module、IMU、kinematics 和整體 drive 指令。
+        // SwerveSubsystem 負責四顆 module、陀螺儀、kinematics 和整體 drive 指令。
+        // 陀螺儀依 Constants.DriveConstants.kUsePinpoint 自動選 Pinpoint 或 Control Hub IMU。
         SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap);
 
         // Panels Graph / Telemetry：會把角度、PID error、輸出、電壓等資料送到瀏覽器。
@@ -56,6 +59,7 @@ public class SwerveTeleOp extends LinearOpMode {
 
         telemetry.addLine("Swerve initialized");
         telemetry.addLine("Init: aligning modules to 0 deg when encoder reads are valid");
+        addHeadingTelemetry(swerve);
         telemetry.update();
 
         // Init 階段：還沒按 Start 前，嘗試把四顆輪子溫和地對到 0 度。
@@ -63,6 +67,7 @@ public class SwerveTeleOp extends LinearOpMode {
         while (!isStarted() && !isStopRequested()) {
             swerve.periodic();
             swerve.alignAllModulesToZero();
+            addHeadingTelemetry(swerve);
             addModuleSummary(swerve);
             telemetry.update();
             idle();
@@ -122,7 +127,8 @@ public class SwerveTeleOp extends LinearOpMode {
         // ===== 按鍵 edge-trigger 處理 =====
         calibrationReloadBlocked = false;
 
-        // A：歸零 IMU heading，只影響 field-oriented 的方向基準。
+        // A：歸零目前陀螺儀（Pinpoint 或 Control Hub IMU）的 heading，
+        // 只影響 field-oriented 的方向基準；Pinpoint 的 x/y 位置會保留。
         if (gamepad1.a && !lastA) {
             swerve.zeroHeading();
         }
@@ -240,9 +246,15 @@ public class SwerveTeleOp extends LinearOpMode {
                                     SwerveDashboardTelemetry dashboardTelemetry,
                                     double loopMs,
                                     int slowLoopCount) {
-        telemetry.addData("Mode", fieldOriented ? "Field" : "Robot");
+        if (!fieldOriented) {
+            telemetry.addData("Mode", "Robot");
+        } else if (swerve.isHeadingAvailable()) {
+            telemetry.addData("Mode", "Field (%s)", swerve.getHeadingSource().getDisplayName());
+        } else {
+            telemetry.addData("Mode", "Robot (Field unavailable: no valid heading)");
+        }
         telemetry.addData("Idle X Lock", idleXLock);
-        telemetry.addData("Heading deg", "%.1f", swerve.getHeading());
+        addHeadingTelemetry(swerve);
         telemetry.addData("Speed Mult", "%.0f%%", translationMultiplier * 100.0);
         telemetry.addData("Turn Mult", "%.0f%%", rotationMultiplier * 100.0);
         telemetry.addData("Loop", "%.1f ms / %.1f Hz",
@@ -256,6 +268,36 @@ public class SwerveTeleOp extends LinearOpMode {
             telemetry.addLine("WARNING: loop period repeatedly exceeded target");
         }
         addModuleSummary(swerve);
+    }
+
+    private void addHeadingTelemetry(SwerveSubsystem swerve) {
+        // 依照目前陀螺儀來源顯示不同的角度 / 位置說明：
+        // Pinpoint -> 角度 + x/y 位置；Control Hub IMU -> 只有角度。
+        SwerveSubsystem.HeadingSource source = swerve.getHeadingSource();
+        telemetry.addData("Gyro", source.getDisplayName()
+                + (swerve.isPinpointFallbackActive() ? " (Pinpoint fallback)" : ""));
+        telemetry.addData("Gyro Reason", swerve.getHeadingSourceReason());
+
+        switch (source) {
+            case PINPOINT: {
+                PinpointLocalizer pinpoint = swerve.getPinpointLocalizer();
+                Pose2d pose = swerve.getPose();
+                telemetry.addData("Pinpoint Status", "%s / device %s",
+                        pinpoint.getStatus(), pinpoint.getDeviceStatusName());
+                telemetry.addData("Pinpoint Heading deg", "%.1f", swerve.getHeading());
+                telemetry.addData("Pinpoint Position m", "x %.3f  y %.3f",
+                        pose.getX(), pose.getY());
+                break;
+            }
+            case CONTROL_HUB_IMU:
+                telemetry.addData("IMU Heading deg", "%.1f", swerve.getHeading());
+                telemetry.addData("Position", "N/A (Control Hub IMU reports heading only)");
+                break;
+            default:
+                telemetry.addData("Heading", "unavailable - Robot Mode only");
+                telemetry.addData("Position", "unavailable");
+                break;
+        }
     }
 
     private void addModuleSummary(SwerveSubsystem swerve) {

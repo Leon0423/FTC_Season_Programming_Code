@@ -88,6 +88,15 @@ public final class Constants {
 
         public static final String kImuName = "imu";
 
+        // ===== 陀螺儀（heading 來源）選擇 =====
+
+        // true：SwerveSubsystem 會自動偵測 Pinpoint（名稱見 PinpointConstants.kHardwareName）。
+        //       偵測成功就用 Pinpoint 的位置 + 角度做 Field Mode；
+        //       找不到或初始化失敗時，自動改用 Control Hub IMU（只有角度、沒有位置）。
+        //       行進中 Pinpoint 連續讀值失敗，也會自動切換到 Control Hub IMU 並保持角度連續。
+        // false：只使用 Control Hub IMU 做 Field Mode，不會初始化 Pinpoint。
+        public static final boolean kUsePinpoint = true; // TODO: set false if the robot has no Pinpoint installed.
+
         // ===== 硬體反向設定 =====
 
         // TODO: Drive motor、CRServo、analog encoder 反向

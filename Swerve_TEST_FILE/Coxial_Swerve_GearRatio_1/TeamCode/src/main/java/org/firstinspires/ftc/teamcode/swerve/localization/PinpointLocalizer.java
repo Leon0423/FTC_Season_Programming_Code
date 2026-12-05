@@ -123,6 +123,16 @@ public class PinpointLocalizer implements Localization {
         return isHealthy() ? "OK" : "FAULT (invalid updates: " + consecutiveInvalidUpdates + ")";
     }
 
+    /** Raw Pinpoint device status, e.g. READY, CALIBRATING or FAULT_NO_PODS_DETECTED. */
+    public String getDeviceStatusName() {
+        try {
+            Object status = pinpoint.getDeviceStatus();
+            return status == null ? "UNKNOWN" : status.toString();
+        } catch (RuntimeException ignored) {
+            return "UNKNOWN";
+        }
+    }
+
     public GoBildaPinpointDriver getPinpoint() {
         return pinpoint;
     }

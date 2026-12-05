@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.swerve;
 
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.IMU;
@@ -8,13 +9,43 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.teamcode.Constants.CalibrationConstants;
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Constants.ModuleConstants;
+import org.firstinspires.ftc.teamcode.Constants.PinpointConstants;
+import org.firstinspires.ftc.teamcode.swerve.localization.PinpointLocalizer;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.Pose2d;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.Rotation2d;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveDriveKinematics;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveModuleState;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.Translation2d;
 
 public class SwerveSubsystem {
+    /** Which sensor currently supplies the field-oriented heading. */
+    public enum HeadingSource {
+        /** GoBilda Pinpoint：有位置 (x, y) 也有角度。 */
+        PINPOINT("Pinpoint", "pinpoint"),
+        /** Control Hub 內建 IMU：只有角度，沒有位置。 */
+        CONTROL_HUB_IMU("Control Hub IMU", "imu"),
+        /** 沒有可用的陀螺儀：只能 Robot Mode。 */
+        NONE("None", "none");
+
+        private final String displayName;
+        private final String telemetryKey;
+
+        HeadingSource(String displayName, String telemetryKey) {
+            this.displayName = displayName;
+            this.telemetryKey = telemetryKey;
+        }
+
+        public String getDisplayName() {
+            return displayName;
+        }
+
+        /** Prefix used for Panels graph keys, e.g. pinpoint.headingDeg / imu.headingDeg. */
+        public String getTelemetryKey() {
+            return telemetryKey;
+        }
+    }
+
     // ===== Module 與感測器狀態 =====
     // 四顆 module 的順序固定為 FL、FR、BL、BR。
     // 這個順序必須和 kinematics 輸出的 moduleStates 順序完全一致。
@@ -24,8 +55,15 @@ public class SwerveSubsystem {
     private final SwerveModule backRight;
     private final SwerveModule[] modules;
     private final SwerveDriveKinematics kinematics;
+    // ===== Heading 來源 =====
+    // imu：kUsePinpoint=false 時是主要來源；Pinpoint 為主要來源時當作備援。
+    // pinpointLocalizer：只有 kUsePinpoint=true 且偵測成功時才不是 null。
     private final IMU imu;
-    private double headingOffsetDeg;
+    private final PinpointLocalizer pinpointLocalizer;
+    private HeadingSource headingSource;
+    private String headingSourceReason;
+    private boolean pinpointFallbackActive;
+    private double imuHeadingOffsetDeg;
     private ChassisSpeeds lastCommandedChassisSpeeds = new ChassisSpeeds();
 
     public SwerveSubsystem(HardwareMap hardwareMap) {
@@ -33,11 +71,14 @@ public class SwerveSubsystem {
     }
 
     /**
-     * Creates the drivetrain and optionally initializes the Control Hub IMU.
-     * Autonomous modes using Pinpoint can disable the second IMU because their
-     * field heading comes from Localization instead.
+     * Creates the drivetrain and optionally initializes a heading sensor.
+     *
+     * <p>When {@code useHeadingSensor} is true the heading source is chosen
+     * automatically from {@link DriveConstants#kUsePinpoint}: Pinpoint when it
+     * is enabled and detected, otherwise the Control Hub IMU.  Diagnostics that
+     * never need a heading pass false so no sensor has to be configured.</p>
      */
-    public SwerveSubsystem(HardwareMap hardwareMap, boolean useControlHubImu) {
+    public SwerveSubsystem(HardwareMap hardwareMap, boolean useHeadingSensor) {
         validateDriveConfiguration();
         // ===== Module 初始化 =====
         // 建立四顆 module：每顆 module 都有 drive motor、turning CRServo、absolute encoder。
@@ -110,15 +151,61 @@ public class SwerveSubsystem {
                 new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,
                         -DriveConstants.kTrackWidthMeters / 2.0));
 
-        // ===== IMU 初始化 =====
-        // Control Hub 內建 IMU。Logo/USB 方向要符合機器人實際安裝方向。
-        if (useControlHubImu) {
-            imu = hardwareMap.get(IMU.class, DriveConstants.kImuName);
-            imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
-                    DriveConstants.kImuLogoFacingDirection,
-                    DriveConstants.kImuUsbFacingDirection)));
-        } else {
+        // ===== Heading 來源自動判斷 =====
+        // kUsePinpoint=true：先偵測 Pinpoint，成功就用 Pinpoint；失敗自動退回 Control Hub IMU。
+        // kUsePinpoint=false：只用 Control Hub IMU。
+        // Pinpoint 為主時 IMU 仍會初始化當備援，行進中 Pinpoint 失效可以無縫切換。
+        if (!useHeadingSensor) {
+            pinpointLocalizer = null;
             imu = null;
+            headingSource = HeadingSource.NONE;
+            headingSourceReason = "Heading sensor disabled for this OpMode";
+            return;
+        }
+
+        String pinpointProblem = null;
+        PinpointLocalizer detectedPinpoint = null;
+        if (DriveConstants.kUsePinpoint) {
+            if (hardwareMap.tryGet(GoBildaPinpointDriver.class,
+                    PinpointConstants.kHardwareName) == null) {
+                pinpointProblem = "Pinpoint '" + PinpointConstants.kHardwareName
+                        + "' not in robot config";
+            } else {
+                try {
+                    detectedPinpoint = new PinpointLocalizer(hardwareMap);
+                    detectedPinpoint.update();
+                    if (!detectedPinpoint.isHealthy()) {
+                        pinpointProblem = "Pinpoint not responding ("
+                                + detectedPinpoint.getStatus() + ")";
+                        detectedPinpoint = null;
+                    }
+                } catch (IllegalArgumentException e) {
+                    // Constants 設錯（offset、yaw scalar 等）要直接報錯，不能默默換成 IMU。
+                    throw e;
+                } catch (RuntimeException e) {
+                    pinpointProblem = "Pinpoint init failed (" + e.getClass().getSimpleName() + ")";
+                    detectedPinpoint = null;
+                }
+            }
+        }
+        pinpointLocalizer = detectedPinpoint;
+        imu = tryInitializeControlHubImu(hardwareMap);
+
+        if (pinpointLocalizer != null) {
+            headingSource = HeadingSource.PINPOINT;
+            headingSourceReason = imu != null
+                    ? "Pinpoint detected (Control Hub IMU standby)"
+                    : "Pinpoint detected (no IMU backup)";
+        } else if (imu != null) {
+            headingSource = HeadingSource.CONTROL_HUB_IMU;
+            headingSourceReason = DriveConstants.kUsePinpoint
+                    ? pinpointProblem + " -> using Control Hub IMU"
+                    : "kUsePinpoint = false -> using Control Hub IMU";
+        } else {
+            headingSource = HeadingSource.NONE;
+            headingSourceReason = (pinpointProblem != null ? pinpointProblem + "; " : "")
+                    + "Control Hub IMU '" + DriveConstants.kImuName
+                    + "' unavailable -> Field Mode disabled";
         }
     }
 
@@ -130,30 +217,95 @@ public class SwerveSubsystem {
         for (SwerveModule module : modules) {
             module.refreshAngle();
         }
+        updateHeadingSource();
     }
 
+    /**
+     * Sets the current robot direction as heading 0 for the active source.
+     * Pinpoint keeps its x/y position and only resets heading; the IMU stores
+     * a software offset without resetting the hardware.
+     */
     public void zeroHeading() {
-        // 不重設 IMU 硬體本身，只記住目前角度當作新的 0 度。
-        requireControlHubImu();
-        headingOffsetDeg = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
+        switch (headingSource) {
+            case PINPOINT:
+                Pose2d pose = pinpointLocalizer.getPose();
+                pinpointLocalizer.resetPose(new Pose2d(pose.getX(), pose.getY(), 0.0));
+                break;
+            case CONTROL_HUB_IMU:
+                imuHeadingOffsetDeg = readImuYawDeg();
+                break;
+            default:
+                break;
+        }
     }
 
+    /**
+     * Heading in degrees, roughly -180 to +180, counter-clockwise positive.
+     * Returns NaN when no heading source is available.
+     */
     public double getHeading() {
-        // 回傳以 zeroHeading() 為基準的 heading，範圍約為 -180 到 +180 度。
-        requireControlHubImu();
-        double raw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
-        return Math.IEEEremainder(raw - headingOffsetDeg, 360.0);
+        switch (headingSource) {
+            case PINPOINT:
+                return Math.IEEEremainder(
+                        Math.toDegrees(pinpointLocalizer.getPose().getHeading()), 360.0);
+            case CONTROL_HUB_IMU:
+                return Math.IEEEremainder(readImuYawDeg() - imuHeadingOffsetDeg, 360.0);
+            default:
+                return Double.NaN;
+        }
     }
 
     public Rotation2d getRotation2d() {
         return Rotation2d.fromDegrees(getHeading());
     }
 
+    /** True when the active heading source can be trusted for Field Mode. */
+    public boolean isHeadingAvailable() {
+        switch (headingSource) {
+            case PINPOINT:
+                return pinpointLocalizer.isHealthy();
+            case CONTROL_HUB_IMU:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** True when the active source also reports robot position (Pinpoint only). */
+    public boolean hasPosition() {
+        return headingSource == HeadingSource.PINPOINT && pinpointLocalizer.isHealthy();
+    }
+
+    /** Pinpoint field pose in metres/radians, or null when the active source has no position. */
+    public Pose2d getPose() {
+        return headingSource == HeadingSource.PINPOINT ? pinpointLocalizer.getPose() : null;
+    }
+
+    public HeadingSource getHeadingSource() {
+        return headingSource;
+    }
+
+    /** Why this heading source was chosen, for Driver Station / Panels telemetry. */
+    public String getHeadingSourceReason() {
+        return headingSourceReason;
+    }
+
+    /** True after Pinpoint failed during the run and the IMU took over. */
+    public boolean isPinpointFallbackActive() {
+        return pinpointFallbackActive;
+    }
+
+    /** Detected Pinpoint, or null when Pinpoint is disabled or not detected. */
+    public PinpointLocalizer getPinpointLocalizer() {
+        return pinpointLocalizer;
+    }
+
     // ===== Drive 指令 =====
 
     public void drive(double xSpeedMetersPerSecond, double ySpeedMetersPerSecond,
                       double rotationRadiansPerSecond, boolean fieldOriented) {
-        if (fieldOriented) {
+        // 沒有可信任的 heading 時，Field Mode 會轉錯方向，改用 Robot Mode 比較安全。
+        if (fieldOriented && isHeadingAvailable()) {
             driveFieldRelative(
                     xSpeedMetersPerSecond,
                     ySpeedMetersPerSecond,
@@ -377,10 +529,41 @@ public class SwerveSubsystem {
                 offsetPreferenceKey);
     }
 
-    private void requireControlHubImu() {
-        if (imu == null) {
-            throw new IllegalStateException(
-                    "Control Hub IMU is disabled; use Pinpoint heading for this autonomous mode");
+    private void updateHeadingSource() {
+        if (headingSource != HeadingSource.PINPOINT) {
+            return;
+        }
+        pinpointLocalizer.update();
+        if (pinpointLocalizer.isHealthy() || imu == null) {
+            return;
+        }
+        // Pinpoint 連續讀值失敗：切到 Control Hub IMU。
+        // 用 Pinpoint 最後一個有效角度當 IMU 的基準，讓 Field Mode 方向不會突然跳。
+        double lastGoodHeadingDeg = Math.toDegrees(pinpointLocalizer.getPose().getHeading());
+        imuHeadingOffsetDeg = readImuYawDeg() - lastGoodHeadingDeg;
+        headingSource = HeadingSource.CONTROL_HUB_IMU;
+        pinpointFallbackActive = true;
+        headingSourceReason = "Pinpoint lost during run ("
+                + pinpointLocalizer.getStatus() + ") -> switched to Control Hub IMU";
+    }
+
+    private double readImuYawDeg() {
+        return imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
+    }
+
+    private static IMU tryInitializeControlHubImu(HardwareMap hardwareMap) {
+        // Control Hub 內建 IMU。Logo/USB 方向要符合機器人實際安裝方向。
+        IMU found = hardwareMap.tryGet(IMU.class, DriveConstants.kImuName);
+        if (found == null) {
+            return null;
+        }
+        try {
+            boolean ok = found.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
+                    DriveConstants.kImuLogoFacingDirection,
+                    DriveConstants.kImuUsbFacingDirection)));
+            return ok ? found : null;
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

@@ -12,7 +12,8 @@
     - `*.encoder.voltage`
     - `*.drive.output`、`*.drive.velocityMps`
     - `*.state`、`*.samples.invalid`
-    - `loop.ms`、`loop.hz`、`imu.headingDeg`
+    - `loop.ms`、`loop.hz`、`heading.source`（0=Pinpoint、1=IMU、2=None）
+    - 使用 Pinpoint 時：`pinpoint.headingDeg`、`pinpoint.xM`、`pinpoint.yM`；使用 Control Hub IMU 時：`imu.headingDeg`（IMU 沒有位置）
 
 `SwerveTuning` 已標記為可在 Panels 中調整。從保守數值開始，每次只更改一個參數。
 
@@ -58,7 +59,7 @@
 
 行駛前，先執行 `Swerve Analog Min Max Tuner`，並以手轉動每個模組完整旋轉數圈。將各模組記錄到的 `min` 與 `max` 複製至各自的 `DriveConstants.k...AnalogMinVolts` 與 `k...AnalogMaxVolts` 欄位，然後重新部署。執行期的角度換算獨立使用這四組範圍。
 
-編碼器讀取、方向、齒輪比、偏移量、轉向 PID 與 AutoTune 診斷皆不使用航向（heading）。這些程式刻意以 `SwerveSubsystem(hardwareMap, false)` 建構，因此測試這些模組路徑不需要設定 IMU。`Swerve_TeleOp` 與場地導向駕駛仍需要已設定的 Control Hub IMU。
+編碼器讀取、方向、齒輪比、偏移量、轉向 PID 與 AutoTune 診斷皆不使用航向（heading）。這些程式刻意以 `SwerveSubsystem(hardwareMap, false)` 建構，因此測試這些模組路徑不需要設定 IMU。`Swerve_TeleOp` 的場地導向駕駛會依 `DriveConstants.kUsePinpoint` 自動選擇陀螺儀：`true` 時優先使用偵測到的 Pinpoint（位置 + 角度），找不到或行進中失效時自動改用 Control Hub IMU；`false` 時只使用 Control Hub IMU。兩者都無法使用時只能 Robot Mode。
 
 ## 步驟 2：齒輪比與偏移量校正
 
