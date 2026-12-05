@@ -30,6 +30,8 @@ public final class SwerveTuning {
 
     // Drive PID 先關閉。等輪角、方向、offset 都確認後，再考慮速度閉迴路。
     public static boolean enableDrivePID = Constants.ModuleConstants.kEnableDrivePID;
+    // 輪子轉向未到位時，drive 速度乘上 cos(轉向誤差)，避免往錯的方向拖車。
+    public static boolean enableCosineCompensation = Constants.ModuleConstants.kEnableCosineCompensation;
     public static double driveP = Constants.ModuleConstants.kDriveP;
     public static double driveI = Constants.ModuleConstants.kDriveI;
     public static double driveD = Constants.ModuleConstants.kDriveD;

@@ -48,6 +48,8 @@ public final class Constants {
 
         // v1 預設 drive 開迴路，先讓車能穩定動；速度 PID 可之後再打開調。
         public static final boolean kEnableDrivePID = false;
+        // 轉向誤差越大，drive 輸出越小（乘上 cos(誤差)）。測試轉向方向時可在 Panels 關閉比較。
+        public static final boolean kEnableCosineCompensation = true;
         public static final double kDriveP = 0.0; // TODO: tune only after open-loop drive is validated.
         public static final double kDriveI = 0.0; // TODO: tune only after open-loop drive is validated.
         public static final double kDriveD = 0.0; // TODO: tune only after open-loop drive is validated.

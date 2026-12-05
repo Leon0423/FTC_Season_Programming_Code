@@ -197,19 +197,23 @@ public class SwerveModule {
         forceOutputsZero();
     }
 
-    public void saveCurrentPositionAsForward() {
-        // 校正用：把「目前物理輪角」存成直走方向 offset。
-        // 使用前必須先把四顆輪子手動對正直走。
+    /**
+     * 校正用：把「目前物理輪角」存成直走方向 offset。
+     * 使用前必須先把四顆輪子手動對正直走。
+     *
+     * @return true 代表已存檔；false 代表這次讀值無效、沒有存（呼叫端要提示使用者）。
+     */
+    public boolean saveCurrentPositionAsForward() {
         double voltage;
         try {
             voltage = absoluteEncoder.getVoltage();
         } catch (RuntimeException e) {
             rejectInvalidSample();
-            return;
+            return false;
         }
         if (!isValidEncoderVoltage(voltage)) {
             rejectInvalidSample();
-            return;
+            return false;
         }
         double rawWheelAngle = voltageToRawWheelAngleRad(voltage);
         savedForwardOffsetRad = SwerveMath.normalizeRadians(rawWheelAngle);
@@ -218,6 +222,7 @@ public class SwerveModule {
                 .apply();
         markAnchorStale();
         forceOutputsZero();
+        return true;
     }
 
     public void clearSavedOffset() {
@@ -520,16 +525,25 @@ public class SwerveModule {
     private void updateDriveOutput() {
         // v1 預設 open-loop drive：目標速度除以最大速度，轉成 -1 到 1 power。
         // 如果之後需要速度閉環，再打開 SwerveTuning.enableDrivePID。
-        if (Math.abs(targetSpeedMps) < ModuleConstants.kDriveStopSpeedThresholdMps) {
+        //
+        // Cosine compensation：輪子還沒轉到目標角時，只輸出「投影在目標方向上」的速度。
+        // 誤差 0 度 = 全速；誤差 60 度 = 一半；誤差 90 度 = 0。
+        // optimize() 已保證 |誤差| <= 90 度，所以 cos 不會是負值；仍用 max(0, …) 保險。
+        // turningErrorRad 是 updateTurningOutput() 在同一圈剛算好的值。
+        double driveSpeedMps = targetSpeedMps;
+        if (SwerveTuning.enableCosineCompensation && Double.isFinite(turningErrorRad)) {
+            driveSpeedMps *= Math.max(0.0, Math.cos(turningErrorRad));
+        }
+        if (Math.abs(driveSpeedMps) < ModuleConstants.kDriveStopSpeedThresholdMps) {
             driveOutput = 0.0;
         } else if (SwerveTuning.enableDrivePID) {
             drivePid.setGains(SwerveTuning.driveP, SwerveTuning.driveI, SwerveTuning.driveD,
                     -1.0, 1.0);
-            double speedError = targetSpeedMps - getDriveVelocityMetersPerSecond();
-            double openLoop = targetSpeedMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
+            double speedError = driveSpeedMps - getDriveVelocityMetersPerSecond();
+            double openLoop = driveSpeedMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
             driveOutput = openLoop + drivePid.calculateFromError(speedError);
         } else {
-            driveOutput = targetSpeedMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
+            driveOutput = driveSpeedMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
         }
         driveOutput = Double.isFinite(driveOutput)
                 ? SwerveMath.clamp(driveOutput, -1.0, 1.0) : 0.0;

@@ -34,6 +34,21 @@ public final class PathEventScheduler {
         }
     }
 
+    /**
+     * Fire every event not yet fired. Called when a path completes normally,
+     * so an event placed at or past the path's (approximate) total length is
+     * not silently dropped.
+     */
+    public void fireRemaining(PathEventListener listener) {
+        if (listener == null) {
+            return;
+        }
+        while (nextEventIndex < events.size()) {
+            listener.onEvent(events.get(nextEventIndex));
+            nextEventIndex++;
+        }
+    }
+
     public List<PathEvent> getEvents() {
         return events;
     }

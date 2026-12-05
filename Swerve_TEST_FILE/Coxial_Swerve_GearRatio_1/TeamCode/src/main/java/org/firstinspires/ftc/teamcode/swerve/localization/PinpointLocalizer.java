@@ -29,6 +29,7 @@ public class PinpointLocalizer implements Localization {
     private int consecutiveInvalidUpdates;
     private boolean healthy;
     private boolean initializationFailed;
+    private GoBildaPinpointDriver.DeviceStatus lastDeviceStatus;
 
     public PinpointLocalizer(HardwareMap hardwareMap) {
         pinpoint = hardwareMap.get(
@@ -48,13 +49,16 @@ public class PinpointLocalizer implements Localization {
 
     @Override
     public void update() {
-        long now = System.nanoTime();
-        double dt = previousUpdateNanos == 0L
-                ? 0.0 : (now - previousUpdateNanos) * 1.0e-9;
-        previousUpdateNanos = now;
-
         try {
             pinpoint.update();
+            // A Pinpoint that is calibrating, cannot see a pod, or reports a bad
+            // read still returns finite numbers (often a frozen or zero pose),
+            // so a finite check alone would call it healthy.
+            lastDeviceStatus = pinpoint.getDeviceStatus();
+            if (lastDeviceStatus != GoBildaPinpointDriver.DeviceStatus.READY) {
+                rejectUpdate();
+                return;
+            }
             Pose2D sensorPose = pinpoint.getPosition();
             double x = sensorPose.getX(DistanceUnit.METER);
             double y = sensorPose.getY(DistanceUnit.METER);
@@ -65,7 +69,14 @@ public class PinpointLocalizer implements Localization {
             }
 
             Pose2d newPose = new Pose2d(x, y, heading);
-            if (dt >= PinpointConstants.kMinimumVelocityDtSeconds && previousUpdateNanos != 0L) {
+            // dt is measured from the last *accepted* pose, not the last call.
+            // After a rejected read, previousPose is two loops old, so dividing
+            // by one loop's time would roughly double the velocity estimate.
+            long now = System.nanoTime();
+            double dt = previousUpdateNanos == 0L
+                    ? 0.0 : (now - previousUpdateNanos) * 1.0e-9;
+            previousUpdateNanos = now;
+            if (dt >= PinpointConstants.kMinimumVelocityDtSeconds) {
                 double headingDelta = SwerveMath.angleDifferenceRad(
                         newPose.getHeading(), previousPose.getHeading());
                 velocity = new Pose2d(
@@ -120,7 +131,11 @@ public class PinpointLocalizer implements Localization {
 
     @Override
     public String getStatus() {
-        return isHealthy() ? "OK" : "FAULT (invalid updates: " + consecutiveInvalidUpdates + ")";
+        String device = lastDeviceStatus == null ? "unknown" : lastDeviceStatus.name();
+        return isHealthy()
+                ? "OK (" + device + ")"
+                : "FAULT (device " + device
+                        + ", invalid updates: " + consecutiveInvalidUpdates + ")";
     }
 
     public GoBildaPinpointDriver getPinpoint() {

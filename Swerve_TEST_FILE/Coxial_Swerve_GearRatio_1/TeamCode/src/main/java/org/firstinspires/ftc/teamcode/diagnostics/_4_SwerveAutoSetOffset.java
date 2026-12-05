@@ -19,14 +19,28 @@ public class _4_SwerveAutoSetOffset extends LinearOpMode {
         telemetry.update();
         waitForStart();
 
+        String lastResult = "";
         while (opModeIsActive()) {
             swerve.periodic();
             if (gamepad1.aWasPressed()) {
                 // A：把目前四顆輪子的 raw wheel angle 存成直走方向。
-                swerve.getFrontLeft().saveCurrentPositionAsForward();
-                swerve.getFrontRight().saveCurrentPositionAsForward();
-                swerve.getBackLeft().saveCurrentPositionAsForward();
-                swerve.getBackRight().saveCurrentPositionAsForward();
+                // 四顆要嘛全部存、要嘛全部不存：只存三顆會讓底盤 offset 混用新舊值。
+                if (!swerve.isReadyForCommand()) {
+                    lastResult = "NOT SAVED: a module is not OK (check state/V below), fix it and press A again";
+                } else {
+                    StringBuilder failed = new StringBuilder();
+                    for (SwerveModule module : new SwerveModule[] {
+                            swerve.getFrontLeft(), swerve.getFrontRight(),
+                            swerve.getBackLeft(), swerve.getBackRight()}) {
+                        if (!module.saveCurrentPositionAsForward()) {
+                            failed.append(module.getModuleName()).append(' ');
+                        }
+                    }
+                    lastResult = failed.length() == 0
+                            ? "SAVED all 4 offsets"
+                            : "WARNING: save failed for " + failed
+                                    + "- those keep their old offset; press A again";
+                }
             }
             if (gamepad1.xWasPressed()) {
                 // X：清除場上校正值，回到 Constants 裡的 fallback offset。
@@ -34,6 +48,10 @@ public class _4_SwerveAutoSetOffset extends LinearOpMode {
                 swerve.getFrontRight().clearSavedOffset();
                 swerve.getBackLeft().clearSavedOffset();
                 swerve.getBackRight().clearSavedOffset();
+                lastResult = "CLEARED saved offsets (using Constants fallback)";
+            }
+            if (!lastResult.isEmpty()) {
+                telemetry.addLine(lastResult);
             }
 
             telemetry.addLine("A: save current physical forward offsets");

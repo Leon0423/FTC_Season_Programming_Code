@@ -95,6 +95,12 @@ public class PathSequence {
         return cachedTotalLength;
     }
 
+    /** Approximate arc length of each segment, in path order (a copy). */
+    public double[] getSegmentLengthsMeters() {
+        ensureLengthCache();
+        return cachedSegmentLengths.clone();
+    }
+
     public PathSample sampleByDistance(double distanceMeters) {
         if (segments.isEmpty()) {
             throw new IllegalStateException("Cannot sample an empty path");
@@ -115,46 +121,98 @@ public class PathSequence {
         return segments.get(segments.size() - 1).sample(1.0, totalLength);
     }
 
-    /** Find the closest path point using coarse sampling and local refinement. */
+    /**
+     * Find the closest point on the whole path. Use this only for display or
+     * one-off checks: a path that crosses or returns to itself has several
+     * nearby points, and a global search can jump between them. The follower
+     * uses {@link #closestSampleInWindow} instead.
+     */
     public PathSample closestSample(Pose2d pose) {
+        return closestSampleInWindow(pose, 0.0, getTotalLengthMeters());
+    }
+
+    /**
+     * Find the closest path point whose distance along the path lies in
+     * [fromDistance, toDistance]. Limiting the search to a window just ahead of
+     * the last progress keeps progress monotonic, so a path that loops back to
+     * its start, or crosses itself, is followed in order instead of jumping to
+     * a later (or earlier) part that happens to be physically close.
+     */
+    public PathSample closestSampleInWindow(Pose2d pose,
+                                            double fromDistance,
+                                            double toDistance) {
         if (segments.isEmpty()) {
             throw new IllegalStateException("Cannot search an empty path");
         }
+        ensureLengthCache();
+        double totalLength = cachedTotalLength;
+        double from = SwerveMath.clamp(
+                Double.isFinite(fromDistance) ? fromDistance : 0.0, 0.0, totalLength);
+        double to = SwerveMath.clamp(
+                Double.isFinite(toDistance) ? toDistance : totalLength, from, totalLength);
+
         PathSample best = null;
         double bestDistance = Double.POSITIVE_INFINITY;
-        ensureLengthCache();
         double distanceBefore = 0.0;
         for (int segmentIndex = 0; segmentIndex < segments.size(); segmentIndex++) {
             PathSegment segment = segments.get(segmentIndex);
             double length = cachedSegmentLengths[segmentIndex];
-            double bestT = 0.0;
-            for (int i = 0; i <= 60; i++) {
-                double t = i / 60.0;
-                double distance = pose.distanceTo(segment.positionAt(t));
+            double segmentStart = distanceBefore;
+            double segmentEnd = distanceBefore + length;
+            distanceBefore = segmentEnd;
+            if (segmentEnd < from || segmentStart > to) {
+                continue;
+            }
+
+            if (length < 1.0e-9) {
+                double distance = pose.distanceTo(segment.positionAt(0.0));
                 if (distance < bestDistance) {
                     bestDistance = distance;
+                    best = segment.sample(0.0, segmentStart);
+                }
+                continue;
+            }
+
+            double tMin = SwerveMath.clamp((from - segmentStart) / length, 0.0, 1.0);
+            double tMax = SwerveMath.clamp((to - segmentStart) / length, 0.0, 1.0);
+            double span = tMax - tMin;
+            int coarseSteps = 60;
+            double bestT = Double.NaN;
+            double segmentBestDistance = Double.POSITIVE_INFINITY;
+            for (int i = 0; i <= coarseSteps; i++) {
+                double t = tMin + span * i / coarseSteps;
+                double distance = pose.distanceTo(segment.positionAt(t));
+                if (distance < segmentBestDistance) {
+                    segmentBestDistance = distance;
                     bestT = t;
-                    best = segment.sample(t, distanceBefore + length * t);
                 }
             }
-            double step = 1.0 / 60.0;
-            for (int iteration = 0; iteration < 3; iteration++) {
-                double left = SwerveMath.clamp(bestT - step, 0.0, 1.0);
-                double right = SwerveMath.clamp(bestT + step, 0.0, 1.0);
+            double step = span / coarseSteps;
+            for (int iteration = 0; iteration < 3 && step > 0.0; iteration++) {
+                double left = SwerveMath.clamp(bestT - step, tMin, tMax);
+                double right = SwerveMath.clamp(bestT + step, tMin, tMax);
                 double leftDistance = pose.distanceTo(segment.positionAt(left));
                 double rightDistance = pose.distanceTo(segment.positionAt(right));
-                if (leftDistance < bestDistance) {
-                    bestDistance = leftDistance;
+                if (leftDistance < segmentBestDistance) {
+                    segmentBestDistance = leftDistance;
                     bestT = left;
-                    best = segment.sample(bestT, distanceBefore + length * bestT);
-                } else if (rightDistance < bestDistance) {
-                    bestDistance = rightDistance;
+                } else if (rightDistance < segmentBestDistance) {
+                    segmentBestDistance = rightDistance;
                     bestT = right;
-                    best = segment.sample(bestT, distanceBefore + length * bestT);
                 }
                 step *= 0.5;
             }
-            distanceBefore += length;
+            // "<=" so that on a tie the later segment wins. At a corner the end
+            // of one segment and the start of the next are the same point; the
+            // next segment's tangent turns the robot onto it, while the old
+            // segment's tangent would keep pushing it past the corner.
+            if (segmentBestDistance <= bestDistance + 1.0e-9) {
+                bestDistance = segmentBestDistance;
+                best = segment.sample(bestT, segmentStart + length * bestT);
+            }
+        }
+        if (best == null) {
+            best = sampleByDistance(from);
         }
         return best;
     }

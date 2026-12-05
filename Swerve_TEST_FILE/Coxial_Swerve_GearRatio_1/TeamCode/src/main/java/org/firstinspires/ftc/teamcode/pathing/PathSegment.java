@@ -17,6 +17,11 @@ public abstract class PathSegment {
     private double headingEnd;
     private double maxVelocityMetersPerSecond = 0.50;
     private double endVelocityMetersPerSecond;
+    // A segment end velocity only constrains the junction when it was set
+    // explicitly. Unset intermediate segments flow into the next segment
+    // without stopping; the final segment always ends at its end velocity
+    // (0 by default).
+    private boolean hasExplicitEndVelocity;
 
     public abstract Pose2d positionAt(double t);
 
@@ -81,7 +86,12 @@ public abstract class PathSegment {
             throw new IllegalArgumentException("Path end velocity must be finite and non-negative");
         }
         endVelocityMetersPerSecond = velocityMetersPerSecond;
+        hasExplicitEndVelocity = true;
         return this;
+    }
+
+    public final boolean hasExplicitEndVelocity() {
+        return hasExplicitEndVelocity;
     }
 
     public final double getMaxVelocityMetersPerSecond() {
