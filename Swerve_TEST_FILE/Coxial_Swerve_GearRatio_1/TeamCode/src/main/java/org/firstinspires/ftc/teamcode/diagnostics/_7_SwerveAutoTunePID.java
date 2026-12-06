@@ -15,7 +15,7 @@ import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
  * System identification for the swerve turning loop.
  *
  * <p>Test signal: P is set high and the output limit low, so the existing
- * turning PID saturates at +/-TEST_MAX_OUTPUT for most of each phase. The
+ * turning PID saturates at +/-TEST_MAX_OUTPUT_PERCENT for most of each phase. The
  * servo power is then close to an open-loop step, which decouples power from
  * angular velocity.</p>
  *
@@ -48,7 +48,7 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
 
     // ===== Test signal =====
     private static final double TEST_P = 8.0;              // power per rad, saturates beyond ~2 deg
-    private static final double TEST_MAX_OUTPUT = 0.30;
+    private static final double TEST_MAX_OUTPUT_PERCENT = 30.0;
     private static final double TEST_STEP_DEGREES = 60.0;
     private static final double TEST_PHASE_SECONDS = 0.8;
     private static final double TEST_TOTAL_SECONDS = 8.0;
@@ -185,7 +185,7 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         SwerveTuning.turnI = 0.0;
         SwerveTuning.turnD = 0.0;
         SwerveTuning.turnDeadbandDeg = 0.0;
-        SwerveTuning.turnMaxOutput = TEST_MAX_OUTPUT;
+        SwerveTuning.turnMaxOutputPercent = TEST_MAX_OUTPUT_PERCENT;
 
         centerAngleRad = module.getCurrentAngleRad();
         targetAngleRad = centerAngleRad + Math.toRadians(TEST_STEP_DEGREES);
@@ -283,7 +283,7 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         savedTurnP = SwerveTuning.turnP;
         savedTurnI = SwerveTuning.turnI;
         savedTurnD = SwerveTuning.turnD;
-        savedTurnMaxOutput = SwerveTuning.turnMaxOutput;
+        savedTurnMaxOutput = SwerveTuning.turnMaxOutputPercent;
         savedTurnDeadbandDeg = SwerveTuning.turnDeadbandDeg;
         tuningSaved = true;
     }
@@ -295,7 +295,7 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         SwerveTuning.turnP = savedTurnP;
         SwerveTuning.turnI = savedTurnI;
         SwerveTuning.turnD = savedTurnD;
-        SwerveTuning.turnMaxOutput = savedTurnMaxOutput;
+        SwerveTuning.turnMaxOutputPercent = savedTurnMaxOutput;
         SwerveTuning.turnDeadbandDeg = savedTurnDeadbandDeg;
         tuningSaved = false;
     }

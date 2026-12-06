@@ -255,10 +255,8 @@ public class SwerveModule {
         targetAngleRad = optimized.angle.getRadians();
         targetSpeedMps = optimized.speedMetersPerSecond;
 
-        // Init 對齊時用較小輸出，避免一上電輪子大力甩動。
-        double maxTurnOutput = initMode ? SwerveTuning.turnInitMaxOutput
-                : SwerveTuning.turnMaxOutput;
-        updateTurningOutput(maxTurnOutput);
+        // Init 對齊用 turnInitMaxOutputPercent，一般駕駛用 turnMaxOutputPercent。
+        updateTurningOutput(turnMaxOutputScale(initMode));
 
         if (initMode) {
             // Init alignment 只允許轉向，不允許 drive motor 出力。
@@ -285,8 +283,7 @@ public class SwerveModule {
         targetSpeedMps = 0.0;
         driveOutput = 0.0;
         driveMotor.setPower(0.0);
-        updateTurningOutput(initMode ? SwerveTuning.turnInitMaxOutput
-                : SwerveTuning.turnMaxOutput);
+        updateTurningOutput(turnMaxOutputScale(initMode));
     }
 
     public void stop() {
@@ -495,6 +492,12 @@ public class SwerveModule {
 
     // ===== Motor output helpers =====
 
+    private static double turnMaxOutputScale(boolean initMode) {
+        // 轉向 servo 上限：全速的幾 %（Panels: turnMaxOutputPercent / turnInitMaxOutputPercent）。
+        return SwerveMath.percentToScale(initMode ? SwerveTuning.turnInitMaxOutputPercent
+                : SwerveTuning.turnMaxOutputPercent);
+    }
+
     private void updateTurningOutput(double maxOutput) {
         // 每圈重新讀 SwerveTuning，讓 Panels 上改 PID 後可以即時生效。
         turningPid.setGains(
@@ -550,8 +553,11 @@ public class SwerveModule {
         } else {
             driveOutput = driveSpeedMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
         }
+        // 唯一的 drive 限速公式：power × (driveMaxOutputPercent / 100)。
         driveOutput = Double.isFinite(driveOutput)
-                ? SwerveMath.clamp(driveOutput, -1.0, 1.0) : 0.0;
+                ? SwerveMath.clamp(driveOutput, -1.0, 1.0)
+                        * SwerveMath.percentToScale(SwerveTuning.driveMaxOutputPercent)
+                : 0.0;
         driveMotor.setPower(driveOutput);
     }
 

@@ -430,12 +430,9 @@ public class SwerveSubsystem {
         if (!Double.isFinite(ModuleConstants.kTurnP)
                 || !Double.isFinite(ModuleConstants.kTurnI)
                 || !Double.isFinite(ModuleConstants.kTurnD)
-                || !Double.isFinite(ModuleConstants.kTurnMaxOutput)
-                || ModuleConstants.kTurnMaxOutput < 0.0
-                || ModuleConstants.kTurnMaxOutput > 1.0
-                || !Double.isFinite(ModuleConstants.kTurnInitMaxOutput)
-                || ModuleConstants.kTurnInitMaxOutput < 0.0
-                || ModuleConstants.kTurnInitMaxOutput > 1.0
+                || !isValidPercent(ModuleConstants.kTurnMaxOutputPercent)
+                || !isValidPercent(ModuleConstants.kTurnInitMaxOutputPercent)
+                || !isValidPercent(ModuleConstants.kDriveMaxOutputPercent)
                 || !Double.isFinite(ModuleConstants.kTurnDeadbandRad)
                 || ModuleConstants.kTurnDeadbandRad < 0.0
                 || !Double.isFinite(ModuleConstants.kTurnIntegralMin)
@@ -450,5 +447,9 @@ public class SwerveSubsystem {
                         > DriveConstants.kPhysicalMaxSpeedMetersPerSecond) {
             throw new IllegalArgumentException("Invalid swerve PID configuration");
         }
+    }
+
+    private static boolean isValidPercent(double percent) {
+        return Double.isFinite(percent) && percent >= 0.0 && percent <= 100.0;
     }
 }

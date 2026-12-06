@@ -35,8 +35,9 @@ public class SwerveTeleOp extends LinearOpMode {
     private boolean lastDpadLeft;
     private boolean lastDpadRight;
     private boolean calibrationReloadBlocked;
-    private double translationMultiplier = SwerveTuning.teleopInitialTranslationMultiplier;
-    private double rotationMultiplier = SwerveTuning.teleopInitialRotationMultiplier;
+    // 目前 TeleOp 速度：全速的幾 %（dpad 可調）。
+    private double drivePercent = SwerveTuning.teleopDrivePercent;
+    private double turnPercent = SwerveTuning.teleopTurnPercent;
 
     // SlewRateLimiter 內部會記住上一圈輸出，所以必須跨 loop 存活，不能每圈重建。
     private SlewRateLimiter xLimiter;
@@ -155,21 +156,19 @@ public class SwerveTeleOp extends LinearOpMode {
         }
         lastY = gamepad1.y;
 
+        // dpad 上下：平移 ± step%；dpad 左右：旋轉 ± step%。範圍 teleopMinPercent ~ 100%。
+        double step = safeStep(SwerveTuning.teleopPercentStep);
         if (gamepad1.dpad_up && !lastDpadUp) {
-            translationMultiplier = Math.min(1.0,
-                    translationMultiplier + safeStep(SwerveTuning.teleopTranslationMultiplierStep));
+            drivePercent = safePercent(drivePercent + step);
         }
         if (gamepad1.dpad_down && !lastDpadDown) {
-            translationMultiplier = Math.max(SwerveTuning.teleopMinMultiplier,
-                    translationMultiplier - safeStep(SwerveTuning.teleopTranslationMultiplierStep));
+            drivePercent = safePercent(drivePercent - step);
         }
         if (gamepad1.dpad_right && !lastDpadRight) {
-            rotationMultiplier = Math.min(1.0,
-                    rotationMultiplier + safeStep(SwerveTuning.teleopRotationMultiplierStep));
+            turnPercent = safePercent(turnPercent + step);
         }
         if (gamepad1.dpad_left && !lastDpadLeft) {
-            rotationMultiplier = Math.max(SwerveTuning.teleopMinMultiplier,
-                    rotationMultiplier - safeStep(SwerveTuning.teleopRotationMultiplierStep));
+            turnPercent = safePercent(turnPercent - step);
         }
         lastDpadUp = gamepad1.dpad_up;
         lastDpadDown = gamepad1.dpad_down;
@@ -193,17 +192,17 @@ public class SwerveTeleOp extends LinearOpMode {
         double yInput = safeStickInput(-gamepad1.left_stick_x);
         double rotInput = safeStickInput(-gamepad1.right_stick_x);
 
-        // Panels can edit the multipliers while TeleOp is running. Clamp or
-        // replace malformed values before they reach the slew limiters.
-        translationMultiplier = safeMultiplier(translationMultiplier);
-        rotationMultiplier = safeMultiplier(rotationMultiplier);
+        drivePercent = safePercent(drivePercent);
+        turnPercent = safePercent(turnPercent);
+        double driveScale = SwerveMath.percentToScale(drivePercent);
+        double turnScale = SwerveMath.percentToScale(turnPercent);
 
-        // 搖桿值先經過倍率與加速度限制，再轉成真實速度單位。
-        double xSpeed = xLimiter.calculate(xInput * translationMultiplier)
+        // 公式：速度 = 搖桿 × (百分比 / 100) × 最高速，中間再經過加速度限制。
+        double xSpeed = xLimiter.calculate(xInput * driveScale)
                 * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
-        double ySpeed = yLimiter.calculate(yInput * translationMultiplier)
+        double ySpeed = yLimiter.calculate(yInput * driveScale)
                 * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
-        double rotSpeed = rotLimiter.calculate(rotInput * rotationMultiplier)
+        double rotSpeed = rotLimiter.calculate(rotInput * turnScale)
                 * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
 
         return new DriveCommand(xSpeed, ySpeed, rotSpeed);
@@ -217,15 +216,15 @@ public class SwerveTeleOp extends LinearOpMode {
                 OIConstants.kDeadband);
     }
 
-    private double safeMultiplier(double value) {
-        double minimum = Double.isFinite(SwerveTuning.teleopMinMultiplier)
-                ? SwerveMath.clamp(SwerveTuning.teleopMinMultiplier, 0.0, 1.0)
-                : 0.10;
-        return Double.isFinite(value) ? SwerveMath.clamp(value, minimum, 1.0) : minimum;
+    private double safePercent(double value) {
+        double minimum = Double.isFinite(SwerveTuning.teleopMinPercent)
+                ? SwerveMath.clamp(SwerveTuning.teleopMinPercent, 0.0, 100.0)
+                : 10.0;
+        return Double.isFinite(value) ? SwerveMath.clamp(value, minimum, 100.0) : minimum;
     }
 
     private double safeStep(double value) {
-        return Double.isFinite(value) ? SwerveMath.clamp(Math.abs(value), 0.0, 1.0) : 0.0;
+        return Double.isFinite(value) ? SwerveMath.clamp(Math.abs(value), 0.0, 100.0) : 0.0;
     }
 
     private void applyDriveCommand(SwerveSubsystem swerve, DriveCommand command) {
@@ -278,8 +277,10 @@ public class SwerveTeleOp extends LinearOpMode {
         telemetry.addData("Mode", fieldOriented ? "Field" : "Robot");
         telemetry.addData("Idle X Lock", idleXLock);
         telemetry.addData("Heading deg", "%.1f", swerve.getHeading());
-        telemetry.addData("Speed Mult", "%.0f%%", translationMultiplier * 100.0);
-        telemetry.addData("Turn Mult", "%.0f%%", rotationMultiplier * 100.0);
+        telemetry.addData("Drive Speed", "%.0f%% of full", drivePercent);
+        telemetry.addData("Turn Speed", "%.0f%% of full", turnPercent);
+        telemetry.addData("Drive Motor Max", "%.0f%%", SwerveTuning.driveMaxOutputPercent);
+        telemetry.addData("Steer Servo Max", "%.0f%%", SwerveTuning.turnMaxOutputPercent);
         telemetry.addData("Loop", "%.1f ms / %.1f Hz",
                 loopMs, loopMs > 0.0 ? 1000.0 / loopMs : 0.0);
         telemetry.addData("Panels", dashboardTelemetry.isAvailable()

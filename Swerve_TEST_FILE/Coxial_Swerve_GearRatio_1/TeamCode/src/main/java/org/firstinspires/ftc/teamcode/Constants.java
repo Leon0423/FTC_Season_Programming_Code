@@ -33,9 +33,13 @@ public final class Constants {
         public static final double kTurnI = 0.00; // TODO: tune only if steady-state error remains.
         public static final double kTurnD = 0.00; // TODO: tune after P is stable.
 
-        // 一般駕駛與 init 對齊使用不同輸出上限，避免開機時模組大角度甩動。
-        public static final double kTurnMaxOutput = 0.60;      // TODO: tune for the installed CRServo and linkage.z
-        public static final double kTurnInitMaxOutput = 0.25;  // TODO: tune safe pre-start alignment output.
+        // ===== 輸出百分比（全速 = 100%）=====
+        // 所有限速統一寫成「全速的百分之幾」，程式裡只用 SwerveMath.percentToScale(%) 換成倍率。
+        // Drive motor：最後輸出的 power 直接乘上 (kDriveMaxOutputPercent / 100)。
+        public static final double kDriveMaxOutputPercent = 100.0;     // drive motor 全速的 %（auto / TeleOp 都套用）
+        // 轉向 CRServo：PID 輸出的上限 = ±(百分比 / 100)。實際轉向快慢主要還是看 kTurnP。
+        public static final double kTurnMaxOutputPercent = 100.0;      // 一般駕駛（原本 60%）
+        public static final double kTurnInitMaxOutputPercent = 100.0;  // init 對齊（原本 25%）；開機甩太大力可再調低
 
         // 角度誤差很小時不再輸出，減少 CRServo 在目標附近抖動。
         public static final double kTurnDeadbandRad = Math.toRadians(1.0);  // TODO: tune allowable steering error.
@@ -152,7 +156,8 @@ public final class Constants {
 
         // ===== TeleOp 速度與加速度 =====
 
-        //TODO TeleOp 使用的最大速度。先保守調低也可以，等方向都正確後再拉高。
+        // TeleOp 最大速度 = 物理極限（100%）。要限速請改 SwerveTuning.teleopDrivePercent / teleopTurnPercent，
+        // 不要在這裡再乘別的係數，避免兩個地方同時限速。
         // 理論最高速 = 馬達空轉 RPM / 60 * kDriveGearRatio * pi * 輪徑。
         // 假設 6000 RPM 裸馬達（28 CPR）：6000/60 * (1/7.5) * pi * 0.050 ≈ 2.09 m/s。
         // 這個值是「power 1.0 對應幾 m/s」，設太大（例如 20）會讓自動路徑的速度指令只剩 1/10 的 power。

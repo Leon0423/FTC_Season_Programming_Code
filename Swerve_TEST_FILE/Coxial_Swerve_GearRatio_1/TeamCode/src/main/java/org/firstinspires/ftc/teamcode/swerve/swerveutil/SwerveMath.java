@@ -4,6 +4,14 @@ public final class SwerveMath {
     private SwerveMath() {
     }
 
+    /**
+     * 百分比 -> 倍率：100% = 1.0、50% = 0.5。超出 0~100 會被夾住，NaN 視為 0（不出力）。
+     * 所有「全速的幾 %」都只經過這一行換算。
+     */
+    public static double percentToScale(double percent) {
+        return Double.isFinite(percent) ? clamp(percent, 0.0, 100.0) / 100.0 : 0.0;
+    }
+
     public static double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
     }
