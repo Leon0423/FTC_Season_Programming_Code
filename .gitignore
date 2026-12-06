@@ -4,3 +4,6 @@ Swerve_TEST_FILE/Differential_Swerve/
 
 # Claude Code worktrees
 .claude/
+
+# 本機備份資料夾
+Swerve_TEST_FILE/_backup/
