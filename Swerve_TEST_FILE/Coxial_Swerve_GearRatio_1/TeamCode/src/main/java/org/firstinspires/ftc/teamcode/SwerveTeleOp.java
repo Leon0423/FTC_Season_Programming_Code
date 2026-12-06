@@ -43,6 +43,9 @@ public class SwerveTeleOp extends LinearOpMode {
     private SlewRateLimiter yLimiter;
     private SlewRateLimiter rotLimiter;
 
+    // Heading hold 鎖定的目標車頭角度；null 代表目前沒有鎖定（駕駛正在轉或車停著）。
+    private Double headingHoldTargetDeg;
+
     @Override
     public void runOpMode() {
         // ===== 硬體與 telemetry 初始化 =====
@@ -125,6 +128,7 @@ public class SwerveTeleOp extends LinearOpMode {
         // A：歸零 IMU heading，只影響 field-oriented 的方向基準。
         if (gamepad1.a && !lastA) {
             swerve.zeroHeading();
+            headingHoldTargetDeg = null;
         }
         lastA = gamepad1.a;
 
@@ -182,10 +186,12 @@ public class SwerveTeleOp extends LinearOpMode {
     }
 
     private DriveCommand readDriveCommand() {
-        // FTC gamepad 推上通常是負值，所以前進軸要取負號，讓「推上 = 前進」。
+        // FTC gamepad 推上 / 推右都是：stick_y 為負、stick_x 為正。
+        // 程式座標：+X = 前、+Y = 左、+旋轉 = 逆時針（往左轉）。
+        // 所以：推上 = 前進（-y）、推右 = 往右平移（-x）、右搖桿推右 = 往右轉（-x）。
         double xInput = safeStickInput(-gamepad1.left_stick_y);
-        double yInput = safeStickInput(gamepad1.left_stick_x);
-        double rotInput = safeStickInput(gamepad1.right_stick_x);
+        double yInput = safeStickInput(-gamepad1.left_stick_x);
+        double rotInput = safeStickInput(-gamepad1.right_stick_x);
 
         // Panels can edit the multipliers while TeleOp is running. Clamp or
         // replace malformed values before they reach the slew limiters.
@@ -231,9 +237,38 @@ public class SwerveTeleOp extends LinearOpMode {
             // 一般駕駛：把 x/y/旋轉速度交給 subsystem 做 swerve kinematics。
             swerve.drive(command.xSpeedMetersPerSecond,
                     command.ySpeedMetersPerSecond,
-                    command.rotationRadiansPerSecond,
+                    applyHeadingHold(swerve, command),
                     fieldOriented);
         }
+    }
+
+    /**
+     * 右搖桿放開、只有平移時，用 IMU 把車頭鎖在放開那一刻的角度。
+     * 四顆輪子出力不完全一樣、輪角有小誤差，都會讓車直走時慢慢轉頭（看起來就是走斜）。
+     */
+    private double applyHeadingHold(SwerveSubsystem swerve, DriveCommand command) {
+        boolean rotating = Math.abs(command.rotationRadiansPerSecond) >= kIdleSpeedThreshold;
+        boolean translating = Math.abs(command.xSpeedMetersPerSecond) >= kIdleSpeedThreshold
+                || Math.abs(command.ySpeedMetersPerSecond) >= kIdleSpeedThreshold;
+        if (!SwerveTuning.enableHeadingHold || rotating || !translating
+                || !swerve.isControlHubImuEnabled()) {
+            headingHoldTargetDeg = null;
+            return command.rotationRadiansPerSecond;
+        }
+        double headingDeg = swerve.getHeading();
+        if (headingHoldTargetDeg == null) {
+            headingHoldTargetDeg = headingDeg;
+            return 0.0;
+        }
+        double errorDeg = Math.IEEEremainder(headingHoldTargetDeg - headingDeg, 360.0);
+        if (!Double.isFinite(errorDeg)
+                || Math.abs(errorDeg) <= Math.max(0.0, SwerveTuning.headingHoldDeadbandDeg)) {
+            return 0.0;
+        }
+        double maxRate = Double.isFinite(SwerveTuning.headingHoldMaxRadPerSec)
+                ? Math.abs(SwerveTuning.headingHoldMaxRadPerSec) : 0.0;
+        double correction = SwerveTuning.headingHoldP * Math.toRadians(errorDeg);
+        return Double.isFinite(correction) ? SwerveMath.clamp(correction, -maxRate, maxRate) : 0.0;
     }
 
     private void addDriverTelemetry(SwerveSubsystem swerve,

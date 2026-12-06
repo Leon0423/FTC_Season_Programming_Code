@@ -13,6 +13,7 @@ public class PanelsTelemetryBridge {
     private Method addDataMethod;
     private Method debugMethod;
     private Method updateMethod;
+    private Method updateNoArgMethod;
     private boolean initialized;
     private boolean available;
 
@@ -47,11 +48,18 @@ public class PanelsTelemetryBridge {
 
     public void update(Telemetry driverStationTelemetry) {
         ensureInitialized();
-        if (!available || updateMethod == null) {
+        if (!available) {
             return;
         }
         try {
-            updateMethod.invoke(telemetryManager, driverStationTelemetry);
+            // 優先用無參數 update()：只送到 Panels 網頁，不把 40 多行 graph 資料塞進
+            // Driver Station，也不會替 OpMode 多呼叫一次 telemetry.update()
+            // （那會把 OpMode 自己的訊息洗掉）。OpMode 自己負責 telemetry.update()。
+            if (updateNoArgMethod != null) {
+                updateNoArgMethod.invoke(telemetryManager);
+            } else if (updateMethod != null) {
+                updateMethod.invoke(telemetryManager, driverStationTelemetry);
+            }
         } catch (Exception ignored) {
             available = false;
         }
@@ -151,6 +159,7 @@ public class PanelsTelemetryBridge {
             debugMethod = findMethod(clazz, "addLine", String.class);
         }
         updateMethod = findMethod(clazz, "update", Telemetry.class);
+        updateNoArgMethod = findMethod(clazz, "update");
     }
 
     private Method findMethod(Class<?> clazz, String name, Class<?>... parameterTypes) {

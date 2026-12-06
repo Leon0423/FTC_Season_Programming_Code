@@ -22,6 +22,7 @@ public final class SwerveTuning {
     public static double turnInitMaxOutput = Constants.ModuleConstants.kTurnInitMaxOutput;
 
     // 目標附近的停止區間，以及 I 項上下限，避免 CRServo 抖動或積分爆掉。
+    public static double turnStaticOutput = Constants.ModuleConstants.kTurnStaticOutput;
     public static double turnDeadbandDeg = Math.toDegrees(Constants.ModuleConstants.kTurnDeadbandRad);
     public static double turnIntegralMin = Constants.ModuleConstants.kTurnIntegralMin;
     public static double turnIntegralMax = Constants.ModuleConstants.kTurnIntegralMax;
@@ -42,6 +43,13 @@ public final class SwerveTuning {
     public static double teleopTranslationMultiplierStep = 0.05; // TODO: driver tuning value.
     public static double teleopRotationMultiplierStep = 0.05; // TODO: driver tuning value.
     public static double teleopMinMultiplier = 0.10; // TODO: minimum safe driver speed.
-    public static double teleopInitialTranslationMultiplier = 0.35; // TODO: initial driver speed.
-    public static double teleopInitialRotationMultiplier = 0.35; // TODO: initial driver turn speed.
+    public static double teleopInitialTranslationMultiplier = 1.00; // 直走 power 全開。
+    public static double teleopInitialRotationMultiplier = 1.00; // 旋轉 power 全開。
+
+    // Heading hold：右搖桿放開、只平移時，用 IMU 鎖住車頭方向，修正直走時慢慢偏斜。
+    // headingHoldP 單位：每 1 rad 誤差給多少 rad/s 的旋轉指令。
+    public static boolean enableHeadingHold = true;
+    public static double headingHoldP = 4.0; // TODO: tune; raise until straight drive stays straight, lower if it wobbles.
+    public static double headingHoldMaxRadPerSec = 3.0; // TODO: tune correction limit.
+    public static double headingHoldDeadbandDeg = 0.5;
 }

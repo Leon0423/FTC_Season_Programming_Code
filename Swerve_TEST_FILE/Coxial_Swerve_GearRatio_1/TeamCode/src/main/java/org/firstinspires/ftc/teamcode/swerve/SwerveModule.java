@@ -514,7 +514,12 @@ public class SwerveModule {
             turningOutput = 0.0;
             turningPid.reset();
         } else {
-            double pidOutput = turningPid.calculateFromError(turningErrorRad);
+            double staticOutput = Double.isFinite(SwerveTuning.turnStaticOutput)
+                    ? Math.max(0.0, SwerveTuning.turnStaticOutput) : 0.0;
+            // PID + 靜摩擦前饋：小誤差時 P 輸出太小推不動 servo，會卡在幾度誤差，
+            // 之後 I 慢慢累積再一次衝過頭 → 看起來就是輪子抖、車子走斜。
+            double pidOutput = turningPid.calculateFromError(turningErrorRad)
+                    + Math.signum(turningErrorRad) * staticOutput;
             turningOutput = Double.isFinite(pidOutput)
                     ? SwerveMath.clamp(pidOutput, -safeMaxOutput, safeMaxOutput)
                     : 0.0;

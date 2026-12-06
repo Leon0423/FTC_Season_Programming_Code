@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.diagnostics;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.teamcode.SwerveTuning;
 import org.firstinspires.ftc.teamcode.swerve.dashboard.SwerveDashboardTelemetry;
@@ -246,6 +247,24 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         restoreTuning();
         running = false;
         identifyModel();
+        reportResult();
+    }
+
+    /** 把結果寫進 DS 底部的 log 與 logcat，避免畫面刷新後看不到。 */
+    private void reportResult() {
+        String summary;
+        if (lastModel != null) {
+            Design design = design(lastModel, requestedWn);
+            summary = String.format(java.util.Locale.US,
+                    "%s turnP=%.5f turnD=%.5f (K=%.3f tau=%.4f R2=%.3f wn=%.1f)",
+                    selection.label, design.p, design.d, lastModel.k, lastModel.tau,
+                    lastModel.rSquared, design.wnUsed);
+        } else {
+            summary = selection.label + " AutoTune failed: " + lastMessage
+                    + " (samples=" + sampleCount + ")";
+        }
+        telemetry.log().add(summary);
+        RobotLog.ii("SwerveAutoTune", summary);
     }
 
     private void abortTest(SwerveSubsystem swerve, String message) {
@@ -320,8 +339,38 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
             return;
         }
 
+        // alpha = exp(-dt/tau)。servo 反應(tau 幾 ms)遠快於 loop(~20 ms)時，
+        // alpha 會趨近 0 甚至因雜訊變負，tau 無法辨識。這時改用純積分模型
+        // v[k] = K*u[k-1-d] + c（tau 視為 0），K 一樣可以準確量到。
+        boolean tooFastForLoop = best.alpha < 1.0 && best.alpha < Math.exp(-2.0);
+        if (tooFastForLoop) {
+            Fit fast = null;
+            for (int delay = 0; delay <= MAX_DELAY_SAMPLES; delay++) {
+                Fit fit = fitIntegrator(vel, velOk, delay);
+                if (fit != null && (fast == null || fit.rSquared > fast.rSquared)) {
+                    fast = fit;
+                }
+            }
+            if (fast == null) {
+                lastMessage = "Regression failed (integrator model)";
+                return;
+            }
+            if (!(fast.beta > 0.0) || !Double.isFinite(fast.beta)) {
+                lastMessage = "K <= 0 (K=" + format(fast.beta) + "); check servo/encoder direction";
+                return;
+            }
+            if (fast.rSquared < MIN_R2) {
+                lastMessage = "Fit quality too low (R2=" + format(fast.rSquared) + ")";
+                return;
+            }
+            lastModel = new Model(0.0, fast.beta, fast.rSquared, fast.delay, fast.dt, fast.equations);
+            lastMessage = "Model identified (servo faster than loop, tau~0)";
+            return;
+        }
+
         if (!(best.alpha > 0.0 && best.alpha < 1.0)) {
-            lastMessage = "alpha out of (0,1); check servo/encoder direction";
+            lastMessage = "alpha out of (0,1) (alpha=" + format(best.alpha)
+                    + "); check servo/encoder direction";
             return;
         }
         double tau = -best.dt / Math.log(best.alpha);
@@ -339,6 +388,52 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
 
         lastModel = new Model(tau, k, best.rSquared, best.delay, best.dt, best.equations);
         lastMessage = "Model identified";
+    }
+
+    /** Least squares on v[k] = beta*u[k-1-delay] + gamma (pure integrator, tau ~ 0). */
+    private Fit fitIntegrator(double[] vel, boolean[] velOk, int delay) {
+        int start = 2 + MAX_DELAY_SAMPLES;
+        double su = 0.0, sy = 0.0, suu = 0.0, suy = 0.0, dtSum = 0.0;
+        int n = 0;
+        for (int k = start; k < sampleCount; k++) {
+            if (!velOk[k]) {
+                continue;
+            }
+            double u = power[k - 1 - delay];
+            double y = vel[k];
+            su += u;
+            sy += y;
+            suu += u * u;
+            suy += u * y;
+            dtSum += time[k] - time[k - 1];
+            n++;
+        }
+        if (n < MIN_EQUATIONS) {
+            return null;
+        }
+        double det = n * suu - su * su;
+        if (Math.abs(det) < 1e-9) {
+            return null;
+        }
+        double beta = (n * suy - su * sy) / det;
+        double gamma = (sy - beta * su) / n;
+
+        double yMean = sy / n;
+        double sse = 0.0, sst = 0.0;
+        for (int k = start; k < sampleCount; k++) {
+            if (!velOk[k]) {
+                continue;
+            }
+            double err = vel[k] - (beta * power[k - 1 - delay] + gamma);
+            double centered = vel[k] - yMean;
+            sse += err * err;
+            sst += centered * centered;
+        }
+        if (sst < 1e-12) {
+            return null;
+        }
+        double r2 = Math.max(0.0, Math.min(1.0, 1.0 - sse / sst));
+        return new Fit(0.0, beta, gamma, r2, dtSum / n, delay, n);
     }
 
     /** Least squares on v[k] = alpha*v[k-1] + beta*u[k-1-delay] + gamma. */
@@ -435,9 +530,20 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         double wnCap = WN_DELAY_FACTOR / deadTime;
         double wn = Math.min(wnRequested, wnCap);
 
-        double p = model.tau * wn * wn / model.k;
         double dRaw = (2.0 * DESIRED_DAMPING * wn * model.tau - 1.0) / model.k;
-        double d = Math.max(0.0, dRaw);
+        double p;
+        double d;
+        if (dRaw >= 0.0) {
+            // tau 夠大：照二階極點配置設計 PD。
+            p = model.tau * wn * wn / model.k;
+            d = dRaw;
+        } else {
+            // tau 很小（servo 幾乎瞬間反應），plant 近似純積分 K/s。
+            // 這時 tau*wn^2/K 會給出極小的 P，閉迴路會慢到不能用。
+            // 改用積分型 SIMC：P = 1 / (K * (Tc + 死區時間))，Tc = 1/wn，D = 0。
+            p = 1.0 / (model.k * (1.0 / wn + deadTime));
+            d = 0.0;
+        }
         double zeta = (1.0 + model.k * d) / (2.0 * Math.sqrt(model.k * p * model.tau));
         return new Design(p, d, wn, zeta, dRaw < 0.0, wn < wnRequested);
     }
@@ -477,8 +583,12 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
                     design.wnCapped ? " (capped by delay)" : "");
             telemetry.addData("Suggested turnP", "%.5f", design.p);
             telemetry.addData("Suggested turnD", "%.5f%s", design.d,
-                    design.dClamped ? " (clamped, plant already damped)" : "");
-            telemetry.addData("Predicted zeta", "%.2f", design.zeta);
+                    design.dClamped ? " (integrator-like plant, P-only)" : "");
+            if (Double.isFinite(design.zeta)) {
+                telemetry.addData("Predicted zeta", "%.2f", design.zeta);
+            } else {
+                telemetry.addData("Predicted zeta", "first-order (no overshoot)");
+            }
             telemetry.addLine("Validate on the robot before copying to SwerveTuning.");
         }
     }

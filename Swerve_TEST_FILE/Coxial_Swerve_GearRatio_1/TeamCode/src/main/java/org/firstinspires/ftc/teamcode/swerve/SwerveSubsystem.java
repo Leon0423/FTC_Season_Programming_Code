@@ -101,13 +101,13 @@ public class SwerveSubsystem {
         // module 位置以機器人中心為原點：
         // +X = 前方，+Y = 左方。這會影響純旋轉時四顆輪子的目標角度。
         kinematics = new SwerveDriveKinematics(
-                new Translation2d(DriveConstants.kWheelBaseMeters / 2.0,
+                new Translation2d(DriveConstants.kWheelBaseMeters / 2.0,    // FL：前、左
                         DriveConstants.kTrackWidthMeters / 2.0),
-                new Translation2d(DriveConstants.kWheelBaseMeters / 2.0,
+                new Translation2d(DriveConstants.kWheelBaseMeters / 2.0,    // FR：前、右
                         -DriveConstants.kTrackWidthMeters / 2.0),
-                new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,
+                new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,   // BL：後、左
                         DriveConstants.kTrackWidthMeters / 2.0),
-                new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,
+                new Translation2d(-DriveConstants.kWheelBaseMeters / 2.0,   // BR：後、右
                         -DriveConstants.kTrackWidthMeters / 2.0));
 
         // ===== IMU 初始化 =====
@@ -130,6 +130,10 @@ public class SwerveSubsystem {
         for (SwerveModule module : modules) {
             module.refreshAngle();
         }
+    }
+
+    public boolean isControlHubImuEnabled() {
+        return imu != null;
     }
 
     public void zeroHeading() {
@@ -247,6 +251,7 @@ public class SwerveSubsystem {
         }
 
         lastCommandedChassisSpeeds = kinematics.toChassisSpeeds(commandStates);
+
         for (int i = 0; i < modules.length; i++) {
             modules[i].setDesiredState(commandStates[i]);
         }

@@ -16,7 +16,10 @@ public class SwerveDashboardTelemetry {
         panels.graph("drive.cmd.xMps", xCommand);
         panels.graph("drive.cmd.yMps", yCommand);
         panels.graph("drive.cmd.rotRad", rotCommand);
-        panels.graph("imu.headingDeg", swerve.getHeading());
+        // 有些 OpMode（例如 AutoTunePID、Pinpoint 自動）會關閉 Control Hub IMU，這時不畫 heading。
+        if (swerve.isControlHubImuEnabled()) {
+            panels.graph("imu.headingDeg", swerve.getHeading());
+        }
 
         // ===== Module telemetry，順序維持 FL、FR、BL、BR =====
         sendModule("FL", swerve.getFrontLeft());
