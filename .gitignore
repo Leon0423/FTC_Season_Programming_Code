@@ -1,0 +1,6 @@
+# Separate repos with their own .git (managed independently)
+Swerve_TEST_FILE/Coxial_Swerve/
+Swerve_TEST_FILE/Differential_Swerve/
+
+# Claude Code worktrees
+.claude/
