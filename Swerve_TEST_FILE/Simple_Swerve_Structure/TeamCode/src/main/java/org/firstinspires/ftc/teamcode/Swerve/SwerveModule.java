@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode.Swerve;
 
+import android.content.Context;
+import android.content.SharedPreferences;
+
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -15,6 +18,8 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.PIDController
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Rotation2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveModuleState;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.util.MathUtils;
+import org.firstinspires.ftc.teamcode.Swerve.config.PidfGains;
+import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -28,22 +33,34 @@ import java.util.Map;
  *     PIDController / SwerveModuleState / Rotation2d / MathUtils
  *   參考 SolversLib CoaxialSwerveModule / MotorEx / CRServoEx 加入：
  *     - 驅動功率 × cos(角度誤差)：輪子還沒轉到位時自動降速，減少打滑
+ *       （只用在 setDesiredState；Pedro 的 setDesiredPower 交給 Pedro 自己的 cos 降速）
  *     - 硬體快取：功率變化太小就不寫入硬體，減少 loop 時間
+ *   每顆 pod 的設定（電壓範圍、offset、PIDF）由 PodConfig 傳入。
  *   原本自寫的版本以註解保留在原位置，標示 [原自寫]。
+ *
+ * 角度換算流程（全部 rad）：
+ *   電壓 → (V - minV) / (maxV - minV) → 原始角度 0 ~ 2π
+ *        → 扣 offset → 方向 → 包到 -π ~ π
+ *
+ * 零點 offset 讀取順序：
+ *   1. Control Hub Saved Preferences 有這顆 pod 的 key → 用存檔（存的是 rad）
+ *   2. 找不到 key → 用 Constants 的 FallbackOffsetDeg（deg，讀取時換算成 rad）
  *
  * 檔案分區：
  *   1. 欄位：硬體
  *   2. 欄位：設定
- *   3. 欄位：轉向 PID 狀態
- *   4. 欄位：硬體快取
- *   5. 建構子
- *   6. 感測器讀取
- *   7. 控制輸出
- *   8. Telemetry 顯示
- *   9. 轉向 PID 計算
- *  10. 硬體寫入（含快取）
- *  11. 數學工具
- *  12. ModuleState（[原自寫]，已改用 SwerveModuleState）
+ *   3. 欄位：零點 offset
+ *   4. 欄位：轉向 PID 狀態
+ *   5. 欄位：硬體快取
+ *   6. 建構子
+ *   7. 感測器讀取
+ *   8. 零點 offset（讀取 / 存檔 / 清除）
+ *   9. 控制輸出
+ *  10. Telemetry 顯示
+ *  11. 轉向 PID 計算
+ *  12. 硬體寫入（含快取）
+ *  13. 數學工具
+ *  14. 內部類別：OffsetSource、ModuleState（[原自寫]）
  */
 public class SwerveModule {
 
@@ -59,17 +76,28 @@ public class SwerveModule {
     // 2. 欄位：設定
     // =====================================================================
 
-    private final String name;                       // 模組名稱（telemetry 用）
+    private final String name;                       // pod 代號（telemetry 用，例如 "FL"）
     private final boolean absoluteEncoderReversed;   // 編碼器方向是否反轉
-    private final double absoluteEncoderOffsetRad;   // 編碼器零點偏移 (rad)
+    private final double analogMinVolts;             // 單位 V：對應原始角度 0°
+    private final double analogMaxVolts;             // 單位 V：對應原始角度 360°
+    private PidfGains turnPidf;                      // 這顆 pod 的轉向 PIDF（調參 OpMode 可即時更換）
 
     // =====================================================================
-    // 3. 欄位：轉向 PID 狀態
+    // 3. 欄位：零點 offset
     // =====================================================================
 
-    /** SolversLib PID（取代 WPILib PIDController） */
-    private final PIDController turningPidController = new PIDController(
-            ModuleConstants.kPTurning, ModuleConstants.kITurning, ModuleConstants.kDTurning);
+    private final double fallbackOffsetDeg;          // 單位 deg：Constants 備用值（只在 loadOffset 換算）
+    private final String offsetPrefKey;              // Saved Preferences 的 key（存 rad）
+    private final SharedPreferences offsetPrefs;     // Control Hub Saved Preferences
+    private double offsetRad;                        // 單位 rad，範圍 0 ~ 2π：目前使用中的 offset
+    private OffsetSource offsetSource;               // 目前 offset 從哪裡來
+
+    // =====================================================================
+    // 4. 欄位：轉向 PID 狀態
+    // =====================================================================
+
+    /** SolversLib PID（取代 WPILib PIDController），增益用這顆 pod 自己的 PIDF */
+    private final PIDController turningPidController;
 
     // [原自寫] 自己算 PID 用的狀態，已改用上面的 turningPidController
     // private final ElapsedTime pidTimer = new ElapsedTime();
@@ -80,45 +108,57 @@ public class SwerveModule {
     private SwerveModuleState lastState = new SwerveModuleState(0, new Rotation2d(0)); // 最後一次的目標狀態
 
     // =====================================================================
-    // 4. 欄位：硬體快取（最後一次實際寫入硬體的功率）
+    // 5. 欄位：硬體快取（最後一次實際寫入硬體的功率）
     // =====================================================================
 
     private double lastDrivePower = 0.0;
     private double lastTurnPower = 0.0;
 
     // =====================================================================
-    // 5. SwerveModule 建構子
+    // 6. SwerveModule 建構子
     // =====================================================================
 
-    public SwerveModule(HardwareMap hardwareMap,
-                        String driveMotorName, String turnServoName, String turnEncoderName,
-                        boolean driveMotorReversed, boolean turnServoReversed,
-                        boolean absoluteEncoderReversed, double absoluteEncoderOffsetRad) {
+    public SwerveModule(HardwareMap hardwareMap, PodConfig config) {
 
-        // 5-1 儲存設定
-        this.name = driveMotorName;
-        this.absoluteEncoderReversed = absoluteEncoderReversed;
-        this.absoluteEncoderOffsetRad = absoluteEncoderOffsetRad;
+        // 6-1 檢查電壓範圍（量錯或忘記填時直接報錯，不要讓角度算錯還繼續跑）
+        checkVoltageRange(config);
 
-        // 5-2 取得硬體
-        driveMotor = hardwareMap.get(DcMotorEx.class, driveMotorName);
-        turnServo = hardwareMap.get(CRServo.class, turnServoName);
-        turnEncoder = hardwareMap.get(AnalogInput.class, turnEncoderName);
+        // 6-2 儲存設定
+        this.name = config.podName;
+        this.absoluteEncoderReversed = config.absoluteEncoderReversed;
+        this.analogMinVolts = config.analogMinVolts;
+        this.analogMaxVolts = config.analogMaxVolts;
+        this.turnPidf = config.turnPidf;
+        this.fallbackOffsetDeg = config.fallbackOffsetDeg;
+        this.offsetPrefKey = config.offsetPrefKey;
 
-        // 5-3 設定方向
-        driveMotor.setDirection(driveMotorReversed
+        // 6-3 轉向 PID（F 不交給 SolversLib，見 11-3）
+        turningPidController = new PIDController(turnPidf.kP, turnPidf.kI, turnPidf.kD);
+
+        // 6-4 取得硬體
+        driveMotor = hardwareMap.get(DcMotorEx.class, config.driveMotorName);
+        turnServo = hardwareMap.get(CRServo.class, config.turnServoName);
+        turnEncoder = hardwareMap.get(AnalogInput.class, config.turnEncoderName);
+
+        // 6-5 設定方向
+        driveMotor.setDirection(config.driveMotorReversed
                 ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
-        turnServo.setDirection(turnServoReversed
+        turnServo.setDirection(config.turnServoReversed
                 ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
 
-        // 5-4 其他設定
+        // 6-6 讀取零點 offset（Saved Preferences 優先，找不到才用 Constants）
+        offsetPrefs = hardwareMap.appContext.getSharedPreferences(
+                DriveConstants.kOffsetPrefsName, Context.MODE_PRIVATE);
+        loadOffset();
+
+        // 6-7 其他設定
         driveMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         resetDriveEncoder();
         resetTurnPID();
     }
 
     // =====================================================================
-    // 6. 感測器讀取
+    // 7. 感測器讀取
     // =====================================================================
 
     /** 驅動輪累積行走距離 (m) */
@@ -149,30 +189,109 @@ public class SwerveModule {
 
      */
 
-    /** 絕對編碼器角度：電壓 → 0~2π → 扣偏移 → 方向 → 包到 -π~π */
+    /** 絕對編碼器電壓 (V) */
+    public double getEncoderVolts() {
+        return turnEncoder.getVoltage();
+    }
+
+    /**
+     * 原始角度 (rad, 0 ~ 2π)：只用 min/max 電壓換算，還沒扣 offset、沒套方向
+     * offset 就是「輪子朝正前方時」這個值
+     */
+    public double getRawAngleRad() {
+        // 7-1 電壓 → 0 ~ 1（超出量測範圍一點點時夾住，避免角度跳出 0 ~ 2π）
+        double fraction = (getEncoderVolts() - analogMinVolts) / (analogMaxVolts - analogMinVolts);
+        fraction = clamp(fraction, 0.0, 1.0);
+
+        // 7-2 0 ~ 1 → 0 ~ 2π
+        return fraction * 2.0 * Math.PI;
+
+        // [原自寫] 固定用 0V ~ getMaxVoltage() 當範圍
+        // return turnEncoder.getVoltage() / turnEncoder.getMaxVoltage() * 2.0 * Math.PI;
+    }
+
+    /** 絕對編碼器角度 (rad, -π ~ π)：原始角度 → 扣 offset → 方向 → 包到 -π ~ π */
     public double getAbsoluteEncoderRad() {
-        double angle = turnEncoder.getVoltage() / turnEncoder.getMaxVoltage(); // 0 ~ 1
-        angle *= 2.0 * Math.PI;
-        angle -= absoluteEncoderOffsetRad;
+        double angle = getRawAngleRad() - offsetRad;
         angle *= (absoluteEncoderReversed ? -1.0 : 1.0);
         return angleWrap(angle);
     }
 
     // =====================================================================
-    // 7. 控制輸出
+    // 8. 零點 offset（讀取 / 存檔 / 清除）
+    // =====================================================================
+
+    /** 目前使用中的 offset (rad, 0 ~ 2π) */
+    public double getOffsetRad() {
+        return offsetRad;
+    }
+
+    /** 目前 offset 的來源（Saved Preferences 或 Constants） */
+    public OffsetSource getOffsetSource() {
+        return offsetSource;
+    }
+
+    /** 重新讀取 offset：Saved Preferences 有值就用存檔，沒有就用 Constants 備用值 */
+    public void loadOffset() {
+        // 8-1 Saved Preferences 有這個 key → 優先使用（存檔單位 rad）
+        if (offsetPrefs.contains(offsetPrefKey)) {
+            try {
+                float savedRad = offsetPrefs.getFloat(offsetPrefKey, 0f);
+                if (!Float.isNaN(savedRad) && !Float.isInfinite(savedRad)) {
+                    offsetRad = savedRad;
+                    offsetSource = OffsetSource.PREFERENCES;
+                    return;
+                }
+            } catch (ClassCastException e) {
+                // ! key 存在但型別不是 float（例如被別的程式存成字串），當作沒有存檔
+            }
+        }
+
+        // 8-2 找不到存檔 → 用 Constants 備用值
+        // ! deg → rad 只在這裡換算一次
+        offsetRad = Math.toRadians(fallbackOffsetDeg);
+        offsetSource = OffsetSource.CONSTANTS;
+    }
+
+    /**
+     * 把「目前輪子方向」存成零點（輪子要先擺正朝前）
+     *
+     * @return true = 寫入 Saved Preferences 成功
+     */
+    public boolean saveCurrentAsOffset() {
+        // 8-3 用原始角度（還沒扣 offset）當新的 offset，單位 rad
+        double newOffsetRad = getRawAngleRad();
+
+        // 8-4 寫入 Control Hub（commit 同步寫入，斷電也不會遺失）
+        boolean ok = offsetPrefs.edit().putFloat(offsetPrefKey, (float) newOffsetRad).commit();
+        if (ok) {
+            offsetRad = newOffsetRad;
+            offsetSource = OffsetSource.PREFERENCES;
+        }
+        return ok;
+    }
+
+    /** 刪除這顆 pod 的存檔，改回 Constants 備用值 */
+    public void clearSavedOffset() {
+        offsetPrefs.edit().remove(offsetPrefKey).commit();
+        loadOffset();
+    }
+
+    // =====================================================================
+    // 9. 控制輸出
     // =====================================================================
 
     /** 設定模組目標：速度 (m/s) + 角度（TeleOp / SwerveSubsystem 用） */
     public void setDesiredState(SwerveModuleState state) {
-        // 7-1 速度太小就停止，避免輪子亂轉
+        // 9-1 速度太小就停止，避免輪子亂轉
         if (Math.abs(state.speedMetersPerSecond) < 0.001) {
             stop();
             return;
         }
 
-        // 7-2 速度 (m/s) 換成功率比例，交給共用的輸出流程
+        // 9-2 速度 (m/s) 換成功率比例，交給共用的輸出流程
         applyState(state.speedMetersPerSecond / DriveConstants.kPhysicalMaxSpeedMetersPerSecond,
-                state.angle.getRadians(), false);
+                state.angle.getRadians(), false, true);
     }
 
     /**
@@ -183,7 +302,37 @@ public class SwerveModule {
      * @param ignoreAngle true = 轉向伺服不出力（停車時保持目前輪向）
      */
     public void setDesiredPower(double angleRad, double power, boolean ignoreAngle) {
-        applyState(power, angleRad, ignoreAngle);
+        // * Pedro 的 Swerve.applyDrive() 已經乘上四輪平均 |cos(角度誤差)|，這裡不再乘一次
+        applyState(power, angleRad, ignoreAngle, false);
+    }
+
+    /**
+     * 只轉向、不驅動，直接追目標角度（PIDF 調參用）
+     *
+     * @param targetRad 目標輪向 (rad，0 = 正前方，逆時針為正)
+     */
+    public void runTurnOnly(double targetRad) {
+        // ! 不做 optimize（不會翻 180°），目標角度就是輪子實際要轉到的角度
+        lastState = new SwerveModuleState(0, new Rotation2d(targetRad));
+        setDrivePower(0);
+        setTurnPower(calculateTurn(getTurningPosition(), targetRad));
+    }
+
+    /** 即時更換轉向 PIDF（調參用），並清掉 PID 累積值 */
+    public void setTurnPidf(PidfGains gains) {
+        turnPidf = gains;
+        turningPidController.setPID(gains.kP, gains.kI, gains.kD);
+        resetTurnPID();
+    }
+
+    /** 目前使用中的轉向 PIDF */
+    public PidfGains getTurnPidf() {
+        return turnPidf;
+    }
+
+    /** 最後一次寫入轉向伺服的功率 (-1 ~ 1) */
+    public double getLastTurnPower() {
+        return lastTurnPower;
     }
 
     /** 停止驅動與轉向 */
@@ -198,9 +347,13 @@ public class SwerveModule {
         driveMotor.setZeroPowerBehavior(behavior);
     }
 
-    /** 共用輸出流程：最佳化 → 驅動功率 × cos(角度誤差) → 轉向 PID */
-    private void applyState(double power, double angleRad, boolean ignoreAngle) {
-        // 7-3 最佳化：轉向最多只轉 90°（SolversLib SwerveModuleState.optimize）
+    /**
+     * 共用輸出流程：最佳化 →（可選）驅動功率 × cos(角度誤差) → 轉向 PIDF
+     *
+     * @param cosScaling true = 自己乘 cos 降速（TeleOp）；false = 外部已處理（Pedro）
+     */
+    private void applyState(double power, double angleRad, boolean ignoreAngle, boolean cosScaling) {
+        // 9-3 最佳化：轉向最多只轉 90°（SolversLib SwerveModuleState.optimize）
         //     power 暫時借放在 speedMetersPerSecond 欄位，optimize 只會翻轉正負號
         double current = getTurningPosition();
         // [原自寫] state = ModuleState.optimize(state, current);
@@ -208,14 +361,17 @@ public class SwerveModule {
                 new SwerveModuleState(power, new Rotation2d(angleRad)), new Rotation2d(current));
         lastState = state;
 
-        // 7-4 驅動馬達輸出：功率 × cos(角度誤差)（參考 CoaxialSwerveModule）
+        // 9-4 驅動馬達輸出：功率 × cos(角度誤差)（參考 CoaxialSwerveModule）
         //   最佳化後誤差一定在 ±90° 內，cos ≥ 0：
         //   輪子對準時 cos = 1 全速；差 90° 時 cos = 0 不推，避免輪子歪著出力
-        double angleError = angleWrap(state.angle.getRadians() - current);
-        double drivePower = state.speedMetersPerSecond * Math.cos(angleError);
+        double drivePower = state.speedMetersPerSecond;
+        if (cosScaling) {
+            double angleError = angleWrap(state.angle.getRadians() - current);
+            drivePower *= Math.cos(angleError);
+        }
         setDrivePower(clamp(drivePower, -1.0, 1.0));
 
-        // 7-5 轉向伺服輸出
+        // 9-5 轉向伺服輸出
         if (ignoreAngle) {
             setTurnPower(0);
             resetTurnPID();
@@ -225,19 +381,22 @@ public class SwerveModule {
     }
 
     // =====================================================================
-    // 8. Telemetry 顯示
+    // 10. Telemetry 顯示
     // =====================================================================
 
-    /** 模組名稱（驅動馬達的硬體名稱） */
+    /** pod 代號（例如 "FL"） */
     public String getName() {
         return name;
     }
 
-    /** 除錯資料（給 Pedro 的 debug() 用） */
+    /** 除錯資料（給 Pedro 的 debug() 用），角度一律轉成 deg 顯示 */
     public Map<String, Object> getDebugMap() {
         Map<String, Object> map = new HashMap<>();
         map.put("angleDeg", Math.toDegrees(getTurningPosition()));
-        map.put("encoderVoltage", turnEncoder.getVoltage());
+        map.put("rawDeg", Math.toDegrees(getRawAngleRad()));
+        map.put("offsetDeg", Math.toDegrees(offsetRad));
+        map.put("offsetSource", offsetSource.toString());
+        map.put("encoderVolts", getEncoderVolts());
         map.put("targetDeg", lastState.angle.getDegrees());
         map.put("drivePower", lastDrivePower);
         map.put("turnPower", lastTurnPower);
@@ -248,27 +407,35 @@ public class SwerveModule {
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Swerve[" + name + "] state", lastState.toString());
         telemetry.addData("Swerve[" + name + "] angle", "%.1f°", Math.toDegrees(getTurningPosition()));
-        telemetry.addData("Swerve[" + name + "] voltage", "%.3f V", turnEncoder.getVoltage());
+        telemetry.addData("Swerve[" + name + "] raw", "%.1f° (%.3f V)",
+                Math.toDegrees(getRawAngleRad()), getEncoderVolts());
+        telemetry.addData("Swerve[" + name + "] offset", "%.1f° (%s)",
+                Math.toDegrees(offsetRad), offsetSource);
         telemetry.addData("Swerve[" + name + "] power", "drive=%.3f, turn=%.3f", lastDrivePower, lastTurnPower);
     }
 
     // =====================================================================
-    // 9. 轉向 PID 計算
+    // 11. 轉向 PIDF 計算
     // =====================================================================
 
-    /** 連續輸入 (-π ~ π) 的 PID，回傳伺服功率 -1 ~ 1 */
+    /** 連續輸入 (-π ~ π) 的 PIDF，回傳伺服功率 -1 ~ 1 */
     private double calculateTurn(double currentRad, double targetRad) {
-        // 9-1 誤差先包到 -π ~ π（處理連續輸入，SolversLib PID 沒有 enableContinuousInput）
-        double error = angleWrap(targetRad - currentRad);
+        // 11-1 誤差先包到 -π ~ π（處理連續輸入，SolversLib PID 沒有 enableContinuousInput）
+        double errorRad = angleWrap(targetRad - currentRad);
 
-        // 9-2 死區：誤差夠小就不動
-        if (Math.abs(error) < ModuleConstants.kTurningDeadbandRad) {
+        // 11-2 死區：誤差夠小就不動
+        if (Math.abs(errorRad) < ModuleConstants.kTurningDeadbandRad) {
             turningPidController.reset();
             return 0.0;
         }
 
-        // 9-3 SolversLib PID：量測值 0、目標值 = 包好的誤差 → 內部誤差就是 error
-        double output = turningPidController.calculate(0.0, error);
+        // 11-3 PID：目標值 0、量測值 = −誤差 → 內部誤差 = 0 − (−errorRad) = errorRad
+        //      F：靜摩擦前饋，依誤差方向補 kF
+        // ! 不可寫成 calculate(0.0, errorRad)（量測 0、目標 = 誤差）：
+        // ! SolversLib 換目標值時會先把「上一次誤差」覆蓋成這次的誤差，D 項永遠是 0
+        // ! 不用 SolversLib 的 kF（它是 kF × 目標值，目標值固定 0，等於沒有）
+        double output = turningPidController.calculate(-errorRad, 0.0)
+                + turnPidf.kF * Math.signum(errorRad);
         return clamp(output, -1.0, 1.0);
 
         // [原自寫] 自己算的 PID
@@ -302,7 +469,7 @@ public class SwerveModule {
     }
 
     // =====================================================================
-    // 10. 硬體寫入（含快取，參考 SolversLib MotorEx / CRServoEx 的 setPower）
+    // 12. 硬體寫入（含快取，參考 SolversLib MotorEx / CRServoEx 的 setPower）
     //     規則：跟上次寫入的差距超過容許值才寫；要改成 0 時一定寫（確保能停下來）
     // =====================================================================
 
@@ -325,7 +492,7 @@ public class SwerveModule {
     }
 
     // =====================================================================
-    // 11. 數學工具（改接 SolversLib MathUtils）
+    // 13. 數學工具（改接 SolversLib MathUtils）
     // =====================================================================
 
     /** 把角度包到 -π ~ π */
@@ -346,11 +513,34 @@ public class SwerveModule {
         // return Math.max(min, Math.min(max, v));
     }
 
+    /** 檢查電壓範圍：0 ≤ min < max ≤ 類比輸入上限 */
+    private static void checkVoltageRange(PodConfig config) {
+        double min = config.analogMinVolts;
+        double max = config.analogMaxVolts;
+        boolean valid = !Double.isNaN(min) && !Double.isNaN(max)
+                && min >= 0.0
+                && max <= ModuleConstants.kAnalogInputMaxVolts
+                && max > min;
+        if (!valid) {
+            throw new IllegalArgumentException("Swerve[" + config.podName
+                    + "] 電壓範圍錯誤：min=" + min + " V, max=" + max
+                    + " V（需 0 ≤ min < max ≤ " + ModuleConstants.kAnalogInputMaxVolts + "）");
+        }
+    }
+
     // =====================================================================
-    // 12. ModuleState
+    // 14. 內部類別
+    // =====================================================================
+
+    /** offset 來源 */
+    public enum OffsetSource {
+        PREFERENCES,   // Control Hub Saved Preferences 存檔
+        CONSTANTS      // Constants 的 FallbackOffsetDeg
+    }
+
+    // 14-1 ModuleState
     //     [原自寫] 取代 WPILib 的 SwerveModuleState，
     //     已改用 SolversLib 的 SwerveModuleState（angle 是 Rotation2d）。
-    // =====================================================================
 
     // public static class ModuleState {
     //     public double speedMetersPerSecond;

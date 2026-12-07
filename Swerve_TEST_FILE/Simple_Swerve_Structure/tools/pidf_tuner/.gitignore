@@ -1,0 +1,7 @@
+# 調參過程產生的資料（很大或只屬於這次調參，不進版控）
+runs/
+runs_*/
+history*.json
+tuner_state*.json
+*.tmp
+__pycache__/

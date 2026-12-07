@@ -47,8 +47,9 @@ public class _1_SwerveEncoderReader extends LinearOpMode {
         telemetry.addData(module.getModuleName() + " voltage", "%.3f", module.getLastVoltage());
         telemetry.addData(module.getModuleName() + " raw deg", "%.1f",
                 Math.toDegrees(module.getRawWheelAngleRad()));
-        telemetry.addData(module.getModuleName() + " offset deg", "%.1f",
-                Math.toDegrees(module.getSavedForwardOffsetRad()));
+        telemetry.addData(module.getModuleName() + " offset deg", "%.1f (%s)",
+                Math.toDegrees(module.getSavedForwardOffsetRad()),
+                module.getOffsetSource());
         telemetry.addData(module.getModuleName() + " calibrated deg", "%.1f",
                 Math.toDegrees(module.getCurrentAngleRad()));
         telemetry.addData(module.getModuleName() + " invalid count", module.getInvalidSampleCount());

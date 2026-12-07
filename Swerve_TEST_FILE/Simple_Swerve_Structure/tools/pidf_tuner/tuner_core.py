@@ -1,0 +1,461 @@
+"""
+PIDF 調參共用核心：機器 API、隨機測試角度、步階分析、評分、規則建議
+
+    角度一律 deg，時間 s。
+    增益：P = power/rad、I = power/(rad·s)、D = power/(rad/s)、F = power。
+
+分區：
+    1. 常數與預設設定
+    2. 設定檔（合併 / 檢查）
+    3. 機器 API
+    4. 隨機測試角度
+    5. 分析：單一步階
+    6. 分析：整次測試與評分
+    7. 規則建議
+    8. 檔案工具
+"""
+
+import copy
+import json
+import math
+import os
+import time
+import urllib.error
+import urllib.request
+
+# =====================================================================
+# 1. 常數與預設設定
+# =====================================================================
+
+PODS = ["FL", "FR", "BL", "BR"]
+PARAMS = ["kP", "kI", "kD", "kF"]
+
+# 1-1 步階大小分組：(名稱, 下限（不含）, 上限（含）)，單位 deg
+#     每輪每組都會抽到，總分 = 各組平均分數再平均 → 隨機角度下分數仍可互相比較
+BUCKETS = [("small", 0, 20), ("medium", 20, 60), ("large", 60, 110), ("xlarge", 110, 180)]
+BUCKET_LABELS = {"small": "小 ≤20°", "medium": "中 20~60°", "large": "大 60~110°", "xlarge": "特大 >110°"}
+
+DEFAULT_CONFIG = {
+    "version": 1,
+    "rounds": 500,
+    "trial": {
+        "angleSetDeg": [5, 10, 15, 20, 30, 45, 60, 90, 120, 135, 150, 170],  # 步階大小候選，單位 deg
+        "stepsPerTrial": 12,
+        "holdSec": 0.9,      # 每個步階維持時間
+        "settleSec": 0.8,    # 測試開始前先回到 0° 的時間（不計分）
+    },
+    "tune": {
+        "params": {"kP": True, "kI": False, "kD": True, "kF": True},   # 要自動調的參數
+        "bounds": {"kP": [0.05, 8.0], "kI": [0.0, 2.0], "kD": [0.0, 0.5], "kF": [0.0, 0.25]},
+        "initialSigma": 0.35,      # 擾動步長（對數空間）
+        "retestEvery": 5,          # 每幾輪重測一次目前最佳
+        "acceptMarginPct": 3.0,    # 新組合要比目前最佳好這麼多 % 才接受
+        "ruleProbability": 0.5,    # 探索時採用規則建議的機率
+    },
+    "pods": {p: {"lock": False} for p in PODS},
+    "weights": {   # 每個步階的分數 = Σ 權重 × 指標
+        "settleSec": 1.0, "overshootPct": 0.01, "sseDeg": 0.15,
+        "oscCount": 0.05, "chatterHz": 0.01, "unsettled": 0.5,
+    },
+    "safety": {"minVoltage": 11.5},
+    "analysis": {"settleBandDeg": 2.0},
+}
+
+
+# =====================================================================
+# 2. 設定檔
+# =====================================================================
+
+def merge_config(user):
+    """把使用者設定蓋在預設值上（缺的欄位補預設）"""
+    def merge(base, over):
+        out = copy.deepcopy(base)
+        for k, v in (over or {}).items():
+            out[k] = merge(out[k], v) if isinstance(out.get(k), dict) and isinstance(v, dict) else v
+        return out
+    return merge(DEFAULT_CONFIG, user)
+
+
+def validate_config(cfg):
+    """檢查範圍，錯了丟 ValueError（訊息給儀表板顯示）"""
+    def need(cond, msg):
+        if not cond:
+            raise ValueError(msg)
+
+    t = cfg["trial"]
+    need(1 <= int(cfg["rounds"]) <= 5000, "輪數要在 1 ~ 5000")
+    angles = [float(a) for a in t["angleSetDeg"]]
+    need(angles and all(0 < a <= 175 for a in angles), "角度清單每個值要在 0 ~ 175°")
+    need(4 <= int(t["stepsPerTrial"]) <= 40, "每輪步數要在 4 ~ 40")
+    need(0.3 <= float(t["holdSec"]) <= 3.0, "每步時間要在 0.3 ~ 3 秒")
+    need(0.0 <= float(t["settleSec"]) <= 3.0, "準備時間要在 0 ~ 3 秒")
+    need(float(t["settleSec"]) + int(t["stepsPerTrial"]) * float(t["holdSec"]) <= 55, "單輪總時間不能超過 55 秒")
+
+    tune = cfg["tune"]
+    for p in PARAMS:
+        lo, hi = (float(x) for x in tune["bounds"][p])
+        need(0 <= lo <= hi, f"{p} 範圍要 0 ≤ 下限 ≤ 上限")
+        need(hi <= (1.0 if p == "kF" else 20.0), f"{p} 上限太大")
+    need(0.01 <= float(tune["initialSigma"]) <= 1.5, "起始步長要在 0.01 ~ 1.5")
+    need(2 <= int(tune["retestEvery"]) <= 50, "重測間隔要在 2 ~ 50")
+    need(0 <= float(tune["acceptMarginPct"]) <= 50, "接受門檻要在 0 ~ 50%")
+    need(0 <= float(tune["ruleProbability"]) <= 1, "規則機率要在 0 ~ 1")
+    need(all(float(v) >= 0 for v in cfg["weights"].values()), "權重不能是負的")
+    need(0 <= float(cfg["safety"]["minVoltage"]) <= 14, "最低電壓要在 0 ~ 14 V")
+    need(0.5 <= float(cfg["analysis"]["settleBandDeg"]) <= 10, "到位範圍要在 0.5 ~ 10°")
+    return cfg
+
+
+# =====================================================================
+# 3. 機器 API
+# =====================================================================
+
+class RobotError(Exception):
+    pass
+
+
+class TrialAborted(Exception):
+    pass
+
+
+def http_json(url, body=None, timeout=3.0):
+    """GET（body=None）或 POST JSON；HTTP 錯誤也回傳機器給的 JSON，連不上丟 RobotError"""
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="GET" if body is None else "POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8"))
+        except Exception:
+            return {"ok": False, "error": f"HTTP {e.code}"}
+    except Exception as e:
+        raise RobotError(f"連不上 {url}：{e}")
+
+
+class Robot:
+    def __init__(self, base):
+        self.base = base.rstrip("/")
+
+    def state(self):
+        return http_json(self.base + "/api/state")
+
+    def set_gains(self, gains_by_pod):
+        resp = http_json(self.base + "/api/gains", gains_by_pod)
+        if not resp.get("ok"):
+            raise RobotError("設定增益失敗：" + str(resp.get("error")))
+
+    def stop(self):
+        return http_json(self.base + "/api/stop", {})
+
+    def run_trial(self, steps_deg, hold_sec, settle_sec, start_deg=0.0,
+                  on_progress=None, should_abort=None):
+        """開始測試並等到完成，回傳完整取樣資料"""
+        resp = http_json(self.base + "/api/trial", {
+            "stepsDeg": steps_deg, "holdSec": hold_sec, "settleSec": settle_sec, "startDeg": start_deg})
+        if not resp.get("ok"):
+            raise RobotError("機器拒絕開始測試：" + str(resp.get("error")))
+        trial_id, total = resp["trialId"], resp.get("totalSec", 0)
+
+        deadline = time.time() + total + 8.0
+        time.sleep(min(total, 0.3))
+        while time.time() < deadline:
+            if should_abort and should_abort():
+                self.stop()
+                raise TrialAborted()
+            result = http_json(f"{self.base}/api/trial/result?id={trial_id}", timeout=10.0)
+            if result.get("ok") and result.get("done"):
+                return result
+            if not result.get("ok"):
+                raise RobotError("測試失敗：" + str(result.get("error")))
+            if on_progress:
+                on_progress(result.get("progress", 0.0))
+            time.sleep(0.25)
+        raise RobotError("等待測試結果逾時")
+
+
+# =====================================================================
+# 4. 隨機測試角度
+# =====================================================================
+
+def wrap_deg(a):
+    """把角度包到 -180 ~ 180"""
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def bucket_of(step_deg):
+    m = abs(step_deg)
+    for name, lo, hi in BUCKETS:
+        if lo < m <= hi:
+            return name
+    return BUCKETS[-1][0]
+
+
+def make_sequence(angle_set_deg, n_steps, rng, start_deg=0.0):
+    """
+    產生隨機目標角度序列（絕對角度，-180 ~ 180）
+      1. 依步階大小分組，輪流從每組抽一個大小 → 每組都會出現
+      2. 打亂順序，方向隨機正負
+    """
+    mags = sorted({float(a) for a in angle_set_deg if 0 < float(a) <= 175})
+    groups = [[m for m in mags if lo < m <= hi] for _, lo, hi in BUCKETS]
+    groups = [g for g in groups if g]
+    picks = [rng.choice(groups[i % len(groups)]) for i in range(n_steps)]
+    rng.shuffle(picks)
+    seq, cur = [], start_deg
+    for m in picks:
+        cur = wrap_deg(cur + rng.choice((-1.0, 1.0)) * m)
+        seq.append(round(cur, 2))
+    return seq
+
+
+# =====================================================================
+# 5. 分析：單一步階
+# =====================================================================
+
+def analyze_step(times, angles, powers, prev_deg, target_deg, hold_sec, band_deg, weights):
+    """
+    分析一個步階（times 從 0 開始），回傳指標與這一步的分數
+
+        riseSec      10% → 90% 的時間（沒到 90% 為 None）
+        overshootPct 往步階方向超過目標的最大量 / 實際移動量 × 100
+        settleSec    之後一直在 ±band 內的起始時間（最後仍在外面為 None）
+        sseDeg       最後 30% 時間的平均 |誤差|
+        oscCount     誤差正負號變化次數（忽略 < 0.5°）
+        satFrac      |功率| ≥ 0.98 的時間比例
+        chatterHz    最後 30% 時間功率正負號變化頻率
+    """
+    step = wrap_deg(target_deg - prev_deg)
+    errors = [wrap_deg(target_deg - a) for a in angles]
+    n = len(times)
+
+    # 5-1 以「實際起始角度」算移動量：上一步沒到位時，過衝與上升時間才不會算錯
+    move = errors[0] if abs(errors[0]) >= 1.0 else step
+    sign = 1.0 if move >= 0 else -1.0
+
+    # 5-2 上升時間
+    t10 = t90 = None
+    for t, e in zip(times, errors):
+        progress = 1.0 - e / move
+        if t10 is None and progress >= 0.1:
+            t10 = t
+        if progress >= 0.9:
+            t90 = t
+            break
+    rise = (t90 - (t10 or 0.0)) if t90 is not None else None
+
+    # 5-3 過衝
+    beyond = max([-e * sign for e in errors] + [0.0])
+    overshoot_pct = beyond / abs(move) * 100.0
+
+    # 5-4 穩定時間：從最後一個超出範圍的點往後算
+    settle = 0.0
+    for i in range(n - 1, -1, -1):
+        if abs(errors[i]) > band_deg:
+            settle = times[i + 1] if i + 1 < n else None
+            break
+
+    # 5-5 穩態誤差與抖動（最後 30%）
+    tail = [i for i in range(n) if times[i] >= hold_sec * 0.7]
+    sse = sum(abs(errors[i]) for i in tail) / len(tail) if tail else abs(errors[-1])
+    flips, last = 0, 0
+    for i in tail:
+        s = 0 if abs(powers[i]) < 0.02 else (1 if powers[i] > 0 else -1)
+        if s:
+            flips += (last != 0 and s != last)
+            last = s
+    tail_dur = (times[tail[-1]] - times[tail[0]]) if len(tail) > 1 else 0
+    chatter = flips / tail_dur if tail_dur > 0 else 0.0
+
+    # 5-6 振盪次數（有遲滯，雜訊不算）
+    osc, last = 0, 0
+    for e in errors:
+        s = 0 if abs(e) < 0.5 else (1 if e > 0 else -1)
+        if s:
+            osc += (last != 0 and s != last)
+            last = s
+
+    sat = sum(1 for p in powers if abs(p) >= 0.98) / n if n else 0.0
+
+    # 5-7 這一步的分數（越小越好）
+    w = weights
+    cost = (w["settleSec"] * (settle if settle is not None else hold_sec)
+            + w["overshootPct"] * overshoot_pct + w["sseDeg"] * sse
+            + w["oscCount"] * osc + w["chatterHz"] * chatter
+            + w["unsettled"] * (1 if settle is None else 0))
+
+    return {
+        "prevDeg": prev_deg, "targetDeg": target_deg, "stepDeg": round(step, 2), "bucket": bucket_of(step),
+        "riseSec": rise, "overshootPct": overshoot_pct, "settleSec": settle,
+        "sseDeg": sse, "oscCount": osc, "satFrac": sat, "chatterHz": chatter, "cost": cost,
+    }
+
+
+# =====================================================================
+# 6. 分析：整次測試與評分
+# =====================================================================
+
+def analyze_trial(result, cfg):
+    """把取樣切成每個步階，算每顆 pod 的指標與總分"""
+    cols, rows = result["columns"], result["rows"]
+    hold, settle, steps = result["holdSec"], result["settleSec"], result["stepsDeg"]
+    band = float(cfg["analysis"]["settleBandDeg"])
+    weights = cfg["weights"]
+    it = cols.index("tSec")
+
+    pods = {}
+    for pod in result["pods"]:
+        ia, ip = cols.index(pod + "_angleDeg"), cols.index(pod + "_power")
+        segments, prev = [], result["startDeg"]
+        for k, target in enumerate(steps):
+            t0 = settle + k * hold
+            seg = [r for r in rows if t0 <= r[it] < t0 + hold]
+            if len(seg) >= 5 and abs(wrap_deg(target - prev)) >= 0.5:
+                segments.append(analyze_step([r[it] - t0 for r in seg], [r[ia] for r in seg],
+                                             [r[ip] for r in seg], prev, target, hold, band, weights))
+            prev = target
+        pods[pod] = summarize_pod(segments, hold, result["gains"][pod], band)
+
+    loop_hz = (len(rows) - 1) / (rows[-1][it] - rows[0][it]) if len(rows) > 1 else 0
+    return {"pods": pods, "loopHz": loop_hz}
+
+
+def _avg(items, key, missing=None):
+    vals = [s[key] if s[key] is not None else missing for s in items]
+    vals = [v for v in vals if v is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def _max(items, key):
+    vals = [s[key] for s in items if s[key] is not None]
+    return max(vals) if vals else None
+
+
+def summarize_pod(segments, hold, gains, band):
+    """彙整一顆 pod：總分 = 各組平均分數的平均（每組權重相同）"""
+    big = [s for s in segments if s["bucket"] in ("large", "xlarge")]
+    small = [s for s in segments if s["bucket"] == "small"]
+    bucket_cost = {}
+    for name, _, _ in BUCKETS:
+        seg = [s for s in segments if s["bucket"] == name]
+        if seg:
+            bucket_cost[name] = sum(s["cost"] for s in seg) / len(seg)
+
+    summary = {
+        "gains": gains,
+        "cost": round(sum(bucket_cost.values()) / len(bucket_cost), 4) if bucket_cost else None,
+        "bucketCost": {k: round(v, 4) for k, v in bucket_cost.items()},
+        "bigRiseSec": _avg(big, "riseSec"),
+        "bigSettleSec": _avg(big, "settleSec", hold),
+        "bigOvershootPct": _max(big, "overshootPct"),
+        "bigOscCount": _avg(big, "oscCount"),
+        "bigSatFrac": _avg(big, "satFrac"),
+        "smallSettleSec": _avg(small, "settleSec", hold),
+        "smallOvershootPct": _max(small, "overshootPct"),
+        "overshootPct": _max(segments, "overshootPct"),
+        "sseDeg": _avg(segments, "sseDeg"),
+        "smallSseDeg": _avg(small, "sseDeg"),
+        "chatterHz": _avg(segments, "chatterHz"),
+        "unsettledCount": sum(1 for s in segments if s["settleSec"] is None),
+        "segmentCount": len(segments),
+        "segments": segments,
+    }
+    summary["issues"] = issues_of(summary, band)
+    return summary
+
+
+def issues_of(s, band):
+    """把指標翻成問題清單（給人看）"""
+    out = []
+    if s["unsettledCount"]:
+        out.append(f"{s['unsettledCount']}/{s['segmentCount']} 步沒到位（±{band:g}°）")
+    if (s["overshootPct"] or 0) > 8:
+        out.append(f"過衝 {s['overshootPct']:.0f}%")
+    if (s["bigOscCount"] or 0) >= 2:
+        out.append(f"振盪 {s['bigOscCount']:.1f} 次")
+    if (s["smallSseDeg"] or 0) > 1.5:
+        out.append(f"小步穩態誤差 {s['smallSseDeg']:.1f}°")
+    if (s["bigSettleSec"] or 0) > 0.45:
+        out.append(f"大步慢（{s['bigSettleSec']:.2f} s）")
+    if (s["chatterHz"] or 0) > 15:
+        out.append(f"停住時抖動 {s['chatterHz']:.0f} Hz")
+    return out or ["良好"]
+
+
+# =====================================================================
+# 7. 規則建議（自動調參探索時有一定機率採用）
+# =====================================================================
+
+def suggest(s, cfg):
+    """依問題給下一組增益；只動 config 允許調的參數，並夾在範圍內。沒建議回傳 None"""
+    tune = cfg["tune"]
+    g = dict(s["gains"])
+    new = dict(g)
+    reasons = []
+    overshoot = s["overshootPct"] or 0
+    osc = s["bigOscCount"] or 0
+
+    # 7-1 過衝 / 振盪：先加 D，D 已偏大才降 P
+    if overshoot > 8 or osc >= 2:
+        if tune["params"]["kD"] and new["kD"] < 0.12 * new["kP"]:
+            new["kD"] = max(new["kD"] * 1.6, 0.03 * new["kP"])
+            reasons.append("過衝/振盪 → 加 D")
+        elif tune["params"]["kP"]:
+            new["kP"] *= 0.8
+            reasons.append("過衝/振盪 → 降 P")
+    # 7-2 大步慢且功率沒飽和：加 P
+    elif (s["bigSettleSec"] or 0) > 0.4 and (s["bigSatFrac"] or 0) < 0.6 and tune["params"]["kP"]:
+        new["kP"] *= 1.5
+        reasons.append("大步慢 → 加 P")
+
+    # 7-3 小步卡住（靜摩擦）：加 F，F 已偏大改加 P
+    if (s["smallSseDeg"] or 0) > 1.5 and overshoot < 8:
+        if tune["params"]["kF"] and new["kF"] < 0.6 * tune["bounds"]["kF"][1]:
+            new["kF"] += 0.015
+            reasons.append("小步卡住 → 加 F")
+        elif tune["params"]["kP"]:
+            new["kP"] *= 1.3
+            reasons.append("小步卡住 → 加 P")
+
+    # 7-4 停住時抖動：降 D 或 F
+    if (s["chatterHz"] or 0) > 15:
+        if tune["params"]["kD"] and new["kD"] > 0:
+            new["kD"] *= 0.7
+            reasons.append("抖動 → 降 D")
+        elif tune["params"]["kF"] and new["kF"] > 0:
+            new["kF"] *= 0.7
+            reasons.append("抖動 → 降 F")
+
+    if not reasons:
+        return None
+    return clip_gains(new, cfg), "；".join(reasons)
+
+
+def clip_gains(g, cfg):
+    out = {}
+    for p in PARAMS:
+        lo, hi = cfg["tune"]["bounds"][p]
+        out[p] = round(min(max(float(g[p]), lo), hi), 5)
+    return out
+
+
+# =====================================================================
+# 8. 檔案工具
+# =====================================================================
+
+def read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return copy.deepcopy(default)
+
+
+def write_json(path, obj, indent=None):
+    """原子寫入：先寫暫存檔再替換，讀的人不會讀到寫一半的檔案"""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=indent)
+    os.replace(tmp, path)

@@ -95,41 +95,13 @@ public class SwerveSubsystem extends SubsystemBase {
         }
 
         // 4-2 建立四顆模組
-        frontLeft = new SwerveModule(hardwareMap,
-                DriveConstants.kFrontLeftDriveMotorName,
-                DriveConstants.kFrontLeftTurnServoName,
-                DriveConstants.kFrontLeftTurnEncoderName,
-                DriveConstants.kFrontLeftDriveMotorReversed,
-                DriveConstants.kFrontLeftTurnServoReversed,
-                DriveConstants.kFrontLeftAbsoluteEncoderReversed,
-                DriveConstants.kFrontLeftAbsoluteEncoderOffsetRad);
+        frontLeft = new SwerveModule(hardwareMap, DriveConstants.kFrontLeftPod);
 
-        frontRight = new SwerveModule(hardwareMap,
-                DriveConstants.kFrontRightDriveMotorName,
-                DriveConstants.kFrontRightTurnServoName,
-                DriveConstants.kFrontRightTurnEncoderName,
-                DriveConstants.kFrontRightDriveMotorReversed,
-                DriveConstants.kFrontRightTurnServoReversed,
-                DriveConstants.kFrontRightAbsoluteEncoderReversed,
-                DriveConstants.kFrontRightAbsoluteEncoderOffsetRad);
+        frontRight = new SwerveModule(hardwareMap, DriveConstants.kFrontRightPod);
 
-        backLeft = new SwerveModule(hardwareMap,
-                DriveConstants.kBackLeftDriveMotorName,
-                DriveConstants.kBackLeftTurnServoName,
-                DriveConstants.kBackLeftTurnEncoderName,
-                DriveConstants.kBackLeftDriveMotorReversed,
-                DriveConstants.kBackLeftTurnServoReversed,
-                DriveConstants.kBackLeftAbsoluteEncoderReversed,
-                DriveConstants.kBackLeftAbsoluteEncoderOffsetRad);
+        backLeft = new SwerveModule(hardwareMap, DriveConstants.kBackLeftPod);
 
-        backRight = new SwerveModule(hardwareMap,
-                DriveConstants.kBackRightDriveMotorName,
-                DriveConstants.kBackRightTurnServoName,
-                DriveConstants.kBackRightTurnEncoderName,
-                DriveConstants.kBackRightDriveMotorReversed,
-                DriveConstants.kBackRightTurnServoReversed,
-                DriveConstants.kBackRightAbsoluteEncoderReversed,
-                DriveConstants.kBackRightAbsoluteEncoderOffsetRad);
+        backRight = new SwerveModule(hardwareMap, DriveConstants.kBackRightPod);
 
         modules = new SwerveModule[]{frontLeft, frontRight, backLeft, backRight};
 

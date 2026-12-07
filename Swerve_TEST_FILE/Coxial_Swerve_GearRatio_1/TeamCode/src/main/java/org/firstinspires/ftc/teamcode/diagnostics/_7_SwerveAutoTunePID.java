@@ -8,7 +8,9 @@ import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.teamcode.SwerveTuning;
 import org.firstinspires.ftc.teamcode.swerve.dashboard.SwerveDashboardTelemetry;
 import org.firstinspires.ftc.teamcode.swerve.SwerveModule;
+import org.firstinspires.ftc.teamcode.swerve.SwervePod;
 import org.firstinspires.ftc.teamcode.swerve.SwerveSubsystem;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.PidfGains;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveMath;
 
 /**
@@ -90,9 +92,9 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
     private Model lastModel;
     private String lastMessage = "";
 
-    private double savedTurnP;
-    private double savedTurnI;
-    private double savedTurnD;
+    // * 只暫時覆蓋「被測那顆 pod」的 PIDF，其他三顆不受影響。
+    private SwervePod savedPod;
+    private PidfGains savedTurnGains;
     private double savedTurnMaxOutput;
     private double savedTurnDeadbandDeg;
     private boolean tuningSaved;
@@ -180,10 +182,10 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
             return;
         }
 
-        saveTuning();
-        SwerveTuning.turnP = TEST_P;
-        SwerveTuning.turnI = 0.0;
-        SwerveTuning.turnD = 0.0;
+        SwervePod pod = module.getPod();
+        saveTuning(pod);
+        // F 維持原值（和改版前一樣不動靜摩擦前饋），只把 P 拉高、I/D 歸零。
+        SwerveTuning.setTurnGains(pod, new PidfGains(TEST_P, 0.0, 0.0, savedTurnGains.f));
         SwerveTuning.turnDeadbandDeg = 0.0;
         SwerveTuning.turnMaxOutputPercent = TEST_MAX_OUTPUT_PERCENT;
 
@@ -256,7 +258,7 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         if (lastModel != null) {
             Design design = design(lastModel, requestedWn);
             summary = String.format(java.util.Locale.US,
-                    "%s turnP=%.5f turnD=%.5f (K=%.3f tau=%.4f R2=%.3f wn=%.1f)",
+                    "%s TurnP=%.5f TurnD=%.5f (K=%.3f tau=%.4f R2=%.3f wn=%.1f)",
                     selection.label, design.p, design.d, lastModel.k, lastModel.tau,
                     lastModel.rSquared, design.wnUsed);
         } else {
@@ -276,13 +278,12 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         lastMessage = message;
     }
 
-    private void saveTuning() {
+    private void saveTuning(SwervePod pod) {
         if (tuningSaved) {
             return;
         }
-        savedTurnP = SwerveTuning.turnP;
-        savedTurnI = SwerveTuning.turnI;
-        savedTurnD = SwerveTuning.turnD;
+        savedPod = pod;
+        savedTurnGains = SwerveTuning.getTurnGains(pod);
         savedTurnMaxOutput = SwerveTuning.turnMaxOutputPercent;
         savedTurnDeadbandDeg = SwerveTuning.turnDeadbandDeg;
         tuningSaved = true;
@@ -292,9 +293,7 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
         if (!tuningSaved) {
             return;
         }
-        SwerveTuning.turnP = savedTurnP;
-        SwerveTuning.turnI = savedTurnI;
-        SwerveTuning.turnD = savedTurnD;
+        SwerveTuning.setTurnGains(savedPod, savedTurnGains);
         SwerveTuning.turnMaxOutputPercent = savedTurnMaxOutput;
         SwerveTuning.turnDeadbandDeg = savedTurnDeadbandDeg;
         tuningSaved = false;
@@ -581,15 +580,15 @@ public class _7_SwerveAutoTunePID extends LinearOpMode {
                     lastModel.dt * 1000.0, lastModel.delaySamples);
             telemetry.addData("wn used", "%.1f rad/s%s", design.wnUsed,
                     design.wnCapped ? " (capped by delay)" : "");
-            telemetry.addData("Suggested turnP", "%.5f", design.p);
-            telemetry.addData("Suggested turnD", "%.5f%s", design.d,
+            telemetry.addData("Suggested " + selection.label + " TurnP", "%.5f", design.p);
+            telemetry.addData("Suggested " + selection.label + " TurnD", "%.5f%s", design.d,
                     design.dClamped ? " (integrator-like plant, P-only)" : "");
             if (Double.isFinite(design.zeta)) {
                 telemetry.addData("Predicted zeta", "%.2f", design.zeta);
             } else {
                 telemetry.addData("Predicted zeta", "first-order (no overshoot)");
             }
-            telemetry.addLine("Validate on the robot before copying to SwerveTuning.");
+            telemetry.addLine("Validate on the robot, then copy to this pod's SwerveTuning / Constants TurnP, TurnD.");
         }
     }
 

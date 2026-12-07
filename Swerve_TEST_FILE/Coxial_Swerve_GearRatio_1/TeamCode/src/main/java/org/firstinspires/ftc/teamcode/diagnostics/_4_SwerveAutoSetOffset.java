@@ -16,6 +16,7 @@ public class _4_SwerveAutoSetOffset extends LinearOpMode {
         SwerveSubsystem swerve = new SwerveSubsystem(hardwareMap, false);
         telemetry.addLine("Point all wheels physically forward, then press A to save offsets.");
         telemetry.addLine("Press X to clear saved offsets and use Constants fallback.");
+        telemetry.addLine("offset 顯示為 deg，可直接抄到 Constants 的 k...FallbackOffsetDeg。");
         telemetry.update();
         waitForStart();
 
@@ -69,9 +70,12 @@ public class _4_SwerveAutoSetOffset extends LinearOpMode {
         // raw：目前 encoder 讀到的原始輪角。
         // offset：已儲存的直走方向偏移量。
         // calibrated：raw - offset，理想上直走方向要接近 0 度。
+        // src：offset 來源，PREFERENCES = Control Hub 存檔，CONSTANTS = Constants fallback。
+        // * 全部以 deg 顯示；Preferences 內實際存的是 rad。
         telemetry.addData(module.getModuleName(),
-                "state %s raw %.1f offset %.1f calibrated %.1f",
+                "state %s src %s raw %.1f° offset %.1f° calibrated %.1f°",
                 module.getModuleState(),
+                module.getOffsetSource(),
                 Math.toDegrees(module.getRawWheelAngleRad()),
                 Math.toDegrees(module.getSavedForwardOffsetRad()),
                 Math.toDegrees(module.getCurrentAngleRad()));

@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swerve 轉向 PIDF 即時調參</title>
+<style>
+  /* 1. 顏色（依角色命名，淺色 / 深色各一組） */
+  :root {
+    color-scheme: light;
+    --surface-0: #f5f5f4; --surface-1: #ffffff; --surface-2: #f0f0ee;
+    --border: #e2e2e0; --grid: #ececea;
+    --text-primary: #191919; --text-secondary: #666666;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --reference: #8a8a8a;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111111; --surface-1: #191919; --surface-2: #222222;
+      --border: #2e2e2e; --grid: #262626;
+      --text-primary: #efefef; --text-secondary: #9c9c9c;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    }
+  }
+
+  /* 2. 版面 */
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, "Microsoft JhengHei", sans-serif; background: var(--surface-0); color: var(--text-primary); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
+           padding: 10px 20px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  .kv { display: flex; flex-direction: column; }
+  .kv .k { font-size: 11px; color: var(--text-secondary); }
+  .kv .v { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--reference); flex: none; }
+  .progress { width: 140px; height: 6px; background: var(--grid); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .progress > div { height: 100%; background: var(--series-1); width: 0; }
+  main { padding: 16px 20px 40px; max-width: 1500px; margin: 0 auto; }
+  h2 { font-size: 15px; margin: 24px 0 10px; }
+  h2 .sub { font-weight: 400; color: var(--text-secondary); font-size: 13px; margin-left: 8px; }
+  .grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .card h3 .gains { font-weight: 400; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .nums { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+  .nums b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  canvas { width: 100%; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-secondary); margin: 2px 0 6px; }
+  .legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
+  .legend i.dash { border-top-style: dashed; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  td:first-child, th:first-child { text-align: left; }
+  .issues { font-size: 12px; margin-top: 6px; }
+  .note { background: var(--surface-1); border: 1px solid var(--border); border-left: 4px solid var(--series-1); border-radius: 8px; padding: 10px 14px; white-space: pre-wrap; }
+  .note .who { font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; }
+  .muted { color: var(--text-secondary); }
+  .tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-1); color: var(--text-primary);
+         border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15);
+         display: none; font-variant-numeric: tabular-nums; }
+
+  /* 3. 控制台 */
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+  fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: 8px 12px 10px; background: var(--surface-1); }
+  legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
+  .row label { flex: 1; color: var(--text-secondary); }
+  .row .hint { font-size: 11px; color: var(--text-secondary); }
+  input[type=number], input[type=text] { width: 86px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px;
+         background: var(--surface-2); color: var(--text-primary); font: inherit; font-variant-numeric: tabular-nums; }
+  input[type=text].wide { width: 100%; }
+  input.small { width: 66px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2);
+           color: var(--text-primary); font: inherit; cursor: pointer; }
+  button.primary { background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; }
+  button.stop { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 700; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .msg { font-size: 12px; color: var(--text-secondary); }
+  .msg.err { color: var(--critical); }
+  .podrow { display: grid; grid-template-columns: 34px repeat(4, 1fr) auto; gap: 6px; align-items: center; margin: 5px 0; font-size: 12px; }
+  .podrow input { width: 100%; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Swerve 轉向 PIDF 即時調參</h1>
+  <span class="status" id="conn"><span class="dot"></span><span>機器：連線中…</span></span>
+  <span class="status" id="tunerState"><span class="dot"></span><span>調參：-</span></span>
+  <div class="kv"><span class="k">輪次</span><span class="v" id="round">-</span></div>
+  <div class="kv"><span class="k">機器模式</span><span class="v" id="mode">-</span></div>
+  <div class="kv"><span class="k">迴圈</span><span class="v" id="loopHz">-</span></div>
+  <div class="kv"><span class="k">電池</span><span class="v" id="voltage">-</span></div>
+  <div class="kv"><span class="k">本輪進度</span><div class="progress"><div id="prog"></div></div></div>
+  <button class="stop" id="stopBtn" style="margin-left:auto" title="停止自動調參並讓四顆 pod 停止">STOP</button>
+</header>
+
+<main>
+  <!-- ============ 控制台 ============ -->
+  <h2>控制台<span class="sub" id="tunerMsg"></span></h2>
+  <div class="card" style="margin-bottom:12px">
+    <div class="btns">
+      <button class="primary" data-act="start-fresh">開始新的調參</button>
+      <button data-act="start">接著上次跑</button>
+      <button data-act="pause">暫停</button>
+      <button data-act="resume">繼續</button>
+      <button data-act="stop">停止</button>
+      <span style="flex:1"></span>
+      <span class="msg" id="cfgMsg"></span>
+      <button id="reloadCfg">重新載入設定</button>
+      <button class="primary" id="saveCfg">套用設定</button>
+    </div>
+  </div>
+
+  <div class="controls">
+    <fieldset><legend>測試方式</legend>
+      <div class="row"><label>總輪數</label><input type="number" data-path="rounds" min="1" max="5000"></div>
+      <div class="row"><label>每輪步數</label><input type="number" data-path="trial.stepsPerTrial" min="4" max="40"></div>
+      <div class="row"><label>每步時間 (s)</label><input type="number" data-path="trial.holdSec" step="0.1" min="0.3" max="3"></div>
+      <div class="row"><label>開始前準備 (s)</label><input type="number" data-path="trial.settleSec" step="0.1" min="0" max="3"></div>
+      <div class="row" style="flex-direction:column;align-items:stretch">
+        <label>隨機角度清單 (deg，逗號分隔，每步從這裡抽，方向隨機)</label>
+        <input type="text" class="wide" data-path="trial.angleSetDeg" data-type="list">
+        <span class="hint">分組：小 ≤20°、中 20~60°、大 60~110°、特大 &gt;110°；每輪每組都會抽到</span>
+      </div>
+      <div class="row"><label>到位範圍 ±(deg)</label><input type="number" data-path="analysis.settleBandDeg" step="0.5" min="0.5" max="10"></div>
+    </fieldset>
+
+    <fieldset><legend>調整範圍（勾選 = 自動調）</legend>
+      <div class="podrow" style="grid-template-columns:44px 1fr 1fr"><span></span><span class="muted">下限</span><span class="muted">上限</span></div>
+      <div id="boundRows"></div>
+      <div class="row"><label>起始擾動步長 σ</label><input type="number" data-path="tune.initialSigma" step="0.05"></div>
+      <div class="row"><label>每幾輪重測目前最佳</label><input type="number" data-path="tune.retestEvery" min="2"></div>
+      <div class="row"><label>接受門檻（要好多少 %）</label><input type="number" data-path="tune.acceptMarginPct" step="0.5"></div>
+      <div class="row"><label>採用規則建議的機率</label><input type="number" data-path="tune.ruleProbability" step="0.1" min="0" max="1"></div>
+    </fieldset>
+
+    <fieldset><legend>評分權重（每步分數 = Σ 權重 × 指標）</legend>
+      <div class="row"><label>穩定時間 (每 s)</label><input type="number" data-path="weights.settleSec" step="0.1"></div>
+      <div class="row"><label>過衝 (每 %)</label><input type="number" data-path="weights.overshootPct" step="0.005"></div>
+      <div class="row"><label>穩態誤差 (每 °)</label><input type="number" data-path="weights.sseDeg" step="0.05"></div>
+      <div class="row"><label>振盪 (每次)</label><input type="number" data-path="weights.oscCount" step="0.01"></div>
+      <div class="row"><label>停住時抖動 (每 Hz)</label><input type="number" data-path="weights.chatterHz" step="0.005"></div>
+      <div class="row"><label>沒到位 (每步)</label><input type="number" data-path="weights.unsettled" step="0.1"></div>
+      <div class="row"><label>電池低於 (V) 自動暫停</label><input type="number" data-path="safety.minVoltage" step="0.1"></div>
+    </fieldset>
+
+    <fieldset><legend>每顆 pod 手動設定</legend>
+      <div class="podrow"><span></span><span class="muted">P</span><span class="muted">I</span><span class="muted">D</span><span class="muted">F</span><span class="muted">鎖定</span></div>
+      <div id="manualRows"></div>
+      <div class="btns" style="margin-top:6px">
+        <button id="fillBest">填入目前最佳</button>
+        <button id="seedBtn" title="把上面的值設成自動調參的起點（分數重新累積）">設為起點</button>
+        <button id="manualBtn" title="暫停或停止時，用上面的值測一輪（不影響自動調參）">用這組測一輪</button>
+      </div>
+      <div class="row" style="margin-top:8px"><label>四顆一起轉到 (deg)</label><input type="number" id="holdDeg" value="0" step="5">
+        <button id="holdBtn">轉過去</button></div>
+      <div class="msg" id="manualMsg"></div>
+    </fieldset>
+  </div>
+
+  <!-- ============ 調參進度 ============ -->
+  <h2>每顆 pod 目前最佳<span class="sub">「目前最佳」的分數是多次測試平均；越低越好</span></h2>
+  <div class="grid4" id="podTuner"></div>
+
+  <h2>分數變化<span class="sub">線 = 目前最佳（平均）、點 = 每輪實測；對數軸，越低越好</span></h2>
+  <div class="card">
+    <div class="legend" id="costLegend"></div>
+    <canvas id="costChart" height="240"></canvas>
+  </div>
+
+  <h2>目前最佳增益的變化</h2>
+  <div class="grid3" id="paramCharts"></div>
+
+  <!-- ============ 即時 ============ -->
+  <h2>即時狀態<span class="sub">最近 6 秒</span></h2>
+  <div class="legend">
+    <span><i class="dash" style="border-color:var(--reference)"></i>目標角度</span>
+    <span><i style="border-color:var(--series-1)"></i>實際角度</span>
+    <span><i style="border-color:var(--series-2)"></i>轉向功率（下方小圖）</span>
+  </div>
+  <div class="grid4" id="live"></div>
+
+  <!-- ============ 最近一輪 ============ -->
+  <h2>最近一輪<span class="sub" id="lastTitle">尚無資料</span></h2>
+  <div class="note" id="note" style="display:none"><div class="who">Claude 的評估</div><div id="noteText"></div></div>
+  <div class="muted" id="lastSteps" style="font-size:12px;margin:8px 0"></div>
+  <div class="grid4" id="steps"></div>
+
+  <h2>歷史紀錄<span class="sub">最近 60 輪</span></h2>
+  <div class="card" style="overflow-x:auto"><table id="histTable"></table></div>
+</main>
+<div class="tip" id="tip"></div>
+
+<script>
+// =====================================================================
+// 1. 設定與工具
+// =====================================================================
+const PODS = ["FL", "FR", "BL", "BR"];
+const PARAMS = ["kP", "kI", "kD", "kF"];
+const POD_COLORS = ["--series-1", "--series-2", "--series-3", "--series-4"];
+const ROLE_ZH = { explore: "探索", retest: "重測", confirm: "確認", locked: "鎖定", manual: "手動" };
+const LIVE_WINDOW_SEC = 6;
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? "-" : Number(v).toFixed(d);
+const esc = (s) => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const g4 = (g) => `P ${g.kP} · I ${g.kI} · D ${g.kD} · F ${g.kF}`;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? { cache: "no-store" }
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (j && j.ok === false) throw new Error(j.error || "失敗");
+  return j;
+}
+
+// =====================================================================
+// 2. 通用折線圖（canvas）
+// =====================================================================
+function setupCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  if (!canvas._h) canvas._h = canvas.height;
+  const w = canvas.clientWidth;
+  canvas.width = w * dpr; canvas.height = canvas._h * dpr; canvas.style.height = canvas._h + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h: canvas._h };
+}
+
+function niceTicks(min, max, count = 4) {
+  const raw = (max - min || 1) / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw) || raw;
+  const out = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+
+function drawChart(canvas, o) {
+  const { ctx, w, h } = setupCanvas(canvas);
+  const pad = { l: 48, r: o.rightPad || 10, t: 8, b: o.xLabel ? 26 : 18 };
+  const tx = (x) => pad.l + (x - o.xMin) / (o.xMax - o.xMin || 1) * (w - pad.l - pad.r);
+  const yv = (y) => o.logY ? Math.log10(Math.max(y, 1e-6)) : y;
+  const y0 = yv(o.yMin), y1 = yv(o.yMax);
+  const ty = (y) => pad.t + (1 - (yv(y) - y0) / (y1 - y0 || 1)) * (h - pad.t - pad.b);
+  canvas._map = { tx, ty, pad, w, h, o };
+  ctx.clearRect(0, 0, w, h);
+  ctx.font = "11px system-ui, sans-serif";
+
+  (o.bands || []).forEach(b => { ctx.fillStyle = css("--grid"); ctx.fillRect(tx(b.x0), pad.t, tx(b.x1) - tx(b.x0), h - pad.t - pad.b); });
+
+  // 2-1 格線與刻度
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1; ctx.fillStyle = css("--text-secondary");
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  (o.yTicks || niceTicks(o.yMin, o.yMax, 4)).forEach(v => {
+    const y = Math.round(ty(v)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.fillText(o.yFormat ? o.yFormat(v) : v, pad.l - 6, y);
+  });
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  (o.xTicks || niceTicks(o.xMin, o.xMax, 6)).forEach(v => ctx.fillText(o.xFormat ? o.xFormat(v) : v, tx(v), h - pad.b + 4));
+  if (o.xLabel) { ctx.textAlign = "right"; ctx.fillText(o.xLabel, w - pad.r, h - 12); }
+
+  // 2-2 資料
+  ctx.save();
+  ctx.beginPath(); ctx.rect(pad.l, pad.t - 3, w - pad.l - pad.r, h - pad.t - pad.b + 6); ctx.clip();
+  (o.dots || []).forEach(d => {
+    ctx.globalAlpha = d.alpha ?? 0.35; ctx.fillStyle = d.color;
+    for (let i = 0; i < d.xs.length; i++) {
+      if (d.ys[i] == null) continue;
+      ctx.beginPath(); ctx.arc(tx(d.xs[i]), ty(d.ys[i]), d.r || 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  });
+  o.series.forEach(s => {
+    ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 2; ctx.setLineDash(s.dash ? [5, 4] : []); ctx.lineJoin = "round";
+    ctx.beginPath();
+    let on = false;
+    for (let i = 0; i < s.xs.length; i++) {
+      if (s.ys[i] == null) { on = false; continue; }
+      const x = tx(s.xs[i]), y = ty(s.ys[i]);
+      if (!on) { ctx.moveTo(x, y); on = true; } else if (s.stepped) { ctx.lineTo(x, ty(s.ys[i - 1] ?? s.ys[i])); ctx.lineTo(x, y); } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  });
+  ctx.restore(); ctx.setLineDash([]);
+
+  // 2-3 線尾標籤（依 y 排序後至少相隔 13px）
+  const labels = (o.endLabels || []).filter(l => l.y != null).map(l => ({ ...l, py: ty(l.y) })).sort((a, b) => a.py - b.py);
+  for (let i = 1; i < labels.length; i++) labels[i].py = Math.max(labels[i].py, labels[i - 1].py + 13);
+  labels.forEach(l => {
+    const x = w - pad.r + 6;
+    ctx.fillStyle = l.color; ctx.fillRect(x, l.py - 1, 8, 2);
+    ctx.fillStyle = css("--text-primary"); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(l.text, x + 11, l.py);
+  });
+
+  if (o.hoverX !== undefined) {
+    ctx.strokeStyle = css("--text-secondary"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(tx(o.hoverX) + 0.5, pad.t); ctx.lineTo(tx(o.hoverX) + 0.5, h - pad.b); ctx.stroke();
+  }
+}
+
+function autoRange(arrays, minSpan, padFrac = 0.1) {
+  let lo = Infinity, hi = -Infinity;
+  arrays.forEach(a => a.forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+  if (!isFinite(lo)) { lo = -minSpan / 2; hi = minSpan / 2; }
+  if (hi - lo < minSpan) { const c = (hi + lo) / 2; lo = c - minSpan / 2; hi = c + minSpan / 2; }
+  const p = (hi - lo) * padFrac;
+  return [lo - p, hi + p];
+}
+
+const tip = $("tip");
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block"; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+
+// 角度可能跨過 ±180：畫圖前展開成連續值（避免 179 → -179 畫出一條直線）
+function unwrap(arr) {
+  const out = []; let prev = null, off = 0;
+  for (const v of arr) {
+    if (v == null) { out.push(null); continue; }
+    if (prev != null) { const d = v - prev; if (d > 180) off -= 360; else if (d < -180) off += 360; }
+    prev = v; out.push(v + off);
+  }
+  return out;
+}
+
+// =====================================================================
+// 3. 控制台：設定表單 ↔ /api/config
+// =====================================================================
+let config = null, cfgDirty = false;
+
+function buildControls() {
+  $("boundRows").innerHTML = PARAMS.map(p => `
+    <div class="podrow" style="grid-template-columns:44px 1fr 1fr">
+      <label class="chip"><input type="checkbox" data-path="tune.params.${p}" data-type="bool">${p.slice(1)}</label>
+      <input type="number" step="any" data-path="tune.bounds.${p}.0">
+      <input type="number" step="any" data-path="tune.bounds.${p}.1">
+    </div>`).join("");
+  $("manualRows").innerHTML = PODS.map(pod => `
+    <div class="podrow"><b>${pod}</b>
+      ${PARAMS.map(p => `<input type="number" step="any" id="m_${pod}_${p}">`).join("")}
+      <input type="checkbox" data-path="pods.${pod}.lock" data-type="bool" title="鎖定：自動調參不再改這顆">
+    </div>`).join("");
+  document.querySelectorAll("[data-path]").forEach(el => el.addEventListener("input", () => { cfgDirty = true; showCfgMsg(); }));
+}
+
+function getPath(obj, path) { return path.split(".").reduce((o, k) => o?.[k], obj); }
+function setPath(obj, path, v) {
+  const ks = path.split("."); let o = obj;
+  ks.slice(0, -1).forEach(k => o = o[k]);
+  o[ks[ks.length - 1]] = v;
+}
+
+function fillForm(cfg) {
+  document.querySelectorAll("[data-path]").forEach(el => {
+    const v = getPath(cfg, el.dataset.path);
+    if (el.dataset.type === "bool") el.checked = !!v;
+    else if (el.dataset.type === "list") el.value = (v || []).join(", ");
+    else el.value = v;
+  });
+  cfgDirty = false; showCfgMsg();
+}
+
+function readForm() {
+  const cfg = JSON.parse(JSON.stringify(config));
+  document.querySelectorAll("[data-path]").forEach(el => {
+    let v;
+    if (el.dataset.type === "bool") v = el.checked;
+    else if (el.dataset.type === "list") v = el.value.split(/[,\s]+/).filter(Boolean).map(Number);
+    else v = Number(el.value);
+    setPath(cfg, el.dataset.path, v);
+  });
+  return cfg;
+}
+
+function showCfgMsg(text, err) {
+  const m = $("cfgMsg");
+  m.className = "msg" + (err ? " err" : "");
+  m.textContent = text || (config ? (cfgDirty ? "● 有未套用的變更" : `設定版本 v${config.version}（已同步）`) : "");
+}
+
+async function loadConfig(force) {
+  const cfg = await api("/api/config");
+  const changed = !config || cfg.version !== config.version;
+  config = cfg;
+  if (force || (changed && !cfgDirty)) fillForm(cfg);
+  else if (changed && cfgDirty) showCfgMsg(`設定已被改成 v${cfg.version}（例如 Claude 調整），按「重新載入設定」同步`, true);
+}
+
+$("saveCfg").onclick = async () => {
+  try { const r = await api("/api/config", readForm()); config = r.config; fillForm(config); showCfgMsg(`已套用 v${config.version}，下一輪生效`); }
+  catch (e) { showCfgMsg("套用失敗：" + e.message, true); }
+};
+$("reloadCfg").onclick = () => loadConfig(true);
+
+// 3-1 調參動作
+document.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+  const act = b.dataset.act;
+  if (act === "start-fresh" && !confirm("舊的紀錄會備份，從第 1 輪重新開始？")) return;
+  if (cfgDirty && !confirm("有未套用的設定變更，要先不管它直接執行嗎？")) return;
+  try { await api("/api/tuner", { action: act === "start-fresh" ? "start" : act, fresh: act === "start-fresh" }); pollTuner(); }
+  catch (e) { showCfgMsg(e.message, true); }
+});
+$("stopBtn").onclick = async () => {
+  try { await api("/api/tuner", { action: "stop" }); } catch (e) { /* 沒在跑也沒關係 */ }
+  fetch("/robot/api/stop", { method: "POST", body: "{}" });
+};
+
+// 3-2 手動
+function manualGains(pod) { return Object.fromEntries(PARAMS.map(p => [p, Number($(`m_${pod}_${p}`).value)])); }
+function setManualMsg(t, err) { const m = $("manualMsg"); m.textContent = t; m.className = "msg" + (err ? " err" : ""); }
+$("fillBest").onclick = () => PODS.forEach(pod => {
+  const inc = tunerStatus?.pods?.[pod]?.incumbent || liveGains[pod];
+  if (inc) PARAMS.forEach(p => $(`m_${pod}_${p}`).value = inc[p]);
+});
+$("seedBtn").onclick = async () => {
+  try { for (const pod of PODS) await api("/api/seed", { pod, gains: manualGains(pod) }); setManualMsg("已設為四顆的起點"); }
+  catch (e) { setManualMsg(e.message, true); }
+};
+$("manualBtn").onclick = async () => {
+  try { await api("/api/manual-trial", { gains: Object.fromEntries(PODS.map(p => [p, manualGains(p)])) }); setManualMsg("手動測試開始"); }
+  catch (e) { setManualMsg(e.message, true); }
+};
+$("holdBtn").onclick = async () => {
+  if (tunerStatus?.state === "running") return setManualMsg("自動調參進行中，請先暫停", true);
+  try { await api("/robot/api/hold", { targetDeg: Number($("holdDeg").value) }); setManualMsg("已送出"); }
+  catch (e) { setManualMsg(e.message, true); }
+};
+
+// =====================================================================
+// 4. 調參引擎狀態
+// =====================================================================
+let tunerStatus = null;
+const STATE_ZH = { idle: "未開始", running: "執行中", paused: "已暫停", waiting: "等待機器", stopped: "已停止", done: "完成", error: "錯誤" };
+const STATE_COLOR = { running: "--good", paused: "--warning", waiting: "--warning", error: "--critical", stopped: "--reference", done: "--good", idle: "--reference" };
+
+async function pollTuner() {
+  try {
+    const s = await api("/api/tuner");
+    tunerStatus = s;
+    const el = $("tunerState");
+    el.querySelector(".dot").style.background = css(STATE_COLOR[s.state] || "--reference");
+    el.querySelector("span:last-child").textContent = "調參：" + (STATE_ZH[s.state] || s.state);
+    $("tunerMsg").textContent = s.message + (s.lastError && s.state !== "running" ? "　（" + s.lastError.split("\n").slice(-2).join(" ") + "）" : "");
+    $("round").textContent = `${s.round} / ${s.plannedRounds}`;
+    $("prog").style.width = (s.phase === "trial" ? s.progress * 100 : 0) + "%";
+    renderPodTuner(s);
+  } catch (e) { $("tunerMsg").textContent = "連不上調參伺服器"; }
+}
+
+function renderPodTuner(s) {
+  $("podTuner").innerHTML = PODS.map(pod => {
+    const p = s.pods?.[pod];
+    if (!p) return `<div class="card"><h3>${pod}</h3><div class="muted">尚無資料</div></div>`;
+    const g = p.incumbent, locked = config?.pods?.[pod]?.lock;
+    return `<div class="card"><h3>${pod}${locked ? ' <span class="chip">鎖定</span>' : ""}<span class="gains">分數 <b>${fmt(p.incCost, 3)}</b>（${p.incSamples} 次平均）</span></h3>
+      <div class="nums">P <b>${g.kP}</b> I <b>${g.kI}</b> D <b>${g.kD}</b> F <b>${g.kF}</b></div>
+      <div class="nums">擾動步長 σ <b>${fmt(p.sigma, 3)}</b> 接受 <b>${p.accepts}/${p.tries}</b> 狀態 <b>${p.mode === "confirm" ? "等待確認" : "探索"}</b></div></div>`;
+  }).join("");
+}
+
+// =====================================================================
+// 5. 機器即時狀態
+// =====================================================================
+const live = {}; const liveGains = {};
+PODS.forEach(p => live[p] = { t: [], target: [], angle: [], power: [] });
+
+function buildLiveCards() {
+  $("live").innerHTML = PODS.map(p => `
+    <div class="card">
+      <h3>${p}<span class="gains" id="g_${p}">-</span></h3>
+      <div class="nums">目標 <b id="t_${p}">-</b> 角度 <b id="a_${p}">-</b> 誤差 <b id="e_${p}">-</b> 功率 <b id="p_${p}">-</b></div>
+      <canvas id="lc_${p}" height="140"></canvas>
+      <canvas id="lp_${p}" height="56"></canvas>
+    </div>`).join("");
+}
+
+let stateBusy = false, lastOk = 0;
+async function pollState() {
+  if (stateBusy) return;
+  stateBusy = true;
+  try {
+    const s = await (await fetch("/robot/api/state", { cache: "no-store" })).json();
+    if (!s.ok) throw new Error(s.error || "error");
+    lastOk = Date.now();
+    renderState(s);
+  } catch (e) { setConn(false, String(e.message || e)); }
+  finally { stateBusy = false; }
+}
+
+function setConn(ok, msg) {
+  const el = $("conn");
+  el.querySelector(".dot").style.background = ok ? css("--good") : css("--critical");
+  el.querySelector("span:last-child").textContent = ok ? "機器：已連線" : ("機器：未連線 " + (msg || "")).slice(0, 50);
+}
+
+function renderState(s) {
+  setConn(true);
+  $("mode").textContent = s.started ? s.mode : "INIT（請按 START）";
+  $("loopHz").textContent = fmt(s.loopHz, 0) + " Hz";
+  $("voltage").textContent = fmt(s.voltage, 2) + " V";
+  const t = s.runtimeSec;
+  s.pods.forEach(p => {
+    const b = live[p.name]; if (!b) return;
+    liveGains[p.name] = { kP: p.kP, kI: p.kI, kD: p.kD, kF: p.kF };
+    if (b.t.length && t < b.t[b.t.length - 1]) Object.keys(b).forEach(k => b[k] = []);
+    b.t.push(t); b.target.push(s.mode === "IDLE" ? null : s.targetDeg); b.angle.push(p.angleDeg); b.power.push(p.power);
+    while (b.t.length && b.t[0] < t - LIVE_WINDOW_SEC) Object.keys(b).forEach(k => b[k].shift());
+    $("g_" + p.name).textContent = `P ${fmt(p.kP, 3)}  I ${fmt(p.kI, 3)}  D ${fmt(p.kD, 4)}  F ${fmt(p.kF, 3)}`;
+    $("t_" + p.name).textContent = s.mode === "IDLE" ? "-" : fmt(s.targetDeg, 1) + "°";
+    $("a_" + p.name).textContent = fmt(p.angleDeg, 1) + "°";
+    $("e_" + p.name).textContent = s.mode === "IDLE" ? "-" : fmt(p.errorDeg, 1) + "°";
+    $("p_" + p.name).textContent = fmt(p.power, 2);
+    const ang = unwrap(b.angle), tgt = unwrap(b.target);
+    const [lo, hi] = autoRange([ang, tgt], 30);
+    drawChart($("lc_" + p.name), { xMin: t - LIVE_WINDOW_SEC, xMax: t, yMin: lo, yMax: hi, yFormat: v => v + "°", xTicks: [],
+      series: [{ xs: b.t, ys: tgt, color: css("--reference"), dash: true, width: 1.5 }, { xs: b.t, ys: ang, color: css("--series-1") }] });
+    drawChart($("lp_" + p.name), { xMin: t - LIVE_WINDOW_SEC, xMax: t, yMin: -1, yMax: 1, yTicks: [-1, 0, 1], xTicks: [],
+      series: [{ xs: b.t, ys: b.power, color: css("--series-2"), width: 1.5 }] });
+  });
+}
+
+// =====================================================================
+// 6. 歷史：增量讀取 /api/history
+// =====================================================================
+let trials = [], lastSeq = 0, shownRunSeq = null, lastRun = null, session = null;
+
+async function pollHistory() {
+  try {
+    let h = await api(`/api/history?since=${lastSeq}`);
+    // 6-0 開了新的調參（sessionStarted 改變）→ 全部重抓
+    if (session !== null && h.meta.sessionStarted !== session) {
+      trials = []; lastSeq = 0; shownRunSeq = null;
+      h = await api("/api/history?since=0");
+    }
+    session = h.meta.sessionStarted ?? "";
+    const bySeq = new Map(trials.map(t => [t.seq, t]));
+    [...h.trials, ...h.recent].forEach(t => bySeq.set(t.seq, t));
+    trials = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    lastSeq = trials.length ? trials[trials.length - 1].seq : 0;
+    renderHistory();
+    const last = trials[trials.length - 1];
+    if (last) {
+      $("lastTitle").textContent = `seq ${last.seq}・${last.kind === "manual" ? "手動" : "第 " + last.round + " 輪"}・${last.time}・電壓 ${fmt(last.voltage, 2)} V`;
+      const noted = [...trials].reverse().find(t => t.note);
+      $("note").style.display = noted ? "block" : "none";
+      $("noteText").textContent = noted ? `（seq ${noted.seq}）${noted.note}` : "";
+      $("lastSteps").textContent = "本輪目標角度序列：" + last.stepsDeg.map(v => v + "°").join(" → ");
+      if (last.seq !== shownRunSeq) {
+        shownRunSeq = last.seq;
+        lastRun = await (await fetch(last.file, { cache: "no-store" })).json();
+        renderSteps(lastRun, last);
+      }
+    }
+  } catch (e) { /* 伺服器還沒好 */ }
+}
+
+function renderSteps(run, entry) {
+  const res = run.result, ana = run.analysis, cols = res.columns, rows = res.rows;
+  const xs = rows.map(r => r[cols.indexOf("tSec")]);
+  const target = unwrap(rows.map(r => r[cols.indexOf("targetDeg")]));
+  const xMax = xs[xs.length - 1];
+  $("steps").innerHTML = res.pods.map(p => {
+    const s = ana.pods[p], e = entry.pods[p] || {};
+    const acc = e.accepted === true ? "✓ 接受" : e.accepted === false ? "✗ 未接受" : "";
+    return `<div class="card">
+      <h3>${p} <span class="chip">${ROLE_ZH[e.role] || ""} ${acc}</span><span class="gains">分數 <b>${fmt(s.cost, 3)}</b></span></h3>
+      <div class="nums">${g4(s.gains)}</div>
+      <canvas id="sc_${p}" height="160"></canvas>
+      <canvas id="sp_${p}" height="56"></canvas>
+      <table><tr><th>組</th>${Object.keys(s.bucketCost).map(k => `<th>${{ small: "小", medium: "中", large: "大", xlarge: "特大" }[k]}</th>`).join("")}<th>大步穩定</th><th>過衝</th><th>未到位</th></tr>
+        <tr><td>分數</td>${Object.values(s.bucketCost).map(v => `<td>${fmt(v, 3)}</td>`).join("")}
+        <td>${fmt(s.bigSettleSec)} s</td><td>${fmt(s.overshootPct, 1)}%</td><td>${s.unsettledCount}/${s.segmentCount}</td></tr></table>
+      <div class="issues">${esc(s.issues.join("、"))}<br><span class="muted">${esc(e.reason || "")}</span></div>
+    </div>`;
+  }).join("");
+  res.pods.forEach(p => {
+    const angle = unwrap(rows.map(r => r[cols.indexOf(p + "_angleDeg")])), power = rows.map(r => r[cols.indexOf(p + "_power")]);
+    const [lo, hi] = autoRange([angle, target], 30, 0.06);
+    const band = [{ x0: 0, x1: res.settleSec }];
+    const draw = (hoverX) => {
+      drawChart($("sc_" + p), { xMin: 0, xMax, yMin: lo, yMax: hi, yFormat: v => Math.round(v) + "°", bands: band, hoverX,
+        series: [{ xs, ys: target, color: css("--reference"), dash: true, width: 1.5 }, { xs, ys: angle, color: css("--series-1") }] });
+      drawChart($("sp_" + p), { xMin: 0, xMax, yMin: -1, yMax: 1, yTicks: [-1, 0, 1], xLabel: "秒", bands: band, hoverX,
+        series: [{ xs, ys: power, color: css("--series-2"), width: 1.5 }] });
+    };
+    draw();
+    [$("sc_" + p), $("sp_" + p)].forEach(c => {
+      c.onmousemove = (e) => {
+        const m = c._map, rect = c.getBoundingClientRect();
+        const x = m.o.xMin + (e.clientX - rect.left - m.pad.l) / (m.w - m.pad.l - m.pad.r) * (m.o.xMax - m.o.xMin);
+        let i = xs.findIndex(v => v >= x); if (i < 0) i = xs.length - 1;
+        draw(xs[i]);
+        showTip(e, `<b>${p}</b>  t = ${fmt(xs[i])} s<br>目標 ${fmt(target[i], 1)}°<br>角度 ${fmt(angle[i], 1)}°<br>功率 ${fmt(power[i], 3)}`);
+      };
+      c.onmouseleave = () => { draw(); hideTip(); };
+    });
+  });
+}
+
+function renderHistory() {
+  const auto = trials.filter(t => t.kind === "auto" && t.round);
+  // 6-1 分數變化
+  $("costLegend").innerHTML = PODS.map((p, i) => `<span><i style="border-color:${css(POD_COLORS[i])}"></i>${p}</span>`).join("");
+  const c = $("costChart");
+  if (auto.length) {
+    const xs = auto.map(t => t.round);
+    const inc = PODS.map(p => auto.map(t => t.pods[p]?.incumbentAfter?.cost ?? null));
+    const raw = PODS.map(p => auto.map(t => t.pods[p]?.cost ?? null));
+    const all = [...inc.flat(), ...raw.flat()].filter(v => v > 0);
+    const yMin = Math.max(0.05, Math.min(...all) * 0.8), yMax = Math.max(...all) * 1.25;
+    const yTicks = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].filter(v => v >= yMin && v <= yMax);
+    const xMin = xs[0] - 0.5, xMax = Math.max(xs[xs.length - 1] + 0.5, xMin + 5);
+    const draw = (hoverX) => drawChart(c, { xMin, xMax, yMin, yMax, logY: true, yTicks, rightPad: 44, hoverX,
+      xFormat: v => "#" + v, xTicks: niceTicks(xs[0], xs[xs.length - 1], 8).filter(v => Number.isInteger(v)),
+      dots: PODS.map((p, i) => ({ xs, ys: raw[i], color: css(POD_COLORS[i]) })),
+      series: PODS.map((p, i) => ({ xs, ys: inc[i], color: css(POD_COLORS[i]), stepped: true })),
+      endLabels: PODS.map((p, i) => ({ y: inc[i][inc[i].length - 1], text: p, color: css(POD_COLORS[i]) })) });
+    draw();
+    c.onmousemove = (e) => {
+      const m = c._map, rect = c.getBoundingClientRect();
+      const x = m.o.xMin + (e.clientX - rect.left - m.pad.l) / (m.w - m.pad.l - m.pad.r) * (m.o.xMax - m.o.xMin);
+      let i = 0; xs.forEach((v, k) => { if (Math.abs(v - x) < Math.abs(xs[i] - x)) i = k; });
+      draw(xs[i]);
+      const t = auto[i];
+      showTip(e, `<b>第 ${t.round} 輪</b>（seq ${t.seq}）<br>` + PODS.map(p => { const s = t.pods[p]; if (!s) return "";
+        return `${p}：實測 ${fmt(s.cost, 3)}　最佳 ${fmt(s.incumbentAfter?.cost, 3)}　${ROLE_ZH[s.role]}${s.accepted === true ? " ✓" : ""}`; }).join("<br>"));
+    };
+    c.onmouseleave = () => { draw(); hideTip(); };
+
+    // 6-2 增益變化（每個參數一張，四顆 pod 各一條線）
+    const enabled = PARAMS.filter(p => config?.tune?.params?.[p] !== false);
+    const box = $("paramCharts");
+    if (box.dataset.params !== enabled.join()) {
+      box.dataset.params = enabled.join();
+      box.innerHTML = enabled.map(p => `<div class="card"><h3>${p}</h3><canvas id="pc_${p}" height="150"></canvas></div>`).join("");
+    }
+    enabled.forEach(param => {
+      const ys = PODS.map(pod => auto.map(t => t.pods[pod]?.incumbentAfter?.gains?.[param] ?? null));
+      const [lo, hi] = autoRange(ys, 1e-3, 0.08);
+      drawChart($("pc_" + param), { xMin, xMax, yMin: Math.max(0, lo), yMax: hi, rightPad: 40, xFormat: v => "#" + v,
+        xTicks: niceTicks(xs[0], xs[xs.length - 1], 5).filter(v => Number.isInteger(v)), yFormat: v => +v.toPrecision(3),
+        series: PODS.map((pod, i) => ({ xs, ys: ys[i], color: css(POD_COLORS[i]), stepped: true })),
+        endLabels: PODS.map((pod, i) => ({ y: ys[i][ys[i].length - 1], text: pod, color: css(POD_COLORS[i]) })) });
+    });
+  }
+
+  // 6-3 歷史表（最近 60 輪）
+  $("histTable").innerHTML = `<tr><th>seq</th><th>輪</th><th>時間</th><th>電壓</th>` +
+    PODS.map(p => `<th>${p} 實測增益</th><th>${p} 分數</th><th>${p} 角色</th>`).join("") + `<th style="text-align:left">評語</th></tr>` +
+    trials.slice(-60).reverse().map(t => `<tr><td>${t.seq}</td><td>${t.kind === "manual" ? "手動" : t.round ?? "-"}</td><td>${t.time}</td><td>${fmt(t.voltage, 2)}</td>` +
+      PODS.map(p => { const s = t.pods[p]; if (!s) return "<td>-</td><td>-</td><td>-</td>"; const g = s.gains;
+        return `<td>${g.kP} / ${g.kI} / ${g.kD} / ${g.kF}</td><td><b>${fmt(s.cost, 3)}</b></td><td>${ROLE_ZH[s.role] || ""}${s.accepted === true ? " ✓" : ""}</td>`; }).join("") +
+      `<td style="text-align:left;white-space:normal;min-width:240px" class="muted">${esc(t.note)}</td></tr>`).join("");
+}
+
+// =====================================================================
+// 7. 啟動
+// =====================================================================
+buildControls();
+buildLiveCards();
+loadConfig(true);
+setInterval(pollState, 100);
+setInterval(() => { if (Date.now() - lastOk > 1500) setConn(false, "沒有回應"); }, 500);
+setInterval(pollTuner, 1000);
+setInterval(pollHistory, 2000);
+setInterval(() => loadConfig(false), 2500);
+pollTuner(); pollHistory();
+window.addEventListener("resize", () => { if (lastRun) renderSteps(lastRun, trials.find(t => t.seq === shownRunSeq)); renderHistory(); });
+</script>
+</body>
+</html>

@@ -18,8 +18,8 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
  * <pre>
  *   swerve.setDefaultCommand(new SwerveJoystickCmd(swerve,
  *           () -> (double) -gamepad1.left_stick_y,   // 往前（FTC 搖桿往前推是負值）
- *           () -> (double) gamepad1.left_stick_x,   // 往左
- *           () -> (double) gamepad1.right_stick_x,  // 逆時針
+ *           () -> (double) -gamepad1.left_stick_x,  // 往左（FTC 搖桿往右推是正值）
+ *           () -> (double) -gamepad1.right_stick_x, // 逆時針（FTC 搖桿往右推是正值）
  *           () -> !gamepad1.a));                      // 按住 A = 機器人座標
  *   // CommandOpMode 會自動呼叫 swerve.periodic() 和這個 Command
  * </pre>

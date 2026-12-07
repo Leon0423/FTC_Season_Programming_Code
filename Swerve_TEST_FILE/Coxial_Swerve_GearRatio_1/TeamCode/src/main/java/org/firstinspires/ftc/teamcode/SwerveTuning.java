@@ -2,6 +2,10 @@ package org.firstinspires.ftc.teamcode;
 
 import com.bylazar.configurables.annotations.Configurable;
 
+import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
+import org.firstinspires.ftc.teamcode.swerve.SwervePod;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.PidfGains;
+
 @Configurable
 public final class SwerveTuning {
     private SwerveTuning() {
@@ -12,10 +16,29 @@ public final class SwerveTuning {
 
     // ===== Turning PID =====
 
-    // Turning PID：控制 CRServo 轉到目標輪角。先從 P 開始調，I/D 初期通常維持 0。
-    public static double turnP = Constants.ModuleConstants.kTurnP;
-    public static double turnI = Constants.ModuleConstants.kTurnI;
-    public static double turnD = Constants.ModuleConstants.kTurnD;
+    // Turning PIDF：每顆 pod 各一組，控制 CRServo 轉到目標輪角。先從 P 開始調，I/D 初期通常維持 0。
+    // ! 誤差單位是 rad：P = power / rad，I = power / (rad·s)，D = power / (rad/s)，F = power（0~1）。
+    // * F 是靜摩擦前饋：誤差在 deadband 外時額外輸出 sign(誤差) × F，讓小誤差也推得動 servo。
+    // 調好後把數值抄回 Constants.DriveConstants 2-3，下次開機才會保留。
+    public static double flTurnP = DriveConstants.kFrontLeftTurnP;
+    public static double flTurnI = DriveConstants.kFrontLeftTurnI;
+    public static double flTurnD = DriveConstants.kFrontLeftTurnD;
+    public static double flTurnF = DriveConstants.kFrontLeftTurnF;
+
+    public static double frTurnP = DriveConstants.kFrontRightTurnP;
+    public static double frTurnI = DriveConstants.kFrontRightTurnI;
+    public static double frTurnD = DriveConstants.kFrontRightTurnD;
+    public static double frTurnF = DriveConstants.kFrontRightTurnF;
+
+    public static double blTurnP = DriveConstants.kBackLeftTurnP;
+    public static double blTurnI = DriveConstants.kBackLeftTurnI;
+    public static double blTurnD = DriveConstants.kBackLeftTurnD;
+    public static double blTurnF = DriveConstants.kBackLeftTurnF;
+
+    public static double brTurnP = DriveConstants.kBackRightTurnP;
+    public static double brTurnI = DriveConstants.kBackRightTurnI;
+    public static double brTurnD = DriveConstants.kBackRightTurnD;
+    public static double brTurnF = DriveConstants.kBackRightTurnF;
 
     // ===== 輸出百分比（全速 = 100%）=====
     // 轉向 CRServo 最大輸出：一般駕駛 / init 對齊。
@@ -24,8 +47,7 @@ public final class SwerveTuning {
     // Drive motor 最大輸出（auto 與 TeleOp 都會乘上這個 %）。
     public static double driveMaxOutputPercent = Constants.ModuleConstants.kDriveMaxOutputPercent;
 
-    // 目標附近的停止區間，以及 I 項上下限，避免 CRServo 抖動或積分爆掉。
-    public static double turnStaticOutput = Constants.ModuleConstants.kTurnStaticOutput;
+    // 目標附近的停止區間（四顆共用），以及 I 項上下限，避免 CRServo 抖動或積分爆掉。
     public static double turnDeadbandDeg = Math.toDegrees(Constants.ModuleConstants.kTurnDeadbandRad);
     public static double turnIntegralMin = Constants.ModuleConstants.kTurnIntegralMin;
     public static double turnIntegralMax = Constants.ModuleConstants.kTurnIntegralMax;
@@ -55,4 +77,52 @@ public final class SwerveTuning {
     public static double headingHoldP = 4.0; // TODO: tune; raise until straight drive stays straight, lower if it wobbles.
     public static double headingHoldMaxRadPerSec = 3.0; // TODO: tune correction limit.
     public static double headingHoldDeadbandDeg = 0.5;
+
+    // ===== 每顆 pod 的 PIDF 讀寫（方法不會出現在 Panels）=====
+
+    /** 讀取某顆 pod 目前的轉向 PIDF（每圈呼叫，Panels 改值會即時生效）。 */
+    public static PidfGains getTurnGains(SwervePod pod) {
+        switch (pod) {
+            case FR:
+                return new PidfGains(frTurnP, frTurnI, frTurnD, frTurnF);
+            case BL:
+                return new PidfGains(blTurnP, blTurnI, blTurnD, blTurnF);
+            case BR:
+                return new PidfGains(brTurnP, brTurnI, brTurnD, brTurnF);
+            case FL:
+            default:
+                return new PidfGains(flTurnP, flTurnI, flTurnD, flTurnF);
+        }
+    }
+
+    /** 寫入某顆 pod 的轉向 PIDF（AutoTune 測試時暫時覆蓋、結束後還原用）。 */
+    public static void setTurnGains(SwervePod pod, PidfGains gains) {
+        switch (pod) {
+            case FR:
+                frTurnP = gains.p;
+                frTurnI = gains.i;
+                frTurnD = gains.d;
+                frTurnF = gains.f;
+                break;
+            case BL:
+                blTurnP = gains.p;
+                blTurnI = gains.i;
+                blTurnD = gains.d;
+                blTurnF = gains.f;
+                break;
+            case BR:
+                brTurnP = gains.p;
+                brTurnI = gains.i;
+                brTurnD = gains.d;
+                brTurnF = gains.f;
+                break;
+            case FL:
+            default:
+                flTurnP = gains.p;
+                flTurnI = gains.i;
+                flTurnD = gains.d;
+                flTurnF = gains.f;
+                break;
+        }
+    }
 }

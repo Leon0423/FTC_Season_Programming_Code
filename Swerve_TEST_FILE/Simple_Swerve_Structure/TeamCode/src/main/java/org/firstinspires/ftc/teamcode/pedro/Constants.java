@@ -111,44 +111,16 @@ public class Constants {
         double halfTrack = metersToInches(DriveConstants.kTrackWidthMeters / 2.0); // 左右
 
         // 4-3 建立四顆 pod（順序 FL, FR, BL, BR；左邊 left = +halfTrack）
-        SwerveModulePod frontLeft = new SwerveModulePod(new SwerveModule(hardwareMap,
-                DriveConstants.kFrontLeftDriveMotorName,
-                DriveConstants.kFrontLeftTurnServoName,
-                DriveConstants.kFrontLeftTurnEncoderName,
-                DriveConstants.kFrontLeftDriveMotorReversed,
-                DriveConstants.kFrontLeftTurnServoReversed,
-                DriveConstants.kFrontLeftAbsoluteEncoderReversed,
-                DriveConstants.kFrontLeftAbsoluteEncoderOffsetRad),
+        SwerveModulePod frontLeft = new SwerveModulePod(new SwerveModule(hardwareMap, DriveConstants.kFrontLeftPod),
                 podOffset(+halfBase, +halfTrack));
 
-        SwerveModulePod frontRight = new SwerveModulePod(new SwerveModule(hardwareMap,
-                DriveConstants.kFrontRightDriveMotorName,
-                DriveConstants.kFrontRightTurnServoName,
-                DriveConstants.kFrontRightTurnEncoderName,
-                DriveConstants.kFrontRightDriveMotorReversed,
-                DriveConstants.kFrontRightTurnServoReversed,
-                DriveConstants.kFrontRightAbsoluteEncoderReversed,
-                DriveConstants.kFrontRightAbsoluteEncoderOffsetRad),
+        SwerveModulePod frontRight = new SwerveModulePod(new SwerveModule(hardwareMap, DriveConstants.kFrontRightPod),
                 podOffset(+halfBase, -halfTrack));
 
-        SwerveModulePod backLeft = new SwerveModulePod(new SwerveModule(hardwareMap,
-                DriveConstants.kBackLeftDriveMotorName,
-                DriveConstants.kBackLeftTurnServoName,
-                DriveConstants.kBackLeftTurnEncoderName,
-                DriveConstants.kBackLeftDriveMotorReversed,
-                DriveConstants.kBackLeftTurnServoReversed,
-                DriveConstants.kBackLeftAbsoluteEncoderReversed,
-                DriveConstants.kBackLeftAbsoluteEncoderOffsetRad),
+        SwerveModulePod backLeft = new SwerveModulePod(new SwerveModule(hardwareMap, DriveConstants.kBackLeftPod),
                 podOffset(-halfBase, +halfTrack));
 
-        SwerveModulePod backRight = new SwerveModulePod(new SwerveModule(hardwareMap,
-                DriveConstants.kBackRightDriveMotorName,
-                DriveConstants.kBackRightTurnServoName,
-                DriveConstants.kBackRightTurnEncoderName,
-                DriveConstants.kBackRightDriveMotorReversed,
-                DriveConstants.kBackRightTurnServoReversed,
-                DriveConstants.kBackRightAbsoluteEncoderReversed,
-                DriveConstants.kBackRightAbsoluteEncoderOffsetRad),
+        SwerveModulePod backRight = new SwerveModulePod(new SwerveModule(hardwareMap, DriveConstants.kBackRightPod),
                 podOffset(-halfBase, -halfTrack));
 
         // 4-4 交給 Pedro 的 Swerve

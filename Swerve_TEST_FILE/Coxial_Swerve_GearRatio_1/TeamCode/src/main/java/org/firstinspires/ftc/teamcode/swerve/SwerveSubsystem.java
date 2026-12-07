@@ -9,6 +9,7 @@ import org.firstinspires.ftc.teamcode.Constants.CalibrationConstants;
 import org.firstinspires.ftc.teamcode.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.ChassisSpeeds;
+import org.firstinspires.ftc.teamcode.swerve.swerveutil.PidfGains;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.Rotation2d;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveDriveKinematics;
 import org.firstinspires.ftc.teamcode.swerve.swerveutil.SwerveModuleState;
@@ -43,7 +44,7 @@ public class SwerveSubsystem {
         // 建立四顆 module：每顆 module 都有 drive motor、turning CRServo、absolute encoder。
         frontLeft = createModule(
                 hardwareMap,
-                "FL",
+                SwervePod.FL,
                 DriveConstants.kFrontLeftDriveMotorName,
                 DriveConstants.kFrontLeftTurningServoName,
                 DriveConstants.kFrontLeftAbsoluteEncoderName,
@@ -52,11 +53,11 @@ public class SwerveSubsystem {
                 DriveConstants.kFrontLeftAnalogReversed,
                 DriveConstants.kFrontLeftAnalogMinVolts,
                 DriveConstants.kFrontLeftAnalogMaxVolts,
-                DriveConstants.kFrontLeftFallbackOffsetRad,
+                DriveConstants.kFrontLeftFallbackOffsetDeg,  // deg，SwerveModule 內換成 rad
                 CalibrationConstants.kFrontLeftOffsetKey);
         frontRight = createModule(
                 hardwareMap,
-                "FR",
+                SwervePod.FR,
                 DriveConstants.kFrontRightDriveMotorName,
                 DriveConstants.kFrontRightTurningServoName,
                 DriveConstants.kFrontRightAbsoluteEncoderName,
@@ -65,11 +66,11 @@ public class SwerveSubsystem {
                 DriveConstants.kFrontRightAnalogReversed,
                 DriveConstants.kFrontRightAnalogMinVolts,
                 DriveConstants.kFrontRightAnalogMaxVolts,
-                DriveConstants.kFrontRightFallbackOffsetRad,
+                DriveConstants.kFrontRightFallbackOffsetDeg,  // deg，SwerveModule 內換成 rad
                 CalibrationConstants.kFrontRightOffsetKey);
         backLeft = createModule(
                 hardwareMap,
-                "BL",
+                SwervePod.BL,
                 DriveConstants.kBackLeftDriveMotorName,
                 DriveConstants.kBackLeftTurningServoName,
                 DriveConstants.kBackLeftAbsoluteEncoderName,
@@ -78,11 +79,11 @@ public class SwerveSubsystem {
                 DriveConstants.kBackLeftAnalogReversed,
                 DriveConstants.kBackLeftAnalogMinVolts,
                 DriveConstants.kBackLeftAnalogMaxVolts,
-                DriveConstants.kBackLeftFallbackOffsetRad,
+                DriveConstants.kBackLeftFallbackOffsetDeg,  // deg，SwerveModule 內換成 rad
                 CalibrationConstants.kBackLeftOffsetKey);
         backRight = createModule(
                 hardwareMap,
-                "BR",
+                SwervePod.BR,
                 DriveConstants.kBackRightDriveMotorName,
                 DriveConstants.kBackRightTurningServoName,
                 DriveConstants.kBackRightAbsoluteEncoderName,
@@ -91,7 +92,7 @@ public class SwerveSubsystem {
                 DriveConstants.kBackRightAnalogReversed,
                 DriveConstants.kBackRightAnalogMinVolts,
                 DriveConstants.kBackRightAnalogMaxVolts,
-                DriveConstants.kBackRightFallbackOffsetRad,
+                DriveConstants.kBackRightFallbackOffsetDeg,  // deg，SwerveModule 內換成 rad
                 CalibrationConstants.kBackRightOffsetKey);
 
         // 迴圈化呼叫時維持原本手寫順序：frontLeft、frontRight、backLeft、backRight。
@@ -327,7 +328,7 @@ public class SwerveSubsystem {
     }
 
     public void reloadCalibration() {
-        // 重新讀 SharedPreferences 裡的 offset。通常對應 TeleOp 的 B 鍵。
+        // 重新讀 offset：Saved Preferences 有值就用，找不到 key 改用 Constants。通常對應 TeleOp 的 B 鍵。
         for (SwerveModule module : modules) {
             module.reloadCalibration();
         }
@@ -356,7 +357,7 @@ public class SwerveSubsystem {
     }
 
     private SwerveModule createModule(HardwareMap hardwareMap,
-                                      String moduleName,
+                                      SwervePod pod,
                                       String driveMotorName,
                                       String turningServoName,
                                       String absoluteEncoderName,
@@ -365,11 +366,11 @@ public class SwerveSubsystem {
                                       boolean analogReversed,
                                       double analogMinVolts,
                                       double analogMaxVolts,
-                                      double fallbackOffsetRad,
+                                      double fallbackOffsetDeg,
                                       String offsetPreferenceKey) {
         return new SwerveModule(
                 hardwareMap,
-                moduleName,
+                pod,
                 driveMotorName,
                 turningServoName,
                 absoluteEncoderName,
@@ -378,7 +379,7 @@ public class SwerveSubsystem {
                 analogReversed,
                 analogMinVolts,
                 analogMaxVolts,
-                fallbackOffsetRad,
+                fallbackOffsetDeg,
                 offsetPreferenceKey);
     }
 
@@ -427,10 +428,13 @@ public class SwerveSubsystem {
                 || ModuleConstants.kAnalogInvalidSampleThreshold <= 0) {
             throw new IllegalArgumentException("Invalid analog encoder fault configuration");
         }
-        if (!Double.isFinite(ModuleConstants.kTurnP)
-                || !Double.isFinite(ModuleConstants.kTurnI)
-                || !Double.isFinite(ModuleConstants.kTurnD)
-                || !isValidPercent(ModuleConstants.kTurnMaxOutputPercent)
+        // 每顆 pod 各自的轉向 PIDF（Constants 2-3 的開機預設值）
+        for (SwervePod pod : SwervePod.values()) {
+            if (!defaultTurnGains(pod).isValid()) {
+                throw new IllegalArgumentException("Invalid turning PIDF configuration for " + pod);
+            }
+        }
+        if (!isValidPercent(ModuleConstants.kTurnMaxOutputPercent)
                 || !isValidPercent(ModuleConstants.kTurnInitMaxOutputPercent)
                 || !isValidPercent(ModuleConstants.kDriveMaxOutputPercent)
                 || !Double.isFinite(ModuleConstants.kTurnDeadbandRad)
@@ -446,6 +450,24 @@ public class SwerveSubsystem {
                 || ModuleConstants.kDriveStopSpeedThresholdMps
                         > DriveConstants.kPhysicalMaxSpeedMetersPerSecond) {
             throw new IllegalArgumentException("Invalid swerve PID configuration");
+        }
+    }
+
+    private static PidfGains defaultTurnGains(SwervePod pod) {
+        switch (pod) {
+            case FR:
+                return new PidfGains(DriveConstants.kFrontRightTurnP, DriveConstants.kFrontRightTurnI,
+                        DriveConstants.kFrontRightTurnD, DriveConstants.kFrontRightTurnF);
+            case BL:
+                return new PidfGains(DriveConstants.kBackLeftTurnP, DriveConstants.kBackLeftTurnI,
+                        DriveConstants.kBackLeftTurnD, DriveConstants.kBackLeftTurnF);
+            case BR:
+                return new PidfGains(DriveConstants.kBackRightTurnP, DriveConstants.kBackRightTurnI,
+                        DriveConstants.kBackRightTurnD, DriveConstants.kBackRightTurnF);
+            case FL:
+            default:
+                return new PidfGains(DriveConstants.kFrontLeftTurnP, DriveConstants.kFrontLeftTurnI,
+                        DriveConstants.kFrontLeftTurnD, DriveConstants.kFrontLeftTurnF);
         }
     }
 
