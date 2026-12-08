@@ -27,13 +27,15 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  * FTC 版 Swerve 底盤
  *
  *   四顆 SwerveModule + SolversLib SwerveDriveKinematics（運動學）
- *   + 陀螺儀（Pinpoint 或 IMU）+ 自己算的 Swerve 里程計
+ *   + 陀螺儀（Pinpoint 或 IMU）+ 里程計（Pinpoint 里程計輪優先，輪子 encoder 備援）
  *   繼承 SolversLib 的 SubsystemBase：
  *     - 用 CommandOpMode 時，CommandScheduler 會自動呼叫 periodic()
  *     - 用一般 LinearOpMode 時，OpMode 每個 loop 要自己呼叫 periodic()
  *
- *   里程計用自己寫的版本（各模組行走距離 + 輪子角度），不使用 SwerveDriveOdometry。
- *   前一版的程式以註解保留，標示 [前版]。
+ *   里程計（位置來源）：
+ *     - Pinpoint 正常（READY）→ 用 Pinpoint 兩顆里程計輪的位置（輪子打滑也不受影響）
+ *     - 用 IMU、或 Pinpoint 里程計輪故障 → 用自己寫的輪子 encoder 推算（各模組行走距離 + 輪子角度）
+ *   不使用 SwerveDriveOdometry，前一版的程式以註解保留，標示 [前版]。
  *
  * 陀螺儀選擇（GyroConstants.kUsePinpoint）：
  *   true  → 只找 Pinpoint；找不到才去找 IMU
@@ -49,7 +51,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  *   7. 控制輸出
  *   8. Telemetry 顯示
  *   9. 內部計算
- *  10. GyroType（陀螺儀種類）
+ *  10. GyroType（陀螺儀種類）、OdometrySource（位置來源）
  */
 public class SwerveSubsystem extends SubsystemBase {
 
@@ -70,6 +72,8 @@ public class SwerveSubsystem extends SubsystemBase {
     private GoBildaPinpointDriver pinpoint = null;
     private IMU imu = null;
     private GyroType gyroType = GyroType.NONE;
+    // * IMU 沒有 setHeading：resetYaw() 後讀到 0，再加這個值，才能把朝向設成任意角度
+    private double imuHeadingOffsetRad = 0.0;   // 單位 rad
 
     // =====================================================================
     // 3. 欄位：里程計
@@ -79,6 +83,7 @@ public class SwerveSubsystem extends SubsystemBase {
     private double poseX = 0.0;        // 場地座標 x (m)
     private double poseY = 0.0;        // 場地座標 y (m)
     private final double[] lastDrivePositions = new double[4]; // 上一次各模組行走距離 (m)
+    private OdometrySource odometrySource = OdometrySource.WHEEL_ENCODERS; // 這個 loop 的位置來源
 
     // [前版] SolversLib SwerveDriveOdometry（用輪速積分，需要 SwerveModule.getState()）
     // private final SwerveDriveOdometry odometer;
@@ -166,6 +171,11 @@ public class SwerveSubsystem extends SubsystemBase {
         // 6-2 位置歸位，記下目前各模組距離當作新的起點
         poseX = xMeters;
         poseY = yMeters;
+        if (gyroType == GyroType.PINPOINT) {
+            // * Pinpoint 的位置也要一起設，不然下一個 loop 會被 Pinpoint 的舊位置蓋掉
+            pinpoint.setPosX(xMeters, DistanceUnit.METER);
+            pinpoint.setPosY(yMeters, DistanceUnit.METER);
+        }
         for (int i = 0; i < 4; i++) {
             lastDrivePositions[i] = modules[i].getDrivePositionMeters();
         }
@@ -192,10 +202,35 @@ public class SwerveSubsystem extends SubsystemBase {
      */
     @Override
     public void periodic() {
-        // 6-3 讀陀螺儀，再用兩次朝向更新里程計
+        // 6-3-0 每顆模組讀一次轉向編碼器（含合理檢查），後面的里程計和控制都用這次的快取
+        for (SwerveModule module : modules) {
+            module.update();
+        }
+
+        // 6-3 讀陀螺儀（Pinpoint 會連位置一起讀）
         double lastHeading = heading;
-        heading = readGyroHeading();
+        double newHeadingRad = readGyroHeading();
+        // ! 陀螺儀斷線 / 讀取失敗可能回傳 NaN，算出來的輪子功率也會是 NaN，這筆丟掉沿用上一筆
+        if (isFinite(newHeadingRad)) {
+            heading = newHeadingRad;
+        }
+
+        // 6-4 輪子 encoder 里程計：每個 loop 都算，Pinpoint 故障時才能從最後位置無縫接手
         updateOdometry(lastHeading, heading);
+
+        // 6-5 Pinpoint 里程計輪正常 → 位置改用 Pinpoint（覆蓋 6-4 的結果）
+        // ! Pinpoint 故障後又恢復時，位置會跳回 Pinpoint 自己算的值（故障期間它可能沒在追蹤）
+        odometrySource = OdometrySource.WHEEL_ENCODERS;
+        if (gyroType == GyroType.PINPOINT
+                && pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY) {
+            double pinpointXMeters = pinpoint.getPosX(DistanceUnit.METER);
+            double pinpointYMeters = pinpoint.getPosY(DistanceUnit.METER);
+            if (isFinite(pinpointXMeters) && isFinite(pinpointYMeters)) {
+                poseX = pinpointXMeters;
+                poseY = pinpointYMeters;
+                odometrySource = OdometrySource.PINPOINT;
+            }
+        }
 
         // [前版]
         // odometer.updateWithTime(odometryTimer.seconds(), new Rotation2d(heading), getModuleStates());
@@ -230,6 +265,13 @@ public class SwerveSubsystem extends SubsystemBase {
 
     /** 設定四顆模組狀態，順序：FL, FR, BL, BR */
     public void setModuleStates(SwerveModuleState[] desiredStates) {
+        // 7-3 任一顆編碼器 FAULT → 四顆全停
+        // ! 只停壞掉那顆的話，其他三顆會用未知的合力方向推車
+        if (!allEncodersHealthy()) {
+            stopModules();
+            return;
+        }
+
         SwerveDriveKinematics.normalizeWheelSpeeds(desiredStates, DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
         for (int i = 0; i < 4; i++) {
             modules[i].setDesiredState(desiredStates[i]);
@@ -243,6 +285,14 @@ public class SwerveSubsystem extends SubsystemBase {
         }
     }
 
+    /** true = 四顆轉向編碼器都正常 */
+    public boolean allEncodersHealthy() {
+        for (SwerveModule module : modules) {
+            if (!module.isEncoderHealthy()) return false;
+        }
+        return true;
+    }
+
     // =====================================================================
     // 8. Telemetry 顯示
     // =====================================================================
@@ -251,7 +301,18 @@ public class SwerveSubsystem extends SubsystemBase {
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Gyro", gyroType);
         telemetry.addData("Robot Heading", "%.1f°", getHeadingDegrees());
-        telemetry.addData("Robot Location", "x=%.3f m, y=%.3f m", poseX, poseY);
+        telemetry.addData("Robot Location", "x=%.3f m, y=%.3f m（%s）", poseX, poseY, odometrySource);
+        if (gyroType == GyroType.PINPOINT) {
+            telemetry.addData("Pinpoint", pinpoint.getDeviceStatus());
+        }
+
+        // 8-1 編碼器狀態：有 FAULT 就列出是哪幾顆
+        StringBuilder faults = new StringBuilder();
+        for (SwerveModule module : modules) {
+            if (!module.isEncoderHealthy()) faults.append(module.getName()).append(' ');
+        }
+        telemetry.addData("Encoder", faults.length() == 0
+                ? "OK" : "FAULT：" + faults + "（底盤已停止）");
     }
 
     /** 加上四顆模組的詳細資料（除錯用） */
@@ -265,13 +326,27 @@ public class SwerveSubsystem extends SubsystemBase {
     // 9. 內部計算
     // =====================================================================
 
+    /** true = 不是 NaN 也不是無限大 */
+    private static boolean isFinite(double value) {
+        return !Double.isNaN(value) && !Double.isInfinite(value);
+    }
+
     /** 陀螺儀初始化：依 kUsePinpoint 決定找哪一個，不會兩個都找 */
     private void initGyro(HardwareMap hardwareMap) {
         // 9-1 優先 Pinpoint（只有 kUsePinpoint = true 才會去找）
         if (GyroConstants.kUsePinpoint) {
             pinpoint = hardwareMap.tryGet(GoBildaPinpointDriver.class, GyroConstants.kPinpointName);
             if (pinpoint != null) {
-                pinpoint.resetPosAndIMU(); // 重新校正 IMU，此時機器人要靜止
+                // 9-1-1 輪型、pod offset、方向（GyroConstants 3-2-1，跟 Pedro 共用）
+                // * 這些決定 Pinpoint 位置準不準（periodic 6-5 會用 Pinpoint 位置）
+                pinpoint.setEncoderResolution(GyroConstants.kPinpointPodType);
+                pinpoint.setOffsets(GyroConstants.kPinpointXPodOffsetMm,
+                        GyroConstants.kPinpointYPodOffsetMm, DistanceUnit.MM);
+                pinpoint.setEncoderDirections(GyroConstants.kPinpointXPodDirection,
+                        GyroConstants.kPinpointYPodDirection);
+
+                // 9-1-2 重新校正 IMU 並歸零位置，此時機器人要靜止
+                pinpoint.resetPosAndIMU();
                 gyroType = GyroType.PINPOINT;
                 return;
             }
@@ -295,11 +370,12 @@ public class SwerveSubsystem extends SubsystemBase {
     private double readGyroHeading() {
         switch (gyroType) {
             case PINPOINT:
-                pinpoint.update(GoBildaPinpointDriver.ReadData.ONLY_UPDATE_HEADING);
+                // * 完整讀取（位置 + 朝向 + 狀態），比只讀朝向多花一點 I2C 時間
+                pinpoint.update();
                 return SwerveModule.angleWrap(pinpoint.getHeading(AngleUnit.RADIANS));
             case IMU:
                 return SwerveModule.angleWrap(
-                        imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS));
+                        imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS) + imuHeadingOffsetRad);
             default:
                 return 0.0;
         }
@@ -312,7 +388,9 @@ public class SwerveSubsystem extends SubsystemBase {
                 pinpoint.setHeading(headingRad, AngleUnit.RADIANS);
                 break;
             case IMU:
+                // ! 只呼叫 resetYaw() 的話，下一圈讀到的永遠是 0，設定的朝向會被蓋掉
                 imu.resetYaw();
+                imuHeadingOffsetRad = headingRad;
                 break;
             default:
                 break;
@@ -346,12 +424,18 @@ public class SwerveSubsystem extends SubsystemBase {
     }
 
     // =====================================================================
-    // 10. GyroType（陀螺儀種類）
+    // 10. GyroType（陀螺儀種類）、OdometrySource（位置來源）
     // =====================================================================
 
     public enum GyroType {
         PINPOINT,
         IMU,
         NONE
+    }
+
+    /** 位置來源 */
+    public enum OdometrySource {
+        PINPOINT,        // Pinpoint 兩顆里程計輪
+        WHEEL_ENCODERS   // 四顆驅動輪 encoder + 輪子角度推算
     }
 }

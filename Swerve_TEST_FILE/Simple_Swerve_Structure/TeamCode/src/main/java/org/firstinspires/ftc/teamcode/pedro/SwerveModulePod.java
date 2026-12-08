@@ -68,7 +68,10 @@ public class SwerveModulePod implements SwervePod {
         return offset;
     }
 
-    /** 目前輪向（SwerveModule 慣例，0 = 朝前） */
+    /**
+     * 目前輪向（SwerveModule 慣例，0 = 朝前）
+     * * 回傳快取值，在 move() 裡每個 loop 更新一次（Pedro 算 cos 縮放時最多落後一個 loop）
+     */
     @Override
     public double getAngle() {
         return module.getTurningPosition();
@@ -91,6 +94,11 @@ public class SwerveModulePod implements SwervePod {
      */
     @Override
     public void move(double targetAngleRad, double drivePower, boolean ignoreAngleChanges) {
+        // 4-1 讀一次轉向編碼器（含合理檢查）；FAULT 時 setDesiredPower 會自己停
+        // ? Pedro 不會「四顆一起停」，只停壞掉那一顆；比賽前若要更保守需另外處理
+        module.update();
+
+        // 4-2 輸出
         module.setDesiredPower(toModuleAngle(targetAngleRad), drivePower, ignoreAngleChanges);
     }
 

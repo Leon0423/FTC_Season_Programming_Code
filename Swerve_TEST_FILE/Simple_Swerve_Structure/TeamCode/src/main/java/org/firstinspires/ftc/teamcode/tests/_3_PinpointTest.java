@@ -20,7 +20,7 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
  *     3. 往「前」推約 30 cm → 得到 xPodDirection
  *     4. 往「左」推約 30 cm → 得到 yPodDirection
  *     5. 原地「逆時針」轉 90° → 朝向應該是 +90°
- *     6. 把畫面上的結果填進 pedro/Constants 的 localizerConfig
+ *     6. 把畫面上的結果填進 Swerve/Constants 的 GyroConstants 3-2-1
  *
  *   ! pod offset（xPodOffset / yPodOffset）這裡不量，請用 pedro 的 PinpointTuner。
  *
@@ -37,10 +37,6 @@ public class _3_PinpointTest extends LinearOpMode {
     // =====================================================================
     // 1. 常數
     // =====================================================================
-
-    // ! 要跟 pedro/Constants 的 podType 一致，距離才會準（方向判斷不受影響）
-    private static final GoBildaPinpointDriver.GoBildaOdometryPods kPodType =
-            GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD;
 
     private static final double kDecideCm = 5.0;   // 單位 cm：位移超過此值才判斷方向
 
@@ -78,8 +74,9 @@ public class _3_PinpointTest extends LinearOpMode {
     // =====================================================================
 
     private void configurePinpoint() {
-        // * 兩個方向都先用 FORWARD，推的結果是負的就代表要 REVERSED
-        pinpoint.setEncoderResolution(kPodType);
+        // * 輪型讀 GyroConstants；兩個方向都先用 FORWARD，推的結果是負的就代表要 REVERSED
+        // * offset 刻意設 0：這裡只判斷方向，不需要旋轉補償
+        pinpoint.setEncoderResolution(GyroConstants.kPinpointPodType);
         pinpoint.setEncoderDirections(
                 GoBildaPinpointDriver.EncoderDirection.FORWARD,
                 GoBildaPinpointDriver.EncoderDirection.FORWARD);
@@ -107,9 +104,9 @@ public class _3_PinpointTest extends LinearOpMode {
 
         // 5-2 要填的值
         telemetry.addLine();
-        telemetry.addLine("== 填進 pedro/Constants ==");
-        telemetry.addLine("xPodDirection = " + directionText(xCm, "推前"));
-        telemetry.addLine("yPodDirection = " + directionText(yCm, "推左"));
+        telemetry.addLine("== 填進 Swerve/Constants GyroConstants 3-2-1 ==");
+        telemetry.addLine("kPinpointXPodDirection = " + directionText(xCm, "推前"));
+        telemetry.addLine("kPinpointYPodDirection = " + directionText(yCm, "推左"));
         telemetry.update();
     }
 

@@ -12,12 +12,12 @@ import com.pedropathing.revhub.drivetrains.Swerve;
 import com.pedropathing.revhub.drivetrains.SwerveConfig;
 import com.pedropathing.revhub.localizers.PinpointConfig;
 import com.pedropathing.revhub.localizers.PinpointLocalizer;
-import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
 
 /**
@@ -37,18 +37,20 @@ public class Constants {
 
     // =====================================================================
     // 1. 定位：Pinpoint
-    //    TODO: 跑 PinpointTuner 後，把產生的程式碼貼過來取代下面的值
+    //    * 輪型、offset、方向都讀 Swerve/Constants.GyroConstants（跟 SwerveSubsystem 共用）
+    //    TODO: 跑 PinpointTuner 後，把結果填回 GyroConstants 3-2-1，不要填在這裡
     // =====================================================================
 
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
-        c.name.set("pinpoint");                                              // 要跟 Robot Configuration 一致
-        c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD); // TODO: 實際輪型
-        c.xPodOffset.set(0.0);                                               // TODO: Tuner 結果
-        c.yPodOffset.set(0.0);                                               // TODO: Tuner 結果
-        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD); // TODO: Tuner 結果
-        c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD); // TODO: Tuner 結果
+        c.name.set(GyroConstants.kPinpointName);
+        c.podType.set(GyroConstants.kPinpointPodType);
+        c.xPodOffset.set(GyroConstants.kPinpointXPodOffsetMm);
+        c.yPodOffset.set(GyroConstants.kPinpointYPodOffsetMm);
+        c.xPodDirection.set(GyroConstants.kPinpointXPodDirection);
+        c.yPodDirection.set(GyroConstants.kPinpointYPodDirection);
         c.globalDistanceUnit.set(DistanceUnit.INCH);
-        c.offsetUnits.set(DistanceUnit.INCH);
+        // ! offset 單位跟著 GyroConstants 用 mm；Pedro 其他距離仍是 in
+        c.offsetUnits.set(DistanceUnit.MM);
     });
 
     // =====================================================================

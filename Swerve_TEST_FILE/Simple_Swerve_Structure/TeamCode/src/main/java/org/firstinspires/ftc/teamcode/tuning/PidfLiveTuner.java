@@ -461,6 +461,9 @@ public class PidfLiveTuner extends LinearOpMode {
 
     private void clearBulkCache() {
         for (LynxModule hub : hubs) hub.clearBulkCache();
+
+        // * 清完快取緊接著讀一次四顆轉向編碼器（含合理檢查），這個 loop 都用這份角度
+        for (SwerveModule m : modules) m.update();
     }
 
     private void updateLoopHz() {

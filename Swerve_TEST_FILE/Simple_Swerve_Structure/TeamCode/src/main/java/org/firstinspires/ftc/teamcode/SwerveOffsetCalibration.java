@@ -66,6 +66,7 @@ public class SwerveOffsetCalibration extends LinearOpMode {
 
         // 2-3 INIT 和 START 之後都可以操作，直到按 STOP
         while (!isStopRequested()) {
+            for (SwerveModule m : modules) m.update(); // 更新角度快取（含合理檢查）
             updateVoltageRange();
             handleButtons();
             showTelemetry();

@@ -52,6 +52,7 @@ public class _2_AutoSetOffset extends LinearOpMode {
 
         // 2-2 INIT 和 START 後都能操作
         while (!isStopRequested()) {
+            for (SwerveModule m : modules) m.update(); // 更新角度快取（含合理檢查）
             handleButtons();
             showTelemetry();
         }

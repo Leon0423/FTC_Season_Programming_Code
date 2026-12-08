@@ -37,10 +37,11 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
  *
  * 檔案分區：
  *   1. 欄位：底盤與輸入
- *   2. 欄位：加速度限制器
+ *   2. 欄位：加速度限制器、速度百分比
  *   3. 建構子
  *   4. 生命週期（initialize / execute / end / isFinished）
- *   5. 工具方法
+ *   5. 速度百分比（dpad 調速）
+ *   5-1 工具方法
  *   6. SlewRateLimiter（[原自寫]，已改用 SolversLib 版本）
  */
 public class SwerveJoystickCmd extends CommandBase {
@@ -59,6 +60,10 @@ public class SwerveJoystickCmd extends CommandBase {
     // =====================================================================
 
     private SlewRateLimiter xLimiter, yLimiter, turningLimiter;
+
+    // 2-1 速度百分比（全速 = 100%），TeleOp 用 dpad 調整
+    private double driveSpeedPercent = OIConstants.kDriveSpeedStartPercent; // 平移
+    private double turnSpeedPercent = OIConstants.kTurnSpeedStartPercent;   // 旋轉
 
     // =====================================================================
     // 3. SwerveJoystickCmd 建構子
@@ -115,11 +120,14 @@ public class SwerveJoystickCmd extends CommandBase {
         ySpeed = applyDeadband(ySpeed);
         turningSpeed = applyDeadband(turningSpeed);
 
-        // 4-3 限制加速度讓駕駛更平順，再換算成實際速度
-        xSpeed = xLimiter.calculate(xSpeed) * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
-        ySpeed = yLimiter.calculate(ySpeed) * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
+        // 4-3 限制加速度讓駕駛更平順，再換算成實際速度（× 速度百分比）
+        // * 百分比乘在限制器之後：dpad 調速會立刻生效，不會被加速度限制拖慢
+        double driveScale = driveSpeedPercent / 100.0;
+        double turnScale = turnSpeedPercent / 100.0;
+        xSpeed = xLimiter.calculate(xSpeed) * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
+        ySpeed = yLimiter.calculate(ySpeed) * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
         turningSpeed = turningLimiter.calculate(turningSpeed)
-                * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
+                * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond * turnScale;
 
         // 4-4 輸出到底盤
         //   SwerveSubsystem.drive() 內部已改用 SolversLib：
@@ -142,8 +150,35 @@ public class SwerveJoystickCmd extends CommandBase {
     }
 
     // =====================================================================
-    // 5. 工具方法
+    // 5. 速度百分比（dpad 調速）
     // =====================================================================
+
+    /** 平移速度百分比 ± delta（限制在 kSpeedMinPercent ~ kSpeedMaxPercent） */
+    public void changeDriveSpeedPercent(double deltaPercent) {
+        driveSpeedPercent = clampSpeedPercent(driveSpeedPercent + deltaPercent);
+    }
+
+    /** 旋轉速度百分比 ± delta（限制在 kSpeedMinPercent ~ kSpeedMaxPercent） */
+    public void changeTurnSpeedPercent(double deltaPercent) {
+        turnSpeedPercent = clampSpeedPercent(turnSpeedPercent + deltaPercent);
+    }
+
+    public double getDriveSpeedPercent() {
+        return driveSpeedPercent;
+    }
+
+    public double getTurnSpeedPercent() {
+        return turnSpeedPercent;
+    }
+
+    // =====================================================================
+    // 5-1 工具方法
+    // =====================================================================
+
+    /** 速度百分比限制在最低 ~ 最高之間 */
+    private static double clampSpeedPercent(double percent) {
+        return Math.max(OIConstants.kSpeedMinPercent, Math.min(OIConstants.kSpeedMaxPercent, percent));
+    }
 
     /** 絕對值小於死區就當作 0 */
     private static double applyDeadband(double value) {

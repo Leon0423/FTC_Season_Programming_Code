@@ -92,6 +92,7 @@ public class _4_TurnPidTest extends LinearOpMode {
 
         // 3-2 INIT：只顯示
         while (opModeInInit()) {
+            updateModules();
             updateMeasure();
             showTelemetry();
         }
@@ -99,6 +100,7 @@ public class _4_TurnPidTest extends LinearOpMode {
         // 3-3 START 後才出力
         setTarget(0.0);
         while (opModeIsActive()) {
+            updateModules();
             handleButtons();
             updateAutoSwing();
             applyOutput();
@@ -254,6 +256,11 @@ public class _4_TurnPidTest extends LinearOpMode {
     // =====================================================================
     // 8. 工具方法
     // =====================================================================
+
+    /** 每個 loop 讀一次四顆轉向編碼器（含合理檢查），要在控制和量測之前 */
+    private void updateModules() {
+        for (SwerveModule m : modules) m.update();
+    }
 
     /** 按下瞬間才回傳 true */
     private boolean pressed(int id, boolean now) {
