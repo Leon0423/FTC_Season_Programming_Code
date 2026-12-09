@@ -15,6 +15,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
  *     左搖桿     平移（往前 / 往左）
  *     右搖桿 X   旋轉
  *     A          重設陀螺儀（目前車頭方向設為場地前方）
+ *     B          開 / 關 heading hold（放開右搖桿後自動鎖住車頭方向）
  *     LB         切換 Field-centric / Robot-centric
  *     dpad ↑ / ↓ 平移速度 ± 一格（OIConstants.kSpeedStepPercent）
  *     dpad → / ← 旋轉速度 ± 一格
@@ -107,7 +108,14 @@ public class Swerve_TeleOp extends LinearOpMode {
 
     private void handleButtons() {
         // 4-1 A：重設陀螺儀，目前車頭方向變成 0°
-        if (gamepad1.aWasPressed()) swerve.zeroHeading();
+        // ! heading hold 的目標要一起清掉，不然車子會轉回舊座標系的目標角度
+        if (gamepad1.aWasPressed()) {
+            swerve.zeroHeading();
+            joystickCmd.resetHeadingHold();
+        }
+
+        // 4-1-1 B：heading hold 開 / 關
+        if (gamepad1.bWasPressed()) joystickCmd.toggleHeadingHold();
 
         // 4-2 LB：切換 Field-centric / Robot-centric
         if (gamepad1.leftBumperWasPressed()) fieldRelative = !fieldRelative;
@@ -129,12 +137,16 @@ public class Swerve_TeleOp extends LinearOpMode {
         telemetry.addData("Mode", fieldRelative ? "FIELD-centric" : "ROBOT-centric");
         telemetry.addData("Speed", "平移 %.0f%%   旋轉 %.0f%%",
                 joystickCmd.getDriveSpeedPercent(), joystickCmd.getTurnSpeedPercent());
+        telemetry.addData("Heading Hold", !joystickCmd.isHeadingHoldEnabled() ? "OFF"
+                : joystickCmd.isHoldingHeading()
+                        ? String.format("鎖定 %.1f°", joystickCmd.getHeadingHoldTargetDeg())
+                        : "等待（旋轉中）");
         telemetry.addData("Loop", "%.1f ms（%.0f Hz）  平均 %.1f ms  最慢 %.1f ms",
                 loopMs, loopMs > 0 ? 1000.0 / loopMs : 0.0, loopAvgMs, loopMaxMs);
         if (loopAvgMs > OIConstants.kLoopWarningMs) {
             telemetry.addLine("! loop 太慢：轉向會抖、反應變慢（檢查 telemetry 數量、I2C 裝置）");
         }
-        telemetry.addLine("A = 重設陀螺儀   LB = 切換模式   dpad ↑↓ 平移速度 / →← 旋轉速度");
+        telemetry.addLine("A = 重設陀螺儀   B = Heading hold   LB = 切換模式   dpad ↑↓ 平移速度 / →← 旋轉速度");
         swerve.addTelemetry(telemetry);
         telemetry.update();
     }

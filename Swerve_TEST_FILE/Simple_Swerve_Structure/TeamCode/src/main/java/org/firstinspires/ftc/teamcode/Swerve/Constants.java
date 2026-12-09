@@ -17,7 +17,7 @@ import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
  *   2. DriveConstants：底盤尺寸、硬體名稱、各 pod 設定（電壓範圍、offset、PIDF）
  *   3. GyroConstants：陀螺儀（Pinpoint 名稱 / 輪型 / offset / 方向、IMU 安裝方向）
  *   4. AutoConstants：自動模式（速度上限、位置 P 控制）
- *   5. OIConstants：操作介面（搖桿死區、dpad 調速、loop 警告）
+ *   5. OIConstants：操作介面（搖桿死區、dpad 調速、loop 警告、heading hold）
  *   6. TeleOpStartConstants：TeleOp 起始位置（自動結束停車點）
  *
  * 座標系：+x 往前、+y 往左、逆時針為正。
@@ -324,6 +324,16 @@ public class Constants {
 
         // 5-3 loop 時間：超過這個值 telemetry 顯示警告（swerve 轉向閉迴路很吃更新頻率）
         public static final double kLoopWarningMs = 50.0;            // 單位 ms
+
+        // 5-4 Heading hold（TeleOp）：放開旋轉搖桿後，自動鎖住當下車頭方向
+        // * 修正角速度 (rad/s) = kP × 角度誤差 (rad)，再限制在 ± 最大修正角速度
+        // * 放開搖桿後先等旋轉限制器減速到 0，再等 kHeadingHoldDelaySec 才鎖，吸收慣性，避免被拉回去
+        public static final boolean kHeadingHoldEnabledDefault = true;       // 開場是否開啟（B 鍵切換）
+        public static final double kHeadingHoldP = 3.0;                      // TODO: 調整，單位 (rad/s) / rad
+        public static final double kHeadingHoldMaxAngularSpeedRadiansPerSecond = Math.PI; // TODO: 調整，單位 rad/s
+        public static final double kHeadingHoldToleranceDeg = 1.5;           // TODO: 調整，單位 deg，誤差小於此值不修正
+        public static final double kHeadingHoldDelaySec = 0.15;              // TODO: 調整，單位 s
+        // ! 車頭在目標附近左右擺動 → 降 kHeadingHoldP；被撞歪後拉不回來 → 升 kHeadingHoldP
     }
 
     // =====================================================================
