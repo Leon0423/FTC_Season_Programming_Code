@@ -18,6 +18,7 @@ import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
  *   3. GyroConstants：陀螺儀（Pinpoint 名稱 / 輪型 / offset / 方向、IMU 安裝方向）
  *   4. AutoConstants：自動模式（速度上限、位置 P 控制）
  *   5. OIConstants：操作介面（搖桿死區、dpad 調速、loop 警告）
+ *   6. TeleOpStartConstants：TeleOp 起始位置（自動結束停車點）
  *
  * 座標系：+x 往前、+y 往左、逆時針為正。
  *
@@ -53,10 +54,6 @@ public class Constants {
         // 1-4 編碼器合理檢查（SwerveModule.update()）
         // * 電壓允許超出「這顆 pod 量到的 min/max」多少，避免量測雜訊被誤判
         public static final double kAnalogValidMarginVolts = 0.05;           // TODO: 依實測雜訊調整（單位 V）
-        // * 一筆讀值跟上一筆有效角度差超過這個值，視為雜訊（Axon 全速每 loop 約轉 10° ~ 15°）
-        public static final double kEncoderMaxJumpRad = Math.toRadians(45.0); // TODO: 依 loop 時間調整（單位 rad，= 45°）
-        // * 上一筆有效值超過這個時間，下一筆不做跳動檢查（例如 INIT 期間沒讀，輪子被手轉過）
-        public static final double kEncoderAnchorMaxAgeSec = 0.2;            // 單位 s
         // * 連續幾筆無效 → FAULT；FAULT 時連續幾筆有效 → 恢復 OK
         public static final int kEncoderFaultSamples = 3;
         public static final int kEncoderRecoverSamples = 3;
@@ -195,6 +192,14 @@ public class Constants {
         public static final PidfGains kBackLeftTurnPidf = new PidfGains(2.0, 0.0, 0.0, 0.0);    // TODO: 調整
         public static final PidfGains kBackRightTurnPidf = new PidfGains(2.0, 0.0, 0.0, 0.0);   // TODO: 調整
 
+        // 2-7-1 電壓補償（仿照 Pedro Swerve.getVoltageNormalized()）
+        // * 電池電壓低時把驅動功率放大、電壓高時縮小，讓同一個搖桿量在不同電量下速度差不多
+        // * 補償係數 = (標稱 − 標稱 × 靜摩擦) / (電壓 − 標稱² / 電壓 × 靜摩擦)
+        // * 只補償驅動馬達，轉向伺服不補償（跟 Pedro 一樣）
+        public static final boolean kVoltageCompensation = true;
+        public static final double kNominalVoltageVolts = 12.0;             // 單位 V（Pedro 預設 12.0）
+        public static final double kStaticFrictionCoefficient = 0.1;        // 無單位，範圍 0 ~ 1（Pedro 預設 0.1）
+
         // 2-8 四顆 pod 的完整設定（SwerveSubsystem / pedro.Constants 共用）
         // * 這裡只是把上面的常數組起來，調參數請改上面各區，不要改這裡
         // ! 要放在 DriveConstants 最後面，Java 不允許往後引用 static final
@@ -319,5 +324,19 @@ public class Constants {
 
         // 5-3 loop 時間：超過這個值 telemetry 顯示警告（swerve 轉向閉迴路很吃更新頻率）
         public static final double kLoopWarningMs = 50.0;            // 單位 ms
+    }
+
+    // =====================================================================
+    // 6. TeleOpStartConstants：TeleOp 起始位置
+    // =====================================================================
+
+    public static final class TeleOpStartConstants {
+        // 6-1 TeleOp 啟動時直接把位置 / 朝向設成這裡的值（不再 resetPosAndIMU 歸零）
+        // * 用 Pedro 的座標抄寫：單位 in / deg，x 往前、y 往左、逆時針為正
+        // * 程式讀取時才換算成公尺 / rad（只在 SwerveSubsystem 建構子換算一次）
+        // TODO: 自動階段停車點固定後，填入自動結束時的位置
+        public static final double kStartXInches = 0.0;
+        public static final double kStartYInches = 0.0;
+        public static final double kStartHeadingDeg = 0.0;  // 單位 deg，範圍 -180 ~ 180
     }
 }

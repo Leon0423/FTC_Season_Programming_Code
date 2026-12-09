@@ -9,7 +9,6 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.util.ElapsedTime; // 編碼器檢查：距離上一筆有效讀值的時間
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
@@ -35,8 +34,8 @@ import java.util.Map;
  *     - 驅動功率 × cos(角度誤差)：輪子還沒轉到位時自動降速，減少打滑
  *       （只用在 setDesiredState；Pedro 的 setDesiredPower 交給 Pedro 自己的 cos 降速）
  *     - 硬體快取：功率變化太小就不寫入硬體，減少 loop 時間
- *   參考 Coxial_Swerve_GearRatio_1 加入編碼器合理檢查（見 7-3）：
- *     - 電壓超出 min/max（加邊界）或角度瞬間跳太大 → 丟掉這筆，沿用上一筆有效角度
+ *   參考 Coxial_Swerve_GearRatio_1 加入編碼器合理檢查（見 7-2）：
+ *     - 電壓超出 min/max（加邊界）、NaN、讀取例外 → 丟掉這筆，沿用上一筆有效角度
  *     - 連續多筆無效 → FAULT，這顆模組驅動與轉向都鎖 0；連續多筆有效才恢復
  *
  * ! 角度改成「每個 loop 呼叫一次 update() 讀取並快取」，getTurningPosition() 只回傳快取值
@@ -121,13 +120,11 @@ public class SwerveModule {
     // 5-1 編碼器合理檢查（update() 更新）
     private EncoderHealth encoderHealth = EncoderHealth.FAULT; // 第一筆有效讀值後才變 OK
     private boolean hasEverValid = false;            // 開機後是否讀過任何一筆有效值
-    private boolean hasAnchor = false;               // false = 下一筆有效值不做跳動檢查（重新當基準）
     private double cachedAngleRad = 0.0;                  // 單位 rad，-π ~ π：最近一筆有效角度（快取）
     private double lastVolts = 0.0;                  // 單位 V：最近一次讀到的電壓（不論有效與否）
     private int invalidStreak = 0;                   // 連續無效筆數
     private int validStreak = 0;                     // FAULT 時連續有效筆數
     private int invalidTotal = 0;                    // 開機後無效總筆數（telemetry 看雜訊多寡）
-    private final ElapsedTime sinceValidTimer = new ElapsedTime(); // 距離上一筆有效值的時間
 
     // 5-2 硬體寫入快取（最後一次實際寫入硬體的值）
     private double lastDrivePower = 0.0;
@@ -183,6 +180,10 @@ public class SwerveModule {
     // =====================================================================
     // 7. 感測器讀取
     // =====================================================================
+
+    // ---------------------------------------------------------------------
+    // 7-1 讀取（驅動 encoder、轉向角度、校正用原始值）
+    // ---------------------------------------------------------------------
 
     /** 驅動輪累積行走距離 (m) */
     public double getDrivePositionMeters() {
@@ -244,7 +245,7 @@ public class SwerveModule {
     }
 
     // ---------------------------------------------------------------------
-    // 7-3 編碼器合理檢查
+    // 7-2 編碼器合理檢查
     // ---------------------------------------------------------------------
 
     /**
@@ -253,7 +254,7 @@ public class SwerveModule {
      * @return true = 這筆讀值有效
      */
     public boolean update() {
-        // 7-3-1 讀電壓（讀取失敗也算一筆無效）
+        // 7-2-1 讀電壓（讀取失敗也算一筆無效）
         double volts;
         try {
             volts = turnEncoder.getVoltage();
@@ -263,24 +264,15 @@ public class SwerveModule {
         }
         lastVolts = volts;
 
-        // 7-3-2 電壓檢查：要在「這顆 pod 量到的 min/max ± 邊界」內
+        // 7-2-2 電壓檢查：要在「這顆 pod 量到的 min/max ± 邊界」內
         if (!isVoltsValid(volts)) {
             rejectSample();
             return false;
         }
-        double newAngleRad = rawToModuleAngleRad(voltsToRawAngleRad(volts));
 
-        // 7-3-3 跳動檢查：跟上一筆有效角度比（用 angleWrap，179° → -179° 算 2°）
-        // * 上一筆有效值太久以前（例如 INIT 時沒呼叫 update），輪子可能真的被轉過，改成重新當基準
-        boolean anchorFresh = hasAnchor
-                && sinceValidTimer.seconds() <= ModuleConstants.kEncoderAnchorMaxAgeSec;
-        if (anchorFresh
-                && Math.abs(angleWrap(newAngleRad - cachedAngleRad)) > ModuleConstants.kEncoderMaxJumpRad) {
-            rejectSample();
-            return false;
-        }
-
-        acceptSample(newAngleRad);
+        // 7-2-3 通過 → 換算角度並更新快取
+        // * 不做角度跳動檢查：loop 變慢時正常轉動也會被誤判成雜訊，反而害底盤停下
+        acceptSample(rawToModuleAngleRad(voltsToRawAngleRad(volts)));
         return true;
     }
 
@@ -302,11 +294,9 @@ public class SwerveModule {
     /** 收下一筆有效讀值 */
     private void acceptSample(double newAngleRad) {
         cachedAngleRad = newAngleRad;
-        hasAnchor = true;
-        sinceValidTimer.reset();
         invalidStreak = 0;
 
-        // 7-3-4 開機第一筆有效 → 直接 OK；FAULT 中要連續多筆有效才恢復
+        // 7-2-4 開機第一筆有效 → 直接 OK；FAULT 中要連續多筆有效才恢復
         if (!hasEverValid) {
             hasEverValid = true;
             encoderHealth = EncoderHealth.OK;
@@ -326,12 +316,14 @@ public class SwerveModule {
         invalidTotal++;
         validStreak = 0;
         if (invalidStreak >= ModuleConstants.kEncoderFaultSamples) {
-            // ! 進入 FAULT 後基準角度不可信，恢復時第一筆有效值不做跳動檢查
             encoderHealth = EncoderHealth.FAULT;
-            hasAnchor = false;
             stop();
         }
     }
+
+    // ---------------------------------------------------------------------
+    // 7-3 角度換算（電壓 → 原始角度 → 模組角度）
+    // ---------------------------------------------------------------------
 
     /** 電壓是否在合理範圍（這顆 pod 的 min/max 加上邊界） */
     private boolean isVoltsValid(double volts) {
@@ -343,11 +335,11 @@ public class SwerveModule {
 
     /** 電壓 (V) → 原始角度 (rad, 0 ~ 2π) */
     private double voltsToRawAngleRad(double volts) {
-        // 7-1 電壓 → 0 ~ 1（超出量測範圍一點點時夾住，避免角度跳出 0 ~ 2π）
+        // 7-3-1 電壓 → 0 ~ 1（超出量測範圍一點點時夾住，避免角度跳出 0 ~ 2π）
         double fraction = (volts - analogMinVolts) / (analogMaxVolts - analogMinVolts);
         fraction = clamp(fraction, 0.0, 1.0);
 
-        // 7-2 0 ~ 1 → 0 ~ 2π
+        // 7-3-2 0 ~ 1 → 0 ~ 2π
         return fraction * 2.0 * Math.PI;
     }
 
@@ -374,9 +366,6 @@ public class SwerveModule {
 
     /** 重新讀取 offset：Saved Preferences 有值就用存檔，沒有就用 Constants 備用值 */
     public void loadOffset() {
-        // ! offset 一換，舊的角度快取就不能拿來做跳動檢查，下一筆有效值重新當基準
-        hasAnchor = false;
-
         // 8-1 Saved Preferences 有這個 key → 優先使用（存檔單位 rad）
         if (offsetPrefs.contains(offsetPrefKey)) {
             try {
@@ -415,7 +404,6 @@ public class SwerveModule {
         if (ok) {
             offsetRad = newOffsetRad;
             offsetSource = OffsetSource.PREFERENCES;
-            hasAnchor = false; // offset 換了，下一筆有效值重新當基準
         }
         return ok;
     }
@@ -471,6 +459,20 @@ public class SwerveModule {
         lastState = new SwerveModuleState(0, new Rotation2d(targetRad));
         setDrivePower(0);
         setTurnPower(calculateTurn(getTurningPosition(), targetRad));
+    }
+
+    /**
+     * 只驅動、不轉向，直接把功率寫給驅動馬達（測試馬達方向用）
+     *
+     * @param power 驅動功率 (-1 ~ 1)，正值 = 依目前 Reversed 設定的「正轉」
+     */
+    public void runDriveOnly(double power) {
+        // ! 不做 optimize，也不乘 cos：正功率一定照原方向轉，才看得出馬達方向對不對
+        // ! 不檢查編碼器健康：這裡不需要角度，轉向伺服也不出力
+        lastState = new SwerveModuleState(power, new Rotation2d(getTurningPosition()));
+        setDrivePower(clamp(power, -1.0, 1.0));
+        setTurnPower(0);
+        resetTurnPID();
     }
 
     /** 即時更換轉向 PIDF（調參用），並清掉 PID 累積值 */

@@ -24,7 +24,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
  * Pedro Pathing 設定（Follower = 定位 Localizer + 底盤 Drivetrain + 演算法 Foresight）
  *
  *   單位：Pedro 一律用「英寸 / rad」，跟 Swerve/Constants 的公尺不同。
- *   ⚠ 自動 OpMode 裡不要再建 SwerveSubsystem：它會搶 Pinpoint 並 resetPosAndIMU()。
+ *   ⚠ 自動 OpMode 裡不要再建 SwerveSubsystem：它會搶 Pinpoint，並把位置改成 TeleOp 起始位置。
  *
  * 檔案分區：
  *   1. 定位：Pinpoint（PinpointTuner 產生）

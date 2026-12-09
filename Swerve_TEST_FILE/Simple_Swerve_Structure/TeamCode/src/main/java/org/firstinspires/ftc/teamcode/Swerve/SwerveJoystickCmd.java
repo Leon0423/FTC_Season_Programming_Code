@@ -14,25 +14,39 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
  *   改接 SolversLib 的 CommandBase 與 SlewRateLimiter。
  *   原本自寫的版本以註解保留在原位置，標示 [原自寫]。
  *
- * 用法一：CommandOpMode（跟 FRC 一樣交給 CommandScheduler）
- * <pre>
- *   swerve.setDefaultCommand(new SwerveJoystickCmd(swerve,
- *           () -> (double) -gamepad1.left_stick_y,   // 往前（FTC 搖桿往前推是負值）
- *           () -> (double) -gamepad1.left_stick_x,  // 往左（FTC 搖桿往右推是正值）
- *           () -> (double) -gamepad1.right_stick_x, // 逆時針（FTC 搖桿往右推是正值）
- *           () -> !gamepad1.a));                      // 按住 A = 機器人座標
- *   // CommandOpMode 會自動呼叫 swerve.periodic() 和這個 Command
- * </pre>
+ * 按鍵配置（跟 Swerve_TeleOp 一致）：
+ *   A          重設陀螺儀（swerve.zeroHeading()）
+ *   LB         切換 Field-centric / Robot-centric（切換 fieldRelative 欄位）
+ *   dpad ↑ / ↓ 平移速度 ± 一格（changeDriveSpeedPercent）
+ *   dpad → / ← 旋轉速度 ± 一格（changeTurnSpeedPercent）
  *
- * 用法二：一般 LinearOpMode（自己手動呼叫）
+ * 用法一：一般 LinearOpMode（Swerve_TeleOp 目前的寫法）
  * <pre>
+ *   private boolean fieldRelative = true;   // 預設 field-centric
+ *
+ *   joystickCmd = new SwerveJoystickCmd(swerve,
+ *           () -> (double) -gamepad1.left_stick_y,   // 往前（FTC 搖桿往前推是負值）
+ *           () -> (double) -gamepad1.left_stick_x,   // 往左（FTC 搖桿往右推是正值）
+ *           () -> (double) -gamepad1.right_stick_x,  // 逆時針（FTC 搖桿往右推是正值）
+ *           () -> fieldRelative);                    // LB 切換
+ *
+ *   waitForStart();
  *   joystickCmd.initialize();
  *   while (opModeIsActive()) {
- *       swerve.periodic();       // 先更新陀螺儀 / 里程計
+ *       swerve.periodic();                                          // 先更新編碼器 / 陀螺儀 / 里程計
+ *       if (gamepad1.aWasPressed()) swerve.zeroHeading();           // A：重設陀螺儀
+ *       if (gamepad1.leftBumperWasPressed()) fieldRelative = !fieldRelative; // LB：切換模式
+ *       if (gamepad1.dpadUpWasPressed()) joystickCmd.changeDriveSpeedPercent(+OIConstants.kSpeedStepPercent);
  *       joystickCmd.execute();
  *       telemetry.update();
  *   }
  *   joystickCmd.end(false);
+ * </pre>
+ *
+ * 用法二：CommandOpMode（交給 CommandScheduler，按鍵處理同上）
+ * <pre>
+ *   swerve.setDefaultCommand(joystickCmd);
+ *   // CommandOpMode 會自動呼叫 swerve.periodic() 和這個 Command
  * </pre>
  *
  * 檔案分區：

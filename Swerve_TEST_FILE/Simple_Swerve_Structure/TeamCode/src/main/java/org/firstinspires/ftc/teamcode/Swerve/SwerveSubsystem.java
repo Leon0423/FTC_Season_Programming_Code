@@ -5,6 +5,7 @@ import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.IMU;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
@@ -12,6 +13,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.command.SubsystemBase;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Rotation2d;
@@ -37,6 +39,10 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  *     - 用 IMU、或 Pinpoint 里程計輪故障 → 用自己寫的輪子 encoder 推算（各模組行走距離 + 輪子角度）
  *   不使用 SwerveDriveOdometry，前一版的程式以註解保留，標示 [前版]。
  *
+ * 起始位置：建構子直接設成 TeleOpStartConstants（不呼叫 resetPosAndIMU 歸零）
+ *
+ * 電壓補償：仿照 Pedro Swerve.getVoltageNormalized()，只補償驅動馬達（見 9-6）
+ *
  * 陀螺儀選擇（GyroConstants.kUsePinpoint）：
  *   true  → 只找 Pinpoint；找不到才去找 IMU
  *   false → 只找 IMU，不會去找 Pinpoint
@@ -44,7 +50,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  * 檔案分區：
  *   1. 欄位：模組
  *   2. 欄位：陀螺儀
- *   3. 欄位：里程計
+ *   3. 欄位：里程計、電壓補償
  *   4. 建構子
  *   5. 陀螺儀 / 朝向
  *   6. 里程計
@@ -85,6 +91,11 @@ public class SwerveSubsystem extends SubsystemBase {
     private final double[] lastDrivePositions = new double[4]; // 上一次各模組行走距離 (m)
     private OdometrySource odometrySource = OdometrySource.WHEEL_ENCODERS; // 這個 loop 的位置來源
 
+    // 3-1 電壓補償（periodic() 每個 loop 讀一次電壓，setModuleStates() 使用）
+    private final VoltageSensor voltageSensor;
+    private double batteryVolts = DriveConstants.kNominalVoltageVolts;  // 單位 V：最近一次讀到的電池電壓
+    private double voltageScale = 1.0;                                  // 驅動功率補償倍率（1.0 = 不補償）
+
     // [前版] SolversLib SwerveDriveOdometry（用輪速積分，需要 SwerveModule.getState()）
     // private final SwerveDriveOdometry odometer;
     // private final ElapsedTime odometryTimer = new ElapsedTime();
@@ -113,8 +124,14 @@ public class SwerveSubsystem extends SubsystemBase {
         // 4-3 陀螺儀（取代 FRC 的 navX + 延遲 1 秒歸零的 Thread）
         initGyro(hardwareMap);
 
-        // 4-4 里程計從 (0, 0, 0) 開始
-        resetOdometry(0.0, 0.0, 0.0);
+        // 4-4 電壓感測器（跟 Pedro 一樣取第一個）
+        voltageSensor = hardwareMap.voltageSensor.iterator().next();
+
+        // 4-5 里程計從 TeleOp 起始位置開始（in / deg → m / rad 只在這裡換算一次）
+        resetOdometry(
+                DistanceUnit.INCH.toMeters(TeleOpStartConstants.kStartXInches),
+                DistanceUnit.INCH.toMeters(TeleOpStartConstants.kStartYInches),
+                Math.toRadians(TeleOpStartConstants.kStartHeadingDeg));
     }
 
     // =====================================================================
@@ -202,12 +219,16 @@ public class SwerveSubsystem extends SubsystemBase {
      */
     @Override
     public void periodic() {
-        // 6-3-0 每顆模組讀一次轉向編碼器（含合理檢查），後面的里程計和控制都用這次的快取
+        // 6-3 每顆模組讀一次轉向編碼器（含合理檢查），後面的里程計和控制都用這次的快取
         for (SwerveModule module : modules) {
             module.update();
         }
 
-        // 6-3 讀陀螺儀（Pinpoint 會連位置一起讀）
+        // 6-4 讀一次電池電壓，算驅動功率補償倍率
+        // * Pedro 每顆 pod 都讀一次電壓；這裡每個 loop 只讀一次，省 loop 時間
+        updateVoltageScale();
+
+        // 6-5 讀陀螺儀（Pinpoint 會連位置一起讀）
         double lastHeading = heading;
         double newHeadingRad = readGyroHeading();
         // ! 陀螺儀斷線 / 讀取失敗可能回傳 NaN，算出來的輪子功率也會是 NaN，這筆丟掉沿用上一筆
@@ -215,10 +236,10 @@ public class SwerveSubsystem extends SubsystemBase {
             heading = newHeadingRad;
         }
 
-        // 6-4 輪子 encoder 里程計：每個 loop 都算，Pinpoint 故障時才能從最後位置無縫接手
+        // 6-6 輪子 encoder 里程計：每個 loop 都算，Pinpoint 故障時才能從最後位置無縫接手
         updateOdometry(lastHeading, heading);
 
-        // 6-5 Pinpoint 里程計輪正常 → 位置改用 Pinpoint（覆蓋 6-4 的結果）
+        // 6-7 Pinpoint 里程計輪正常 → 位置改用 Pinpoint（覆蓋 6-6 的結果）
         // ! Pinpoint 故障後又恢復時，位置會跳回 Pinpoint 自己算的值（故障期間它可能沒在追蹤）
         odometrySource = OdometrySource.WHEEL_ENCODERS;
         if (gyroType == GyroType.PINPOINT
@@ -272,6 +293,10 @@ public class SwerveSubsystem extends SubsystemBase {
             return;
         }
 
+        // 7-4 電壓補償：先放大 / 縮小，再正規化（跟 Pedro 順序一樣，超過全速時四輪等比例縮回）
+        for (SwerveModuleState state : desiredStates) {
+            state.speedMetersPerSecond *= voltageScale;
+        }
         SwerveDriveKinematics.normalizeWheelSpeeds(desiredStates, DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
         for (int i = 0; i < 4; i++) {
             modules[i].setDesiredState(desiredStates[i]);
@@ -302,6 +327,7 @@ public class SwerveSubsystem extends SubsystemBase {
         telemetry.addData("Gyro", gyroType);
         telemetry.addData("Robot Heading", "%.1f°", getHeadingDegrees());
         telemetry.addData("Robot Location", "x=%.3f m, y=%.3f m（%s）", poseX, poseY, odometrySource);
+        telemetry.addData("Battery", "%.2f V（補償 ×%.3f）", batteryVolts, voltageScale);
         if (gyroType == GyroType.PINPOINT) {
             telemetry.addData("Pinpoint", pinpoint.getDeviceStatus());
         }
@@ -338,15 +364,15 @@ public class SwerveSubsystem extends SubsystemBase {
             pinpoint = hardwareMap.tryGet(GoBildaPinpointDriver.class, GyroConstants.kPinpointName);
             if (pinpoint != null) {
                 // 9-1-1 輪型、pod offset、方向（GyroConstants 3-2-1，跟 Pedro 共用）
-                // * 這些決定 Pinpoint 位置準不準（periodic 6-5 會用 Pinpoint 位置）
+                // * 這些決定 Pinpoint 位置準不準（periodic 6-7 會用 Pinpoint 位置）
                 pinpoint.setEncoderResolution(GyroConstants.kPinpointPodType);
                 pinpoint.setOffsets(GyroConstants.kPinpointXPodOffsetMm,
                         GyroConstants.kPinpointYPodOffsetMm, DistanceUnit.MM);
                 pinpoint.setEncoderDirections(GyroConstants.kPinpointXPodDirection,
                         GyroConstants.kPinpointYPodDirection);
 
-                // 9-1-2 重新校正 IMU 並歸零位置，此時機器人要靜止
-                pinpoint.resetPosAndIMU();
+                // 9-1-2 不呼叫 resetPosAndIMU()：位置 / 朝向由建構子 4-5 直接設成 TeleOp 起始位置
+                // * Pinpoint 上電時會自己校正 IMU，這裡不用再校正
                 gyroType = GyroType.PINPOINT;
                 return;
             }
@@ -421,6 +447,27 @@ public class SwerveSubsystem extends SubsystemBase {
         double sin = Math.sin(midHeading);
         poseX += robotDx * cos - robotDy * sin;
         poseY += robotDx * sin + robotDy * cos;
+    }
+
+    /** 讀電池電壓並算補償倍率（仿照 Pedro Swerve.getVoltageNormalized()） */
+    private void updateVoltageScale() {
+        // 9-6-1 關閉補償 → 倍率固定 1
+        if (!DriveConstants.kVoltageCompensation) {
+            voltageScale = 1.0;
+            return;
+        }
+
+        // 9-6-2 讀電壓；讀不到或不合理就沿用上一次的倍率
+        double volts = voltageSensor.getVoltage();
+        if (!isFinite(volts) || volts <= 0.0) return;
+        batteryVolts = volts;
+
+        // 9-6-3 Pedro 公式：(標稱 − 標稱 × 靜摩擦) / (電壓 − 標稱² / 電壓 × 靜摩擦)
+        double nominal = DriveConstants.kNominalVoltageVolts;
+        double friction = DriveConstants.kStaticFrictionCoefficient;
+        double denominator = volts - (nominal * nominal / volts) * friction;
+        // ! 電壓極低時分母會 ≤ 0（倍率變負或無限大），這時不補償
+        voltageScale = (denominator > 0.0) ? (nominal - nominal * friction) / denominator : 1.0;
     }
 
     // =====================================================================

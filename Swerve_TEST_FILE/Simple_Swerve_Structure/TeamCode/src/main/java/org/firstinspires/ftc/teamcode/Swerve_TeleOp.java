@@ -59,7 +59,7 @@ public class Swerve_TeleOp extends LinearOpMode {
     @Override
     public void runOpMode() throws InterruptedException {
         // 3-1 初始化底盤與搖桿駕駛
-        // ! 建立 SwerveSubsystem 時會校正陀螺儀，此時機器人要靜止
+        // * 建立 SwerveSubsystem 時，位置 / 朝向直接設成 TeleOpStartConstants（不歸零、不校正 Pinpoint）
         swerve = new SwerveSubsystem(hardwareMap);
 
         // ! FTC 搖桿：往前推 = 負值、往右推 = 正值，

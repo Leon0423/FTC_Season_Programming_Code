@@ -8,9 +8,10 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
 
 /**
  * 測試 2：自動設定零點 offset（存進 Control Hub SharedPreferences）
+ *        + 驅動馬達方向測試（四顆一起正轉）
  *
- *   這個 OpMode 不會出力，輪子用手擺。
  *   ! 要先跑完測試 1，把電壓範圍填進 Constants 再跑這個（offset 依賴電壓範圍）。
+ *   ! 測馬達方向前先把車架高，輪子離地。
  *
  *   用法：
  *     1. INIT（不用按 START）
@@ -19,12 +20,16 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
  *        X：清除存檔，改回 Constants 的 FallbackOffsetDeg
  *     4. 存完後「角度」應接近 0°
  *     5. 想要備用值：把畫面上的 FallbackOffsetDeg 抄進 Constants
+ *     6. 按 START 後，按住 B：四顆驅動馬達一起正轉（放開就停）
+ *        → 每顆輪子都應該「往前滾」；往後滾的那顆，
+ *          把 Constants 的 kXxxDriveMotorReversed 反過來
  *
  * 檔案分區：
  *   1. 欄位
  *   2. 主流程 runOpMode
  *   3. 按鍵處理
- *   4. Telemetry
+ *   4. 馬達方向測試
+ *   5. Telemetry
  */
 @TeleOp(name = "Test_2_AutoSetOffset", group = "Swerve Test")
 public class _2_AutoSetOffset extends LinearOpMode {
@@ -32,6 +37,9 @@ public class _2_AutoSetOffset extends LinearOpMode {
     // =====================================================================
     // 1. 欄位
     // =====================================================================
+
+    // * 測試功率，架高空轉看得清楚就好，不用太大
+    private static final double kDriveTestPower = 0.3;   // 範圍 0 ~ 1
 
     private final SwerveModule[] modules = new SwerveModule[4];   // 順序 FL, FR, BL, BR
     private boolean lastA = false;
@@ -50,12 +58,16 @@ public class _2_AutoSetOffset extends LinearOpMode {
             modules[i] = new SwerveModule(hardwareMap, DriveConstants.kAllPods[i]);
         }
 
-        // 2-2 INIT 和 START 後都能操作
+        // 2-2 INIT 和 START 後都能存 / 清 offset；馬達測試只在 START 後
         while (!isStopRequested()) {
             for (SwerveModule m : modules) m.update(); // 更新角度快取（含合理檢查）
             handleButtons();
+            runDriveTest();
             showTelemetry();
         }
+
+        // 2-3 結束時確保馬達停下
+        for (SwerveModule m : modules) m.stop();
     }
 
     // =====================================================================
@@ -83,14 +95,32 @@ public class _2_AutoSetOffset extends LinearOpMode {
     }
 
     // =====================================================================
-    // 4. Telemetry
+    // 4. 馬達方向測試
+    // =====================================================================
+
+    /** 按住 B 時四顆驅動馬達一起正轉，放開就停 */
+    private boolean isDriveTestActive() {
+        // ! INIT 階段不出力（比賽規則：INIT 時機器不能動）
+        return opModeIsActive() && gamepad1.b;
+    }
+
+    private void runDriveTest() {
+        double power = isDriveTestActive() ? kDriveTestPower : 0.0;
+        for (SwerveModule m : modules) m.runDriveOnly(power);
+    }
+
+    // =====================================================================
+    // 5. Telemetry
     // =====================================================================
 
     private void showTelemetry() {
         telemetry.addLine("輪子擺正 → A 存檔   X 清除");
+        telemetry.addLine(opModeIsActive()
+                ? "按住 B：四顆驅動馬達正轉"
+                : "按 START 後才能按住 B 測馬達方向");
         telemetry.addLine("狀態：" + lastAction);
 
-        // 4-1 目前角度（存檔後應接近 0）
+        // 5-1 目前角度（存檔後應接近 0）
         telemetry.addLine();
         for (SwerveModule m : modules) {
             String source = m.getOffsetSource() == SwerveModule.OffsetSource.PREFERENCES
@@ -99,13 +129,28 @@ public class _2_AutoSetOffset extends LinearOpMode {
                     m.getName(), Math.toDegrees(m.getTurningPosition()), source));
         }
 
-        // 4-2 備用值（輪子擺正時的 raw 角度）
+        // 5-2 備用值（輪子擺正時的 raw 角度）
         telemetry.addLine();
         telemetry.addLine("== 備用值（可填 Constants）==");
         for (SwerveModule m : modules) {
             telemetry.addLine(String.format("%sFallbackOffsetDeg = %.1f",
                     TestUtil.constPrefix(m.getName()), Math.toDegrees(m.getRawAngleRad())));
         }
+
+        // 5-3 馬達方向測試
+        telemetry.addLine();
+        telemetry.addLine("== 馬達方向（按住 B，輪子應往前滾）==");
+        telemetry.addLine(isDriveTestActive()
+                ? String.format("運轉中，功率 %.2f", kDriveTestPower) : "停止");
+        for (int i = 0; i < 4; i++) {
+            SwerveModule m = modules[i];
+            // * 速度 > 0 代表編碼器方向跟馬達一致（Pedro / 里程計會用到）
+            // ! 編碼器跟著 setDirection 一起翻，所以速度正負「不能」判斷輪子實際往哪滾，要用眼睛看
+            telemetry.addLine(String.format("%s Reversed=%b  速度 %.2f m/s",
+                    m.getName(), DriveConstants.kAllPods[i].driveMotorReversed,
+                    m.getDriveVelocityMetersPerSecond()));
+        }
+        telemetry.addLine("往後滾的那顆 → 把 kXxxDriveMotorReversed 反過來");
         telemetry.update();
     }
 }
