@@ -10,7 +10,8 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
  *
  * * static 欄位在 Robot Controller App 沒重開前都會保留，換 OpMode 也不會清掉
  * ! 重開 App / Control Hub 斷電後就沒有存值，TeleOp 會退回 TeleOpStartConstants
- * ! 存的是 Pedro 場地座標（m / rad），跟 SwerveSubsystem.getPose() 同一套
+ * ! 存的是 SwerveSubsystem.getPose() 那一套：方向跟 Pedro 場地座標相同，但單位是 m / rad
+ * ! Pedro 本身用 in / rad，從 Pedro Follower 存值時 x、y 要先換成公尺
  *
  * 檔案分區：
  *   1. 欄位：存值

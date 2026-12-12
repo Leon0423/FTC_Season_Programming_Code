@@ -39,6 +39,7 @@ public class Constants {
     // 1. 定位：Pinpoint
     //    * 輪型、offset、方向都讀 Swerve/Constants.GyroConstants（跟 SwerveSubsystem 共用）
     //    TODO: 跑 PinpointTuner 後，把結果填回 GyroConstants 3-2-1，不要填在這裡
+    // ! PinpointTuner 產生的 offset 單位是 in，GyroConstants 是 mm，抄寫時要 × 25.4
     // =====================================================================
 
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
@@ -62,8 +63,10 @@ public class Constants {
     public static final double kPodOffsetYSign = -1.0;
 
     // 2-2 Swerve 底盤設定
+    // * 電壓補償改由 VoltageCompensatedDrivetrain 處理（每圈只讀一次電壓），Pedro 內建的要關掉
+    // ! 不要改回 true：會補償兩次，VoltageCompensatedDrivetrain 建構時也會直接報錯
     public static SwerveConfig swerveConfig = new SwerveConfig(c -> {
-        c.voltageCompensation.set(true);
+        c.voltageCompensation.set(false);
         c.zeroPowerBehavior.set(SwerveConfig.ZeroPowerBehavior.IGNORE_ANGLE_CHANGES);
     });
 
@@ -101,7 +104,7 @@ public class Constants {
         return new PinpointLocalizer(hardwareMap, localizerConfig);
     }
 
-    /** 底盤：四顆自己的 SwerveModule 包成 SwerveModulePod，交給 Pedro 的 Swerve */
+    /** 底盤：四顆自己的 SwerveModule 包成 SwerveModulePod，交給 Pedro 的 Swerve，再包電壓補償 */
     public static Drivetrain createDrivetrain(HardwareMap hardwareMap) {
         // 4-1 Bulk read 自動快取（跟 SwerveSubsystem 一樣）
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -125,8 +128,9 @@ public class Constants {
         SwerveModulePod backRight = new SwerveModulePod(new SwerveModule(hardwareMap, DriveConstants.kBackRightPod),
                 podOffset(-halfBase, -halfTrack));
 
-        // 4-4 交給 Pedro 的 Swerve
-        return new Swerve(hardwareMap, swerveConfig, frontLeft, frontRight, backLeft, backRight);
+        // 4-4 交給 Pedro 的 Swerve，外面再包一層電壓補償（每圈只讀一次電壓）
+        Swerve swerve = new Swerve(hardwareMap, swerveConfig, frontLeft, frontRight, backLeft, backRight);
+        return new VoltageCompensatedDrivetrain(hardwareMap, swerve, swerveConfig);
     }
 
     /** 完整 Follower：自動 OpMode 用這個 */

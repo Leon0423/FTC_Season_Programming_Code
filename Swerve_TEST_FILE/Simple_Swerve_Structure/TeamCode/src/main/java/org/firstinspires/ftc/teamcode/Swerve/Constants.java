@@ -200,7 +200,7 @@ public class Constants {
         // * 功率 = 12 V 下需要的功率 × (標稱電壓 / 電池電壓)，包住整個前饋（含 kS）
         // * 電壓低時「可達速度」也跟著降，normalize 用目前電壓下的可達速度，四輪功率才不會超過 1
         // * 只補償驅動馬達，轉向伺服不補償
-        // * Pedro 的 setDesiredPower() 走 Pedro 自己的電壓補償，不受這裡影響
+        // * Pedro 的 setDesiredPower() 不受這裡影響：Pedro 的補償由 pedro.VoltageCompensatedDrivetrain 處理
         // * TeleOp / Auto 分開設定：SwerveSubsystem 預設用 Auto 的值，Swerve_TeleOp 建立後改成 TeleOp 的值
         // * TeleOp 關補償：全推 = 功率 1.0，電池飽時比較快、沒電時比較慢（駕駛自己會修正）
         // * Auto 開補償：同樣的速度命令跑出同樣的速度，路徑速度與前饋才準
@@ -277,6 +277,7 @@ public class Constants {
         public static final GoBildaPinpointDriver.GoBildaOdometryPods kPinpointPodType =
                 GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD; // TODO: 實際輪型
         // * pod offset（單位 mm，量的是 pod 相對 Pinpoint 追蹤中心 = 機器人中心）
+        // ! Pedro 的 Pinpoint Tuner 產生的值單位是 in，填到這裡要 × 25.4
         // * X pod（量前後的輪子）offset：在中心左邊為正、右邊為負
         // * Y pod（量左右的輪子）offset：在中心前面為正、後面為負
         // ! 只影響位置（旋轉時兩顆輪子的位移補償），朝向不受影響

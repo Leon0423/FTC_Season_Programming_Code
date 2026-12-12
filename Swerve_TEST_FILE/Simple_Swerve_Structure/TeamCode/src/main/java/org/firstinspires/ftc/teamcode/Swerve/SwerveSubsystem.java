@@ -270,7 +270,7 @@ public class SwerveSubsystem extends SubsystemBase {
         }
 
         // 6-4 讀一次電池電壓（不論有沒有開補償都讀：telemetry / getBatteryVolts() 要用）
-        // * Pedro 每顆 pod 都讀一次電壓；這裡每個 loop 只讀一次，省 loop 時間
+        // * 每個 loop 只讀一次（電壓讀取沒有 bulk 快取，每讀一次就是一個 Hub 命令）
         updateBatteryVolts();
 
         // 6-5 讀陀螺儀（Pinpoint 會連位置一起讀）
