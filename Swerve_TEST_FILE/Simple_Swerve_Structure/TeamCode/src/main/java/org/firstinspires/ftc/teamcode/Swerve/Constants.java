@@ -161,12 +161,11 @@ public class Constants {
         public static final String kBackRightOffsetPrefKey = "back_right_offset_rad";
 
         // 2-6 TeleOp 手動駕駛上限（給 SwerveJoystickCmd 用）
-        public static final double kTeleDriveMaxSpeedMetersPerSecond = kPhysicalMaxSpeedMetersPerSecond;                  // TODO: 調整TeleOp平移全速
+        public static final double kTeleDriveMaxSpeedMetersPerSecond = kPhysicalMaxSpeedMetersPerSecond;                        // TODO: 調整TeleOp平移全速
         // * 旋轉全速取物理上限的一半（≈ 6 rad/s ≈ 350°/s），跟 Auto 的旋轉上限一致
         // ! 邊走邊轉時，每顆輪子的目標角度會以「車子角速度」一起轉；
-        // ! 這個值若超過轉向伺服最高轉速（Axon 約 8 rad/s），輪子追不上 → 角度誤差衝到 90° → cos 縮放讓輪子幾乎停 → 頓挫
-        public static final double kTeleDriveMaxAngularSpeedRadiansPerSecond =
-                kPhysicalMaxAngularSpeedRadiansPerSecond * 0.5;                                                           // TODO: 調整TeleOp旋轉全速
+        // ! 這個值若超過轉向伺服最高轉速（Axon MAX MK2 無負載：Servo Hub 6 V ≈ 8.7 rad/s），輪子追不上 → 角度誤差衝到 90° → cos 縮放讓輪子幾乎停 → 頓挫
+        public static final double kTeleDriveMaxAngularSpeedRadiansPerSecond = kPhysicalMaxAngularSpeedRadiansPerSecond * 0.5;  // TODO: 調整TeleOp旋轉全速
 
         // 2-6-1 平移加速度限制（VectorSlewRateLimiter：限制 (x, y) 向量長度的變化，不分軸）
         // * 單位是「搖桿值/秒」，不是 m/s²。0 到全速的時間 = 1 / 此值（4.0 → 0.25 秒）
@@ -183,8 +182,8 @@ public class Constants {
         // * 放開搖桿後滑太遠、對位困難	    + 0.5
         public static final double kTeleDriveMaxAccelerationUnitsPerSecond = 4.0;         // TODO: 調整TeleOp平移加速度限制
 
-        // 2-6-2 旋轉加速度限制（0 到旋轉全速 = 1 / 此值 = 0.2 秒）
-        public static final double kTeleDriveMaxAngularAccelerationUnitsPerSecond = 5.0;  // TODO: 調整TeleOp旋轉加速度限制
+        // 2-6-2 旋轉加速度限制（0 到旋轉全速 = 1 / 此值 = 0.25 秒）
+        public static final double kTeleDriveMaxAngularAccelerationUnitsPerSecond = 4.0;  // TODO: 調整TeleOp旋轉加速度限制
 
         // 2-7 轉向 PIDF：每顆 pod 各一組（new PidfGains(P, I, D, F)）
         // * 誤差以 rad 計：P = power/rad，I = power/(rad·s)，D = power/(rad/s)
@@ -353,6 +352,11 @@ public class Constants {
         // * 所以車子會繼續往目標收斂，不會一進容許範圍（約 2 cm / 2°）就停在邊緣
         // ! 死區一定要小於容許值，不然車子會停在容許範圍外、永遠不算到點
         // ! kS 還沒量時，最後幾公分的小速度可能推不動車，車子會停在死區與容許值之間；這樣仍然會到點
+        // * 段逾時（被擋住保護）：每段從開始就計時，超過「預估時間 × 倍數 + 額外秒數」就強制換下一段
+        // * 預估時間 = max(平移梯形時間, 朝向梯形時間) + 尾端逾時，依每段距離 / 角度 / 速度上限自動算
+        // ! 跟上面的尾端逾時不同：這個不需要先進入容許範圍，車子被對手 / 場地擋住也會結束
+        public static final double kSegmentTimeoutScale = 2.0;             // 無單位：預估時間的倍數（≥ 1）
+        public static final double kSegmentTimeoutExtraSec = 1.0;          // 單位 s：額外寬限時間
         public static final double kPositionDeadbandMeters = 0.005;        // 單位 m：小於此距離平移輸出 0，避免 kS 在目標附近來回推
         public static final double kHeadingDeadbandRad = Math.toRadians(0.5); // 單位 rad（= 0.5°）：小於此誤差且 profile 走完時角速度輸出 0
 
@@ -399,6 +403,16 @@ public class Constants {
         public static final double kHeadingHoldToleranceDeg = 1.5;           // TODO: 調整，單位 deg，誤差小於此值不修正
         public static final double kHeadingHoldDelaySec = 0.15;              // TODO: 調整，單位 s
         // ! 車頭在目標附近左右擺動 → 降 kHeadingHoldP；被撞歪後拉不回來 → 升 kHeadingHoldP
+        // * 自動調參：Swerve_PIDF_LiveTuner + tools/pidf_tuner，PIDF 收斂後自動搜尋 kHeadingHoldP，
+        // * 並給 ToleranceDeg / DelaySec 建議值（儀表板「Heading hold」區），結果手動抄回這裡
+
+        // 5-5 起步對齊（TeleOp）：任一顆輪向誤差超過此值時，平移速度不再變大，等輪子轉到位再加速
+        // * 解決「停車後往 90° 方向起步，路線變圓弧」：輪子邊轉邊推時，前半段會往舊方向推
+        // * 越小越直，但起步延遲越久；設成 90 以上等於關閉（optimize 後誤差最多 90°）
+        // * 延遲主要由轉向伺服最高轉速決定（伺服 8 rad/s 約多 0.12 s、5 rad/s 約多 0.2 s），調轉向 P 幾乎沒差
+        // ? 目前先開 true 在模擬器測頓挫；轉向 PIDF 上機調好後，再比較 true / false 決定最終值
+        public static final boolean kDriveAlignEnabled = true;
+        public static final double kDriveAlignToleranceDeg = 30.0;  // 單位 deg，範圍 0 ~ 90（固定值，不列入調參）
     }
 
     // =====================================================================

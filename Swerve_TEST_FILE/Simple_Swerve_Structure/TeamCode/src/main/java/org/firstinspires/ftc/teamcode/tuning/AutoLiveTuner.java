@@ -764,7 +764,12 @@ public class AutoLiveTuner extends LinearOpMode {
 
         void finish(SegmentRunner runner, double elapsedSec) {
             // * END_TIMEOUT = 尾端逾時才換段（沒停穩），調 kP / kF 時要看這個
-            result = runner.endedByTimeout() ? "END_TIMEOUT" : "OK";
+            // * SEGMENT_TIMEOUT = 超過預估時間還沒到點（被擋住，或速度 / 加速度設太低）
+            if (runner.endedBySegmentTimeout()) {
+                result = "SEGMENT_TIMEOUT";
+            } else {
+                result = runner.endedByTimeout() ? "END_TIMEOUT" : "OK";
+            }
             timeSec = elapsedSec;
             finalDistMeters = runner.getDistanceErrorMeters();
             finalHeadingRad = runner.getHeadingErrorRad();

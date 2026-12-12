@@ -15,6 +15,8 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
  *     朝向 = 共用規則 A，目標 = 這段終點車頭角度（整段慢慢轉過去）
  *   剩餘 < curveHandoffMeters → 交給內部 DriveToPose 停穩：
  *     setTarget(終點, 速度上限, keepHeadingController = true) + 上次速度沿用 → 速度與角速度連續
+ *   段逾時（被擋住保護）：整段（含交接後）從第一圈開始計時，
+ *     逾時時間用曲線長與要轉的角度估計（DriveToPoseController.estimateTimeoutSec），超過就算到點
  *
  * 單位：位置 m、角度 rad、速度 m/s、時間 s。
  *
@@ -47,6 +49,10 @@ public final class CurveFollower {
     private double crossTrackErrorMeters = 0.0;  // 有號偏離：車子在曲線左邊為正，單位 m
     private boolean handedOff = false;
     private boolean headingStartPending = false;
+
+    // 1-4 段逾時（被擋住保護，整段含交接後）
+    private double segmentTimeoutSec = Double.POSITIVE_INFINITY; // 單位 s（第一圈估計）
+    private double segmentSec = 0.0;                             // 這段已經跑了多久，單位 s
 
     // =====================================================================
     // 2. 建構子
@@ -91,6 +97,8 @@ public final class CurveFollower {
         crossTrackErrorMeters = 0.0;
         handedOff = false;
         headingStartPending = true;
+        segmentTimeoutSec = Double.POSITIVE_INFINITY;
+        segmentSec = 0.0;
     }
 
     // =====================================================================
@@ -108,6 +116,9 @@ public final class CurveFollower {
         }
         double dtClampedSec = AutoMath.clampDtSec(dtSec);
 
+        // 4-0 段逾時計時（交接前後都算；用 clamp 後的 dt，逾時只會延後，不會提早）
+        segmentSec += dtClampedSec;
+
         // 4-1 已交接：整段交給 DriveToPose
         if (handedOff) {
             return driveToPose.calculate(currentPose, dtClampedSec);
@@ -122,6 +133,9 @@ public final class CurveFollower {
         if (headingStartPending) {
             headingController.start(headingRad, endHeadingRad);
             headingStartPending = false;
+            // 4-2-1 段逾時：用曲線長與要轉的角度估計
+            segmentTimeoutSec = DriveToPoseController.estimateTimeoutSec(curve.getLengthMeters(),
+                    AutoMath.angleWrapRad(endHeadingRad - headingRad), maxSpeedMps, gains);
         }
 
         // 4-3 進度與剩餘距離（只往前找）
@@ -171,9 +185,24 @@ public final class CurveFollower {
     // 5. 到點判定 / 讀取狀態
     // =====================================================================
 
-    /** 已交接給 DriveToPose，而且 DriveToPose 到點（停滿 settleTimeSec 或尾端逾時） */
+    /** 已交接給 DriveToPose 而且 DriveToPose 到點（停滿 settleTimeSec 或尾端逾時），或整段逾時 */
     public boolean atTarget() {
-        return handedOff && driveToPose.atTarget();
+        return (handedOff && driveToPose.atTarget()) || isSegmentTimedOut();
+    }
+
+    /** true = 段逾時：從這段第一圈算起超過 getSegmentTimeoutSec()（多半是被擋住） */
+    public boolean isSegmentTimedOut() {
+        return curve != null && segmentSec >= segmentTimeoutSec;
+    }
+
+    /** 這段已經跑了多久，單位 s */
+    public double getSegmentSec() {
+        return segmentSec;
+    }
+
+    /** 這段的逾時時間，單位 s（還沒估計時為無限大） */
+    public double getSegmentTimeoutSec() {
+        return segmentTimeoutSec;
     }
 
     public boolean isHandedOff() {

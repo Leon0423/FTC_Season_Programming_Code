@@ -597,6 +597,14 @@ public class SwerveModule {
         return map;
     }
 
+    /**
+     * 輪向誤差 (rad，-π ~ π)：上一次目標輪向（optimize 後）− 目前輪向
+     * * 停止中（速度太小呼叫 stop()）目標不會更新，回傳的是最後一次行走時的誤差
+     */
+    public double getAngleErrorRad() {
+        return angleWrap(lastState.angle.getRadians() - getTurningPosition());
+    }
+
     /** 取代 SmartDashboard：在 OpMode 的 loop 裡呼叫，再 telemetry.update() */
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Swerve[" + name + "] state", lastState.toString());

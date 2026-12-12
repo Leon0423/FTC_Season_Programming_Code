@@ -74,11 +74,12 @@
   <h1>SWERVE SIM</h1>
   <div class="seg"><button id="mTele">TeleOp</button><button id="mAuto">AUTO</button></div>
   <span id="mode" class="pill">—</span>
+  <span id="hh" class="pill">Heading hold —</span>
   <span id="batt" class="pill">電池 —</span>
   <span id="faultCount" class="pill">故障：0</span>
   <button id="reset">⟲ 重設位置</button>
   <span class="sp"></span>
-  <span class="help"><kbd>WASD</kbd> 平移 <kbd>Q</kbd><kbd>E</kbd> 旋轉 <kbd>Space</kbd> 重設視角 <kbd>F</kbd> 切模式</span>
+  <span class="help"><kbd>WASD</kbd> 平移 <kbd>Q</kbd><kbd>E</kbd> 旋轉 <kbd>Space</kbd> 重設視角 <kbd>F</kbd> 切模式 <kbd>H</kbd> Heading hold（搖桿 B）</span>
   <span id="pad" class="pill">搖桿：未偵測</span>
   <span id="srv" class="pill">模擬器：未連線</span>
 </header>
@@ -175,7 +176,7 @@ const GLOBAL_FAULTS = [
   { k: 'gyroDrift',    label: '陀螺儀漂移 (deg/s)', type: 'num', def: 0, step: 1 },
   { k: 'swap',         label: '硬體名稱對調', type: 'sel', opts: ['無', 'FL ↔ FR', 'FL ↔ BL', 'FL ↔ BR', 'FR ↔ BR'] },
   { k: 'loopMs',       label: 'OpMode 一圈時間 (ms)', type: 'num', def: 15, step: 5 },
-  { k: 'servoSpeed',   label: '伺服最高轉速 (rad/s，power 1.0 時)', type: 'num', def: 8, step: 1 },
+  { k: 'servoSpeed',   label: '伺服最高轉速 (rad/s，power 1.0 時；Axon MAX MK2：5V 7.66 / 6V 8.7 / 7.4V 10.5)', type: 'num', def: 7.66, step: 0.5 },
   { k: 'batteryVolts', label: '電池電壓 (V)（低電量：可達速度變低，方向不可歪）', type: 'num', def: 12, step: 0.5 },
   { k: 'pinpointDropout', label: 'Pinpoint 掉線（AUTO 應在 N 圈內停止）', type: 'bool' },
 ];
@@ -328,13 +329,14 @@ function readInput() {
     padEl.textContent = '搖桿：' + gp.id.slice(0, 40);
     padEl.className = 'pill ok';
     return { lx: gp.axes[0] || 0, ly: gp.axes[1] || 0, rx: gp.axes[2] || 0,
-             a: !!(gp.buttons[0] && gp.buttons[0].pressed), lb: !!(gp.buttons[4] && gp.buttons[4].pressed) };
+             a: !!(gp.buttons[0] && gp.buttons[0].pressed), lb: !!(gp.buttons[4] && gp.buttons[4].pressed),
+             b: !!(gp.buttons[1] && gp.buttons[1].pressed) };
   }
   padEl.textContent = '搖桿：未偵測（請按任一鍵喚醒，或用鍵盤）';
   padEl.className = 'pill bad';
   const k = c => keys.has(c) ? 1 : 0;
   return { lx: k('KeyD') - k('KeyA'), ly: k('KeyS') - k('KeyW'), rx: k('KeyE') - k('KeyQ'),
-           a: keys.has('Space'), lb: keys.has('KeyF') };
+           a: keys.has('Space'), lb: keys.has('KeyF'), b: keys.has('KeyH') };
 }
 
 // =====================================================================
@@ -348,7 +350,7 @@ async function tick() {
     busy = true;
     try {
       const r = await fetch('/input', { method: 'POST',
-        body: [i.lx, i.ly, i.rx, i.a ? 1 : 0, i.lb ? 1 : 0].join(',') });
+        body: [i.lx, i.ly, i.rx, i.a ? 1 : 0, i.lb ? 1 : 0, i.b ? 1 : 0].join(',') });
       stateRef = await r.json();
       await pullVt();
       setPill('srv', '模擬器：已連線', true);
@@ -378,6 +380,11 @@ function render(s) {
   if (au.mode) { mode.textContent = 'AUTO：' + au.state; mode.className = 'pill ' + AUTO_STATE_CLS[au.state]; }
   else { mode.textContent = s.fieldRelative ? 'FIELD-centric' : 'ROBOT-centric'; mode.className = 'pill ' + (s.fieldRelative ? 'ok' : ''); }
   const st = s.stage, c = s.consts;
+  // Heading hold 狀態（對應 Swerve_TeleOp telemetry 的 Heading Hold 欄）
+  const hh = s.hh, hhEl = document.getElementById('hh');
+  hhEl.textContent = !hh.enabled ? 'Heading hold OFF'
+    : hh.holding ? `Heading hold 鎖定 ${d(hh.targetDeg)}（誤差 ${d(hh.errDeg)}）` : 'Heading hold 等待（旋轉中）';
+  hhEl.className = 'pill ' + (!hh.enabled ? '' : hh.holding ? 'ok' : 'warn');
   const batt = document.getElementById('batt');
   batt.textContent = `電池 ${(+s.global.batteryVolts).toFixed(1)} V｜補償${c.voltComp ? '開' : '關'}｜可達 ${f(st.achievable)} m/s`;
   batt.className = 'pill ' + (s.global.batteryVolts < 11.5 ? 'warn' : '');
@@ -406,6 +413,7 @@ function render(s) {
       row(`死區 (${c.deadband})`, f(st.dbX), f(st.dbY), f(st.dbT)) +
       row('加速度限制（平移 2D 向量 / 旋轉）', f(st.slX), f(st.slY), f(st.slT)) +
       row('× 速度上限', f(st.vx) + ' m/s', f(st.vy) + ' m/s', f(st.omega) + ' rad/s') +
+      row(`Heading hold（${s.hh.enabled ? (s.hh.holding ? '鎖定 kP ' + (+s.hh.kP).toFixed(2) : '等待') : 'OFF'}）`, '', '', f(s.hh.omega) + ' rad/s') +
       (s.fieldRelative ? row(`轉 +駕駛視角 ${d(c.driverForwardDeg)} → drive()`, f(st.fx) + ' m/s', f(st.fy) + ' m/s', f(st.fomega) + ' rad/s') : '') +
       fieldRow(s.fieldRelative ? `field → robot（朝向 ${d(s.robot.odomDeg)} + ω·dt/2）` : 'robot 座標（不轉換）') + tail;
   }
@@ -614,6 +622,7 @@ function syncAuto(s) {
       : na);
     h += row('settle 計時', `${(+a.settleSec).toFixed(2)} / ${(+g.settleTimeSec).toFixed(2)} s`);
     h += row('尾端逾時計時', `${(+a.endSec).toFixed(2)} / ${(+g.pathEndTimeoutSec).toFixed(2)} s${a.endTimedOut ? '（已逾時）' : ''}`);
+    h += row('段逾時計時', `${(+a.segTimerSec).toFixed(1)} / ${a.segTimeoutSec == null ? '∞' : (+a.segTimeoutSec).toFixed(1)} s${a.segTimedOut ? '<span class="bad">（段逾時，被擋住？）</span>' : ''}`);
   }
   h += row('Pinpoint（規則 C）', `<span class="${a.pinReady ? 'ok' : 'bad'}">${a.pinStatus}</span>｜連續異常 ${a.wdBad} / ${a.wdSamples} 圈｜${a.wdFaulted ? '<span class="bad">已判定掉線</span>' : '正常'}`);
   h += row('動作 / 時間', `已做 ${a.actionsRun} 次動作｜總 ${(+a.elapsed).toFixed(1)} s｜這段 ${(+a.segElapsed).toFixed(1)} s`);

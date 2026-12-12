@@ -71,6 +71,7 @@ import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
  *   5-1 工具方法
  *   6. SlewRateLimiter（[原自寫]，已改用 SolversLib 版本）
  *   7. Heading hold（放開旋轉搖桿後鎖住車頭方向）
+ *   7-1 Heading hold 調參介面（PidfLiveTuner 用）
  */
 public class SwerveJoystickCmd extends CommandBase {
 
@@ -101,6 +102,9 @@ public class SwerveJoystickCmd extends CommandBase {
     // [原版] x、y 各自限制：斜向起步 / 煞車時方向會變，輪子邊加減速邊轉向
     // private SlewRateLimiter xLimiter, yLimiter;
 
+    // 2-0-1 起步對齊門檻（deg → rad 只在這裡換算一次，見 Constants OIConstants 5-5）
+    private static final double kDriveAlignToleranceRad = Math.toRadians(OIConstants.kDriveAlignToleranceDeg);
+
     // 2-0 loop 計時：給平移限制器的 dt，也給 drive() 做邊轉邊走補償
     private final ElapsedTime loopTimer = new ElapsedTime();
 
@@ -109,12 +113,14 @@ public class SwerveJoystickCmd extends CommandBase {
     private double turnSpeedPercent = OIConstants.kTurnSpeedStartPercent;   // 旋轉
 
     // 2-2 Heading hold 狀態
-    // * deg → rad 只在這裡換算一次
-    private static final double kHeadingHoldToleranceRad = Math.toRadians(OIConstants.kHeadingHoldToleranceDeg);
+    // * 調參值放在 HeadingHoldGains（deg → rad 只在 HeadingHoldGains.defaults() 換算一次）
+    // * TeleOp 用 OIConstants 的預設值；PidfLiveTuner 會傳自己的一份，執行中修改
+    private final HeadingHoldGains holdGains;
     private boolean headingHoldEnabled = OIConstants.kHeadingHoldEnabledDefault; // B 鍵切換
     private boolean holdingHeading = false;    // true = 目前正在鎖方向
     private double holdTargetRad = 0.0;        // 單位 rad：要鎖住的車頭方向
     private final ElapsedTime releaseTimer = new ElapsedTime(); // 放開旋轉搖桿（且限制器歸零）後經過的時間
+    private double lastTurnOutputRadPerSec = 0.0;  // 單位 rad/s：上一圈送給底盤的旋轉速度（調參記錄用）
 
     // =====================================================================
     // 3. SwerveJoystickCmd 建構子
@@ -130,6 +136,19 @@ public class SwerveJoystickCmd extends CommandBase {
                              Supplier<Double> xSpdFunction, Supplier<Double> ySpdFunction,
                              Supplier<Double> turningSpdFunction,
                              Supplier<Boolean> fieldOrientedFunction) {
+        this(swerveSubsystem, xSpdFunction, ySpdFunction, turningSpdFunction, fieldOrientedFunction,
+                HeadingHoldGains.defaults());
+    }
+
+    /**
+     * 指定 heading hold 調參值（PidfLiveTuner 用，執行中改 holdGains 下一圈就生效）
+     */
+    public SwerveJoystickCmd(SwerveSubsystem swerveSubsystem,
+                             Supplier<Double> xSpdFunction, Supplier<Double> ySpdFunction,
+                             Supplier<Double> turningSpdFunction,
+                             Supplier<Boolean> fieldOrientedFunction,
+                             HeadingHoldGains holdGains) {
+        this.holdGains = holdGains;
         this.swerveSubsystem = swerveSubsystem;
         this.xSpdFunction = xSpdFunction;
         this.ySpdFunction = ySpdFunction;
@@ -191,7 +210,11 @@ public class SwerveJoystickCmd extends CommandBase {
         // * 平移用 2D 向量限制：斜向起步 / 煞車都沿直線，輪子不用中途轉向
         double driveScale = driveSpeedPercent / 100.0;
         double turnScale = turnSpeedPercent / 100.0;
-        translationLimiter.calculate(xSpeed, ySpeed, dtSec);
+        // * 起步對齊：輪子還沒轉到位（任一顆誤差 > 門檻）時速度不再變大，避免邊轉邊推走成圓弧
+        // * OIConstants.kDriveAlignEnabled = false 時不檢查，跟原本行為完全相同
+        boolean wheelsMisaligned = OIConstants.kDriveAlignEnabled
+                && swerveSubsystem.getMaxModuleAngleErrorRad() > kDriveAlignToleranceRad;
+        translationLimiter.calculate(xSpeed, ySpeed, dtSec, wheelsMisaligned);
         xSpeed = translationLimiter.getX() * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
         ySpeed = translationLimiter.getY() * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
         // [原版] xSpeed = xLimiter.calculate(xSpeed) * ...；ySpeed = yLimiter.calculate(ySpeed) * ...
@@ -200,6 +223,7 @@ public class SwerveJoystickCmd extends CommandBase {
 
         // 4-4 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向
         turningSpeed = applyHeadingHold(turningSpeed, rawTurningIsZero);
+        lastTurnOutputRadPerSec = turningSpeed;
 
         // 4-5 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標（robot-centric 不轉）
         // * 例：駕駛視角 90° 時，搖桿往前 (1, 0) → 場地 +y (0, 1)
@@ -372,17 +396,54 @@ public class SwerveJoystickCmd extends CommandBase {
         if (!holdingHeading) {
             holdTargetRad = headingRad;
             if (turningSpeedRadPerSec != 0.0) releaseTimer.reset(); // 限制器還在減速
-            if (releaseTimer.seconds() < OIConstants.kHeadingHoldDelaySec) return turningSpeedRadPerSec;
+            if (releaseTimer.seconds() < holdGains.delaySec) return turningSpeedRadPerSec;
             holdingHeading = true;
         }
 
         // 7-3 鎖住：P 控制（誤差 > 0 代表要逆時針轉，omega 也是逆時針為正）
         double errorRad = SwerveModule.angleWrap(holdTargetRad - headingRad);
         // * 誤差很小就不修正：避免車子停著時輪子一直被轉到旋轉方向、來回抖
-        if (Math.abs(errorRad) < kHeadingHoldToleranceRad) return 0.0;
+        if (Math.abs(errorRad) < holdGains.toleranceRad) return 0.0;
 
-        double maxOmega = OIConstants.kHeadingHoldMaxAngularSpeedRadiansPerSecond;
-        double omegaRadPerSec = OIConstants.kHeadingHoldP * errorRad;
+        double maxOmega = holdGains.maxOmegaRadPerSec;
+        double omegaRadPerSec = holdGains.kP * errorRad;
         return Math.max(-maxOmega, Math.min(maxOmega, omegaRadPerSec));
+    }
+
+    // =====================================================================
+    // 7-1 Heading hold 調參介面（PidfLiveTuner 用，TeleOp 不需要）
+    // =====================================================================
+
+    /** 直接開 / 關 heading hold（不像 toggle 會反轉） */
+    public void setHeadingHoldEnabled(boolean enabled) {
+        headingHoldEnabled = enabled;
+        resetHeadingHold();
+    }
+
+    /**
+     * 立刻鎖住指定方向（跳過放開搖桿後的等待），用來做「目標步階」測試。
+     * ! 旋轉搖桿要在死區內，否則下一圈 7-1 會把鎖定取消。
+     *
+     * @param targetRad 要鎖住的車頭方向，單位 rad
+     */
+    public void holdHeadingAt(double targetRad) {
+        headingHoldEnabled = true;
+        holdingHeading = true;
+        holdTargetRad = SwerveModule.angleWrap(targetRad);
+    }
+
+    /** 這份 command 正在用的調參值（回傳同一個物件，改了下一圈生效） */
+    public HeadingHoldGains getHeadingHoldGains() {
+        return holdGains;
+    }
+
+    /** 鎖住的目標方向（rad） */
+    public double getHeadingHoldTargetRad() {
+        return holdTargetRad;
+    }
+
+    /** 上一圈送給底盤的旋轉速度（rad/s），含 heading hold 修正 */
+    public double getLastTurnOutputRadPerSec() {
+        return lastTurnOutputRadPerSec;
     }
 }

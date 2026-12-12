@@ -10,10 +10,15 @@ package org.firstinspires.ftc.teamcode.Swerve;
  *
  *   不依賴 FTC SDK（dt 由呼叫端傳入），SwerveJoystickCmd 和 DesktopSim 共用。
  *
+ *   起步對齊（holdMagnitude = true，見 3-4）：
+ *     輪子還沒轉到新方向時，速度向量的長度不再變大（方向照常跟搖桿）
+ *     * 停車後換 90° 方向起步：輪子轉到位前只用很小的速度「瞄準」，對準後才開始加速
+ *     * 不這樣做的話，限制器照樣加速，輪子邊轉邊推，前半段會往舊方向推 → 路線變圓弧
+ *
  * 檔案分區：
  *   1. 欄位
  *   2. 建構子
- *   3. 計算 / 重設
+ *   3. 計算 / 重設（含起步對齊）
  *   4. 取值
  *   5. 工具方法（搖桿向量長度限制在 1）
  */
@@ -46,6 +51,32 @@ public class VectorSlewRateLimiter {
      * @param dtSec 單位 s：距離上次呼叫的時間（≤ 0 時輸出不變）
      */
     public void calculate(double targetX, double targetY, double dtSec) {
+        calculate(targetX, targetY, dtSec, false);
+    }
+
+    /**
+     * 同上，多一個「起步對齊」選項
+     *
+     * @param holdMagnitude true = 輪子還沒對準：向量長度不可超過 max(上一圈長度, 一步)
+     *                      （至少留一步，從 0 起步時輪子才收得到新方向，不會卡死在 0）
+     */
+    public void calculate(double targetX, double targetY, double dtSec, boolean holdMagnitude) {
+        double prevMag = Math.hypot(x, y);
+        step(targetX, targetY, dtSec);
+
+        // 3-4 起步對齊：只限制長度變大，變小（煞車）照常
+        if (holdMagnitude) {
+            double maxMag = Math.max(prevMag, rateUnitsPerSec * Math.max(0.0, dtSec));
+            double mag = Math.hypot(x, y);
+            if (mag > maxMag) {
+                x *= maxMag / mag;
+                y *= maxMag / mag;
+            }
+        }
+    }
+
+    /** 3-0 一般的向量限制（不含起步對齊） */
+    private void step(double targetX, double targetY, double dtSec) {
         // 3-1 這一圈允許的最大變化量
         double maxStep = rateUnitsPerSec * Math.max(0.0, dtSec);
 

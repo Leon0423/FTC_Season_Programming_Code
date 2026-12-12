@@ -51,6 +51,34 @@ DEFAULT_CONFIG = {
         "retestEvery": 5,          # 每幾輪重測一次目前最佳
         "acceptMarginPct": 3.0,    # 新組合要比目前最佳好這麼多 % 才接受
         "ruleProbability": 0.5,    # 探索時採用規則建議的機率
+        # 收斂判定：每顆沒鎖定的 pod 步長 σ 都 ≤ convergeSigma，且至少跑了 convergeMinRounds 輪
+        # * 收斂（或輪數用完）後，若 heading.enabled 就自動接著調 heading hold
+        "convergeSigma": 0.08,
+        "convergeMinRounds": 60,
+    },
+    # Heading hold（TeleOp 放開旋轉搖桿後鎖車頭）的 P 自動調參，在 PIDF 之後跑
+    # ! 驅動馬達會出力、整台車原地轉：車子要放在地上
+    "heading": {
+        "enabled": True,
+        "rounds": 40,
+        "kPBounds": [0.5, 10.0],       # 單位 (rad/s) / rad
+        "initialSigma": 0.35,
+        "retestEvery": 4,
+        "acceptMarginPct": 3.0,
+        "ruleProbability": 0.4,
+        "settleSec": 0.8,              # 開始前先鎖住目前方向的時間（不計分）
+        "stepsDeg": [10, 20, 30, 45, 60, 90],   # A：目標步階大小，每輪每個各一次，方向正負交替
+        "holdSec": 1.6,                # A：每個步階觀察多久
+        "releases": 2,                 # B：每輪幾次「假搖桿轉一段後放開」
+        "releaseStick": 0.6,           # B：搖桿推多少 (0.1 ~ 1)
+        "releaseTurnSec": 0.6,         # B：推多久
+        "releaseHoldSec": 1.8,         # B：放開後觀察多久
+        "releaseWeight": 0.5,          # 總分 = 步階平均分數 + releaseWeight × 放開平均分數
+        "settleBandDeg": 2.0,          # 到位範圍
+        "weights": {
+            "settleSec": 1.0, "overshootPct": 0.01, "sseDeg": 0.15,
+            "oscCount": 0.05, "chatterHz": 0.01, "unsettled": 0.5, "driftDeg": 0.05,
+        },
     },
     "pods": {p: {"lock": False} for p in PODS},
     "weights": {   # 每個步階的分數 = Σ 權重 × 指標
@@ -103,6 +131,31 @@ def validate_config(cfg):
     need(all(float(v) >= 0 for v in cfg["weights"].values()), "權重不能是負的")
     need(0 <= float(cfg["safety"]["minVoltage"]) <= 14, "最低電壓要在 0 ~ 14 V")
     need(0.5 <= float(cfg["analysis"]["settleBandDeg"]) <= 10, "到位範圍要在 0.5 ~ 10°")
+    need(0.01 <= float(tune["convergeSigma"]) <= 1.0, "收斂步長要在 0.01 ~ 1")
+    need(0 <= int(tune["convergeMinRounds"]) <= 5000, "收斂最少輪數要在 0 ~ 5000")
+
+    h = cfg["heading"]
+    lo, hi = (float(x) for x in h["kPBounds"])
+    need(0 < lo <= hi <= 20, "heading kP 範圍要 0 < 下限 ≤ 上限 ≤ 20")
+    need(1 <= int(h["rounds"]) <= 1000, "heading 輪數要在 1 ~ 1000")
+    need(0.01 <= float(h["initialSigma"]) <= 1.5, "heading 起始步長要在 0.01 ~ 1.5")
+    need(2 <= int(h["retestEvery"]) <= 50, "heading 重測間隔要在 2 ~ 50")
+    need(0 <= float(h["acceptMarginPct"]) <= 50, "heading 接受門檻要在 0 ~ 50%")
+    need(0 <= float(h["ruleProbability"]) <= 1, "heading 規則機率要在 0 ~ 1")
+    steps = [float(a) for a in h["stepsDeg"]]
+    need(steps and all(1 <= a <= 120 for a in steps), "heading 步階每個值要在 1 ~ 120°")
+    need(0.3 <= float(h["holdSec"]) <= 5, "heading 每步時間要在 0.3 ~ 5 秒")
+    need(0 <= int(h["releases"]) <= 10, "heading 放開次數要在 0 ~ 10")
+    need(0.1 <= float(h["releaseStick"]) <= 1, "heading 搖桿量要在 0.1 ~ 1")
+    need(0.1 <= float(h["releaseTurnSec"]) <= 3, "heading 推搖桿時間要在 0.1 ~ 3 秒")
+    need(0.3 <= float(h["releaseHoldSec"]) <= 5, "heading 放開後觀察時間要在 0.3 ~ 5 秒")
+    need(0 <= float(h["settleSec"]) <= 5, "heading 準備時間要在 0 ~ 5 秒")
+    need(float(h["releaseWeight"]) >= 0, "heading 放開權重不能是負的")
+    need(0.5 <= float(h["settleBandDeg"]) <= 10, "heading 到位範圍要在 0.5 ~ 10°")
+    need(all(float(v) >= 0 for v in h["weights"].values()), "heading 權重不能是負的")
+    total = (float(h["settleSec"]) + len(steps) * float(h["holdSec"])
+             + int(h["releases"]) * (float(h["releaseTurnSec"]) + float(h["releaseHoldSec"])))
+    need(total <= 55, f"heading 單輪總時間 {total:.0f} 秒，不能超過 55 秒")
     return cfg
 
 
@@ -155,6 +208,21 @@ class Robot:
         """開始測試並等到完成，回傳完整取樣資料"""
         resp = http_json(self.base + "/api/trial", {
             "stepsDeg": steps_deg, "holdSec": hold_sec, "settleSec": settle_sec, "startDeg": start_deg})
+        return self._wait_result(resp, on_progress, should_abort)
+
+    def set_heading_gains(self, gains):
+        """改 heading hold 調參值（kP / maxOmegaDegPerSec / toleranceDeg / delaySec，沒給的不改）"""
+        resp = http_json(self.base + "/api/heading/gains", gains)
+        if not resp.get("ok"):
+            raise RobotError("設定 heading hold 失敗：" + str(resp.get("error")))
+
+    def run_heading_trial(self, events, settle_sec, on_progress=None, should_abort=None):
+        """開始 heading hold 測試並等到完成（事件格式見 PidfLiveTuner 檔頭）"""
+        resp = http_json(self.base + "/api/heading/trial", {"events": events, "settleSec": settle_sec})
+        return self._wait_result(resp, on_progress, should_abort)
+
+    def _wait_result(self, resp, on_progress, should_abort):
+        """等機器跑完測試，回傳結果"""
         if not resp.get("ok"):
             raise RobotError("機器拒絕開始測試：" + str(resp.get("error")))
         trial_id, total = resp["trialId"], resp.get("totalSec", 0)

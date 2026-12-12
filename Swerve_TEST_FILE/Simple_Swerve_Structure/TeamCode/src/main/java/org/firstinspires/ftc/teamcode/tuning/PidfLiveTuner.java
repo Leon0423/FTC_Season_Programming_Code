@@ -7,7 +7,10 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
+import org.firstinspires.ftc.teamcode.Swerve.HeadingHoldGains;
+import org.firstinspires.ftc.teamcode.Swerve.SwerveJoystickCmd;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
+import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.Swerve.config.PidfGains;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,8 +39,19 @@ import java.util.concurrent.atomic.AtomicInteger;
  *     POST /api/hold                    {"targetDeg":x}  四顆 pod 持續追這個角度
  *     POST /api/stop                    停止（中斷測試）
  *
+ *   Heading hold 測試（TeleOp 放開旋轉搖桿後鎖車頭的 P 控制，跑的是 SwerveJoystickCmd 本身）：
+ *     GET  /api/heading/gains           目前 heading hold 調參值
+ *     POST /api/heading/gains           {"kP":3, "maxOmegaDegPerSec":180, "toleranceDeg":1.5, "delaySec":0.15}（沒給的不改）
+ *     POST /api/heading/trial           {"settleSec":0.8, "events":[
+ *                                          {"type":"step", "deltaDeg":30, "holdSec":1.5},
+ *                                          {"type":"release", "stick":0.6, "turnSec":0.6, "holdSec":1.8}]}
+ *                                        → {"trialId":n}，結果一樣用 GET /api/trial/result?id=n 取
+ *       step    ：鎖住目標直接改 deltaDeg（等同車子被撞歪），看 P 拉回來的過程
+ *       release ：假旋轉搖桿推 stick（-1 ~ 1，逆時針為正）turnSec 秒後放開，看放開後鎖方向的過程
+ *
  * ! 四顆 pod 的轉向會真的轉動，測試前確認輪子附近沒有手和線。
- * ! 調好的值不會自動寫回 Constants，要手動抄到 DriveConstants 2-7。
+ * ! Heading hold 測試會讓驅動馬達出力、整台車原地轉：車子要放在地上，周圍淨空。
+ * ! 調好的值不會自動寫回 Constants：PIDF 抄到 DriveConstants 2-7，heading hold 抄到 OIConstants 5-4。
  *
  * 檔案分區：
  *   1. 常數
@@ -49,7 +63,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   7. HTTP 請求處理（HTTP 執行緒）
  *   8. 狀態 JSON / Telemetry
  *   9. 工具方法
- *  10. 內部類別：Trial、Mode
+ *  10. 內部類別：Trial、HeadingTrial、HeadingEvent、Mode
+ *
+ *   Heading hold 測試的程式放在：6-4 ~ 6-6（主迴圈）、7-5 ~ 7-6（HTTP）
  */
 @TeleOp(name = "Swerve_PIDF_LiveTuner", group = "Swerve")
 public class PidfLiveTuner extends LinearOpMode {
@@ -66,11 +82,23 @@ public class PidfLiveTuner extends LinearOpMode {
     private static final double kMaxGainPID = 20.0;            // P / I / D 上限（防呆）
     private static final double kMaxGainF = 1.0;               // F 上限 (power)
 
+    // 1-1 Heading hold 測試防呆
+    private static final double kMaxHeadingStepDeg = 120.0;    // 單位 deg：單一步階最大角度
+    private static final double kMaxHeadingRunawayDeg = 720.0; // 單位 deg：相對起點轉超過這個角度就中止（失控保護）
+    private static final int kMaxHeadingEvents = 30;
+    private static final double[] kRangeHeadingKP = {0.0, 20.0};            // 單位 (rad/s) / rad
+    private static final double[] kRangeHeadingMaxOmegaDeg = {10.0, 720.0}; // 單位 deg/s
+    private static final double[] kRangeHeadingToleranceDeg = {0.0, 10.0};  // 單位 deg
+    private static final double[] kRangeHeadingDelaySec = {0.0, 1.0};       // 單位 s
+
     // =====================================================================
     // 2. 欄位：硬體
     // =====================================================================
 
     private final SwerveModule[] modules = new SwerveModule[4];   // 順序 FL, FR, BL, BR
+    // * 模組由 SwerveSubsystem 建立：PIDF 測試和 heading hold 測試用同一組模組，調好的 PIDF 直接沿用
+    private SwerveSubsystem swerve;
+    private SwerveJoystickCmd joystickCmd;
     private final String[] podNames = new String[4];
     private List<LynxModule> hubs;
     private VoltageSensor voltageSensor;
@@ -87,6 +115,11 @@ public class PidfLiveTuner extends LinearOpMode {
     private final ElapsedTime stateTimer = new ElapsedTime();
     private final ElapsedTime telemetryTimer = new ElapsedTime();
 
+    // 3-1 Heading hold 測試
+    private final HeadingHoldGains holdGains = HeadingHoldGains.defaults();  // 只在主迴圈改
+    private HeadingTrial activeHeadingTrial = null;
+    private double fakeTurnStick = 0.0;      // 假旋轉搖桿 (-1 ~ 1，逆時針為正)，SwerveJoystickCmd 讀它
+
     // =====================================================================
     // 4. 欄位：跨執行緒（HTTP ↔ 主迴圈）
     // =====================================================================
@@ -102,6 +135,8 @@ public class PidfLiveTuner extends LinearOpMode {
     private volatile int runningTrialId = 0;
     private volatile double runningTrialProgress = 0.0;
     private volatile String serverError = null;
+    private volatile boolean gyroAvailable = false;     // 沒有陀螺儀就不能測 heading hold
+    private volatile String holdGainsJson = "{}";       // 給 GET /api/heading/gains
 
     // =====================================================================
     // 5. 主流程
@@ -109,19 +144,30 @@ public class PidfLiveTuner extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        // 5-1 Bulk read 改手動：每個 loop 清一次快取，同一個 loop 內重複讀不會再觸發讀取
+        // 5-1 建立底盤，四顆模組從底盤取（PIDF 初始值 = Constants）
+        // ! SwerveSubsystem 建構子會用掉 PoseStorage 的 Auto 結束位置（調參 OpMode 不需要）
+        swerve = new SwerveSubsystem(hardwareMap);
+        for (int i = 0; i < 4; i++) {
+            modules[i] = swerve.getModule(i);
+            podNames[i] = modules[i].getName();
+        }
+        gyroAvailable = swerve.getGyroType() != SwerveSubsystem.GyroType.NONE;
+
+        // 5-1-1 Heading hold 測試跟 TeleOp 走同一條路：SwerveJoystickCmd + TeleOp 的電壓補償設定
+        // * 平移固定 0、robot-centric，只有旋轉搖桿由測試控制
+        swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
+        joystickCmd = new SwerveJoystickCmd(swerve,
+                () -> 0.0, () -> 0.0, () -> fakeTurnStick, () -> false, holdGains);
+        holdGainsJson = holdGains.toJson();
+
+        // 5-2 Bulk read 改手動：每個 loop 清一次快取，同一個 loop 內重複讀不會再觸發讀取
+        // ! 要放在 SwerveSubsystem 建構之後：它的建構子會把 bulk read 設成 AUTO
         hubs = hardwareMap.getAll(LynxModule.class);
         for (LynxModule hub : hubs) {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
         }
         voltageSensor = hardwareMap.voltageSensor.iterator().hasNext()
                 ? hardwareMap.voltageSensor.iterator().next() : null;
-
-        // 5-2 建立四顆模組（PIDF 初始值 = Constants）
-        for (int i = 0; i < 4; i++) {
-            modules[i] = new SwerveModule(hardwareMap, DriveConstants.kAllPods[i]);
-            podNames[i] = modules[i].getName();
-        }
 
         // 5-3 啟動 HTTP 伺服器
         TunerHttpServer server = new TunerHttpServer(kHttpPort, this::handleRequest);
@@ -173,6 +219,10 @@ public class PidfLiveTuner extends LinearOpMode {
 
             case TRIAL:
                 runTrialStep();
+                break;
+
+            case HEADING_TRIAL:
+                runHeadingTrialStep();
                 break;
 
             default:
@@ -234,6 +284,116 @@ public class PidfLiveTuner extends LinearOpMode {
             activeTrial = null;
             runningTrialId = 0;
         }
+        if (activeHeadingTrial != null) {
+            abortedTrialId = activeHeadingTrial.id;
+            activeHeadingTrial = null;
+            runningTrialId = 0;
+            fakeTurnStick = 0.0;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 6-4 Heading hold 測試：開始
+    // ---------------------------------------------------------------------
+
+    private void startHeadingTrial(HeadingTrial trial) {
+        // 6-4-1 這一圈的編碼器 / 陀螺儀還沒經過 swerve.periodic()，先讀一次
+        swerve.periodic();
+
+        // 6-4-2 重設搖桿駕駛（限制器歸零），heading hold 打開並鎖在目前方向
+        fakeTurnStick = 0.0;
+        joystickCmd.initialize();
+        joystickCmd.setHeadingHoldEnabled(true);
+        joystickCmd.holdHeadingAt(swerve.getHeading());
+
+        trial.gains = holdGains.copy();
+        trial.voltageStart = readVoltage();
+        trial.lastHeadingRad = swerve.getHeading();
+        trial.timer.reset();
+        activeHeadingTrial = trial;
+        runningTrialId = trial.id;
+        runningTrialProgress = 0.0;
+        setMode(Mode.HEADING_TRIAL);
+    }
+
+    // ---------------------------------------------------------------------
+    // 6-5 Heading hold 測試：每一圈
+    // ---------------------------------------------------------------------
+
+    private void runHeadingTrialStep() {
+        HeadingTrial trial = activeHeadingTrial;
+        double t = trial.timer.seconds();
+
+        // 6-5-1 朝向展開成「相對起點、不包角」的連續值，轉超過 180° 也不會跳
+        double headingRad = swerve.getHeading();
+        trial.unwrappedRad += SwerveModule.angleWrap(headingRad - trial.lastHeadingRad);
+        trial.lastHeadingRad = headingRad;
+
+        // 6-5-2 結束 / 安全檢查
+        if (t >= trial.totalSec()) {
+            finishHeadingTrial(trial, null);
+            return;
+        }
+        // ! 編碼器故障時 setModuleStates() 已經四顆全停，測試資料也沒意義，直接結束
+        if (!swerve.allEncodersHealthy()) {
+            finishHeadingTrial(trial, "encoder fault");
+            return;
+        }
+        // ! 轉太多圈代表方向寫反或 P 太大失控，立刻停
+        if (Math.abs(Math.toDegrees(trial.unwrappedRad)) > kMaxHeadingRunawayDeg) {
+            finishHeadingTrial(trial, "runaway");
+            return;
+        }
+
+        // 6-5-3 換到下一個事件：step 事件把鎖住的目標直接加 delta
+        int index = trial.eventIndexAt(t);
+        if (index != trial.currentEvent) {
+            trial.currentEvent = index;
+            HeadingEvent ev = trial.events[index];
+            if (ev.isStep) {
+                joystickCmd.holdHeadingAt(joystickCmd.getHeadingHoldTargetRad() + ev.deltaRad);
+            }
+        }
+
+        // 6-5-4 假搖桿：release 事件前 turnSec 秒推 stick，之後放開
+        double stick = 0.0;
+        if (index >= 0) {
+            HeadingEvent ev = trial.events[index];
+            if (!ev.isStep && t - ev.startSec < ev.turnSec) stick = ev.stick;
+        }
+        fakeTurnStick = stick;
+
+        // 6-5-5 跟 TeleOp 同一份程式輸出（限制器 → heading hold → drive）
+        joystickCmd.execute();
+
+        // 6-5-6 記錄：t, 事件, 車頭, 目標, 是否鎖定, 旋轉輸出, 搖桿（角度都是相對起點的 deg）
+        double targetRelRad = trial.unwrappedRad
+                + SwerveModule.angleWrap(joystickCmd.getHeadingHoldTargetRad() - headingRad);
+        trial.rows.add(new float[]{
+                (float) t,
+                index,
+                (float) Math.toDegrees(trial.unwrappedRad),
+                (float) Math.toDegrees(targetRelRad),
+                joystickCmd.isHoldingHeading() ? 1f : 0f,
+                (float) Math.toDegrees(joystickCmd.getLastTurnOutputRadPerSec()),
+                (float) stick});
+        runningTrialProgress = t / trial.totalSec();
+    }
+
+    // ---------------------------------------------------------------------
+    // 6-6 Heading hold 測試：結束（fault = null 代表正常結束）
+    // ---------------------------------------------------------------------
+
+    private void finishHeadingTrial(HeadingTrial trial, String fault) {
+        fakeTurnStick = 0.0;
+        swerve.stopModules();
+        trial.fault = fault;
+        trial.voltageEnd = readVoltage();
+        lastTrialJson = trial.toJson();   // 先寫資料，再更新編號，避免讀到舊資料
+        lastTrialId = trial.id;
+        activeHeadingTrial = null;
+        runningTrialId = 0;
+        setMode(Mode.IDLE);
     }
 
     private void stopAll() {
@@ -279,6 +439,12 @@ public class PidfLiveTuner extends LinearOpMode {
             case "/api/hold":
                 return handleHold(method, body);
 
+            case "/api/heading/gains":
+                return handleHeadingGains(method, body);
+
+            case "/api/heading/trial":
+                return handleHeadingTrial(method, body);
+
             case "/api/stop":
                 if (!method.equals("POST")) return TunerHttpServer.Response.error(400, "use POST");
                 commands.add(() -> {
@@ -295,7 +461,7 @@ public class PidfLiveTuner extends LinearOpMode {
     /** 7-1 改 PIDF：沒給的欄位維持原值；"ALL" 套用到四顆 */
     private TunerHttpServer.Response handleGains(String method, String body) throws Exception {
         if (!method.equals("POST")) return TunerHttpServer.Response.error(400, "use POST");
-        if (publicMode == Mode.TRIAL) {
+        if (isTrialRunning()) {
             return TunerHttpServer.Response.error(409, "trial running, wait until it finishes");
         }
 
@@ -330,7 +496,7 @@ public class PidfLiveTuner extends LinearOpMode {
     private TunerHttpServer.Response handleTrial(String method, String body) throws Exception {
         if (!method.equals("POST")) return TunerHttpServer.Response.error(400, "use POST");
         if (!started) return TunerHttpServer.Response.error(409, "press START on Driver Station first");
-        if (publicMode == Mode.TRIAL) return TunerHttpServer.Response.error(409, "trial already running");
+        if (isTrialRunning()) return TunerHttpServer.Response.error(409, "trial already running");
 
         JSONObject json = new JSONObject(body.isEmpty() ? "{}" : body);
         JSONArray stepsJson = json.optJSONArray("stepsDeg");
@@ -402,6 +568,80 @@ public class PidfLiveTuner extends LinearOpMode {
         return TunerHttpServer.Response.ok("{\"ok\":true}");
     }
 
+    /** 7-5 Heading hold 調參值：GET 讀、POST 改（沒給的欄位不改；角度 deg → rad 只在這裡換算一次） */
+    private TunerHttpServer.Response handleHeadingGains(String method, String body) throws Exception {
+        if (method.equals("GET")) return TunerHttpServer.Response.ok("{\"ok\":true,\"gains\":" + holdGainsJson + "}");
+        if (!method.equals("POST")) return TunerHttpServer.Response.error(400, "use GET or POST");
+        if (isTrialRunning()) return TunerHttpServer.Response.error(409, "trial running, wait until it finishes");
+
+        JSONObject json = new JSONObject(body.isEmpty() ? "{}" : body);
+        final Double kP = readRanged(json, "kP", kRangeHeadingKP);
+        final Double maxOmegaDeg = readRanged(json, "maxOmegaDegPerSec", kRangeHeadingMaxOmegaDeg);
+        final Double toleranceDeg = readRanged(json, "toleranceDeg", kRangeHeadingToleranceDeg);
+        final Double delaySec = readRanged(json, "delaySec", kRangeHeadingDelaySec);
+
+        commands.add(() -> {
+            if (kP != null) holdGains.kP = kP;
+            if (maxOmegaDeg != null) holdGains.maxOmegaRadPerSec = Math.toRadians(maxOmegaDeg);
+            if (toleranceDeg != null) holdGains.toleranceRad = Math.toRadians(toleranceDeg);
+            if (delaySec != null) holdGains.delaySec = delaySec;
+            holdGainsJson = holdGains.toJson();
+        });
+        return TunerHttpServer.Response.ok("{\"ok\":true}");
+    }
+
+    /** 7-6 開始 heading hold 測試 */
+    private TunerHttpServer.Response handleHeadingTrial(String method, String body) throws Exception {
+        if (!method.equals("POST")) return TunerHttpServer.Response.error(400, "use POST");
+        if (!started) return TunerHttpServer.Response.error(409, "press START on Driver Station first");
+        if (!gyroAvailable) return TunerHttpServer.Response.error(409, "no gyro (Pinpoint / IMU) found");
+        if (isTrialRunning()) return TunerHttpServer.Response.error(409, "trial already running");
+
+        JSONObject json = new JSONObject(body.isEmpty() ? "{}" : body);
+        double settleSec = json.optDouble("settleSec", 0.8);
+        if (settleSec < 0.0 || settleSec > 5.0) return TunerHttpServer.Response.error(400, "settleSec 0 ~ 5");
+        JSONArray eventsJson = json.optJSONArray("events");
+        if (eventsJson == null || eventsJson.length() == 0 || eventsJson.length() > kMaxHeadingEvents) {
+            return TunerHttpServer.Response.error(400, "events: 1 ~ " + kMaxHeadingEvents + " items");
+        }
+
+        // 7-6-1 讀取並檢查每個事件（deg → rad 只在這裡換算一次）
+        HeadingEvent[] events = new HeadingEvent[eventsJson.length()];
+        double startSec = settleSec;
+        for (int i = 0; i < events.length; i++) {
+            JSONObject e = eventsJson.getJSONObject(i);
+            String type = e.optString("type", "");
+            double holdSec = e.optDouble("holdSec", 1.5);
+            if (holdSec < 0.3 || holdSec > 5.0) return TunerHttpServer.Response.error(400, "holdSec 0.3 ~ 5");
+            if (type.equals("step")) {
+                double deltaDeg = e.optDouble("deltaDeg", Double.NaN);
+                if (Double.isNaN(deltaDeg) || Math.abs(deltaDeg) < 1.0 || Math.abs(deltaDeg) > kMaxHeadingStepDeg) {
+                    return TunerHttpServer.Response.error(400, "deltaDeg 1 ~ " + kMaxHeadingStepDeg + " (±)");
+                }
+                events[i] = HeadingEvent.step(Math.toRadians(deltaDeg), holdSec, startSec);
+            } else if (type.equals("release")) {
+                double stick = e.optDouble("stick", Double.NaN);
+                double turnSec = e.optDouble("turnSec", 0.6);
+                if (Double.isNaN(stick) || Math.abs(stick) < 0.1 || Math.abs(stick) > 1.0) {
+                    return TunerHttpServer.Response.error(400, "stick 0.1 ~ 1 (±)");
+                }
+                if (turnSec < 0.1 || turnSec > 3.0) return TunerHttpServer.Response.error(400, "turnSec 0.1 ~ 3");
+                events[i] = HeadingEvent.release(stick, turnSec, holdSec, startSec);
+            } else {
+                return TunerHttpServer.Response.error(400, "event type must be step or release");
+            }
+            startSec += events[i].durationSec();
+        }
+
+        final HeadingTrial trial = new HeadingTrial(trialIdGenerator.incrementAndGet(), settleSec, events);
+        if (trial.totalSec() > kMaxTrialSec) {
+            return TunerHttpServer.Response.error(400, "trial longer than " + kMaxTrialSec + " s");
+        }
+        commands.add(() -> startHeadingTrial(trial));
+        return TunerHttpServer.Response.ok(String.format(Locale.US,
+                "{\"ok\":true,\"trialId\":%d,\"totalSec\":%.3f}", trial.id, trial.totalSec()));
+    }
+
     // =====================================================================
     // 8. 狀態 JSON / Telemetry
     // =====================================================================
@@ -415,9 +655,11 @@ public class PidfLiveTuner extends LinearOpMode {
         sb.append(String.format(Locale.US,
                 "{\"ok\":true,\"mode\":\"%s\",\"started\":%b,\"loopHz\":%.1f,\"voltage\":%.2f,"
                         + "\"runtimeSec\":%.3f,\"targetDeg\":%.2f,\"runningTrialId\":%d,"
-                        + "\"trialProgress\":%.3f,\"lastTrialId\":%d,\"pods\":[",
+                        + "\"trialProgress\":%.3f,\"lastTrialId\":%d,\"gyro\":\"%s\",\"headingDeg\":%.2f,"
+                        + "\"headingHold\":%s,\"pods\":[",
                 mode, started, loopHz, readVoltage(), getRuntime(), Math.toDegrees(targetRad),
-                runningTrialId, runningTrialProgress, lastTrialId));
+                runningTrialId, runningTrialProgress, lastTrialId,
+                swerve.getGyroType(), swerve.getHeadingDegrees(), holdGainsJson));
 
         for (int i = 0; i < 4; i++) {
             SwerveModule m = modules[i];
@@ -447,6 +689,8 @@ public class PidfLiveTuner extends LinearOpMode {
         telemetry.addData("狀態", started ? mode.toString() : "INIT（按 START 才會轉）");
         telemetry.addData("迴圈", "%.0f Hz   電池 %.2f V", loopHz, readVoltage());
         telemetry.addData("目標", "%.1f°", Math.toDegrees(targetRad));
+        telemetry.addData("Heading hold", "%s  車頭 %.1f°  kP=%.2f",
+                swerve.getGyroType(), swerve.getHeadingDegrees(), holdGains.kP);
         for (SwerveModule m : modules) {
             PidfGains g = m.getTurnPidf();
             telemetry.addData(m.getName(), "%.1f°  pwr=%.2f  %s",
@@ -463,7 +707,28 @@ public class PidfLiveTuner extends LinearOpMode {
         for (LynxModule hub : hubs) hub.clearBulkCache();
 
         // * 清完快取緊接著讀一次四顆轉向編碼器（含合理檢查），這個 loop 都用這份角度
-        for (SwerveModule m : modules) m.update();
+        // * Heading hold 測試時改由 swerve.periodic() 讀（它會讀編碼器 + 陀螺儀）
+        // ! PIDF 測試不讀陀螺儀：Pinpoint 走 I2C，每圈多幾 ms，會改變 PIDF 測到的迴圈頻率
+        if (mode == Mode.HEADING_TRIAL) {
+            swerve.periodic();
+        } else {
+            for (SwerveModule m : modules) m.update();
+        }
+    }
+
+    /** true = PIDF 或 heading hold 測試進行中（HTTP 執行緒用） */
+    private boolean isTrialRunning() {
+        return publicMode == Mode.TRIAL || publicMode == Mode.HEADING_TRIAL;
+    }
+
+    /** 讀一個範圍內的數值：沒給回傳 null；超出範圍丟錯 */
+    private static Double readRanged(JSONObject json, String key, double[] range) {
+        if (!json.has(key) || json.isNull(key)) return null;
+        double v = json.optDouble(key, Double.NaN);
+        if (Double.isNaN(v) || v < range[0] || v > range[1]) {
+            throw new IllegalArgumentException(key + " must be " + range[0] + " ~ " + range[1]);
+        }
+        return v;
     }
 
     private void updateLoopHz() {
@@ -494,7 +759,7 @@ public class PidfLiveTuner extends LinearOpMode {
     // 10. 內部類別
     // =====================================================================
 
-    private enum Mode { IDLE, HOLD, TRIAL }
+    private enum Mode { IDLE, HOLD, TRIAL, HEADING_TRIAL }
 
     /** 一次階躍測試：先在 start 角度穩定 settleSec，再依序跑每個 step，各維持 holdSec */
     private static final class Trial {
@@ -581,6 +846,110 @@ public class PidfLiveTuner extends LinearOpMode {
             String frac = Long.toString(scaled % scale);
             for (int i = frac.length(); i < decimals; i++) sb.append('0');
             sb.append(frac);
+        }
+    }
+
+    /** Heading hold 測試的一個事件：step（目標直接改 delta）或 release（假搖桿轉一段後放開） */
+    private static final class HeadingEvent {
+        final boolean isStep;
+        final double deltaRad;   // step：目標改變量，單位 rad
+        final double stick;      // release：假旋轉搖桿 (-1 ~ 1)
+        final double turnSec;    // release：推搖桿多久，單位 s
+        final double holdSec;    // step：之後觀察多久；release：放開後觀察多久，單位 s
+        final double startSec;   // 這個事件在測試中的開始時間，單位 s
+
+        private HeadingEvent(boolean isStep, double deltaRad, double stick, double turnSec,
+                             double holdSec, double startSec) {
+            this.isStep = isStep;
+            this.deltaRad = deltaRad;
+            this.stick = stick;
+            this.turnSec = turnSec;
+            this.holdSec = holdSec;
+            this.startSec = startSec;
+        }
+
+        static HeadingEvent step(double deltaRad, double holdSec, double startSec) {
+            return new HeadingEvent(true, deltaRad, 0.0, 0.0, holdSec, startSec);
+        }
+
+        static HeadingEvent release(double stick, double turnSec, double holdSec, double startSec) {
+            return new HeadingEvent(false, 0.0, stick, turnSec, holdSec, startSec);
+        }
+
+        double durationSec() {
+            return isStep ? holdSec : turnSec + holdSec;
+        }
+
+        String toJson() {
+            return isStep
+                    ? String.format(Locale.US, "{\"type\":\"step\",\"deltaDeg\":%.3f,\"holdSec\":%.3f,\"startSec\":%.3f}",
+                    Math.toDegrees(deltaRad), holdSec, startSec)
+                    : String.format(Locale.US, "{\"type\":\"release\",\"stick\":%.3f,\"turnSec\":%.3f,"
+                            + "\"holdSec\":%.3f,\"startSec\":%.3f}", stick, turnSec, holdSec, startSec);
+        }
+    }
+
+    /** 一次 heading hold 測試：先鎖住目前方向 settleSec，再依序跑每個事件 */
+    private static final class HeadingTrial {
+        final int id;
+        final double settleSec;
+        final HeadingEvent[] events;
+        final ElapsedTime timer = new ElapsedTime();
+        final ArrayList<float[]> rows = new ArrayList<>(4096);
+        HeadingHoldGains gains;
+        double voltageStart;
+        double voltageEnd;
+        String fault = null;          // null = 正常結束
+        int currentEvent = -1;        // -1 = 還在 settle
+        double lastHeadingRad = 0.0;  // 單位 rad：上一圈的朝向（展開用）
+        double unwrappedRad = 0.0;    // 單位 rad：相對起點的連續朝向
+
+        HeadingTrial(int id, double settleSec, HeadingEvent[] events) {
+            this.id = id;
+            this.settleSec = settleSec;
+            this.events = events;
+        }
+
+        double totalSec() {
+            HeadingEvent last = events[events.length - 1];
+            return last.startSec + last.durationSec();
+        }
+
+        /** 時間 t 落在第幾個事件（settle 期間回傳 -1） */
+        int eventIndexAt(double t) {
+            int index = -1;
+            for (int i = 0; i < events.length; i++) {
+                if (t >= events[i].startSec) index = i;
+            }
+            return index;
+        }
+
+        /** rows 每列：tSec, event, headingDeg, targetDeg, holding, omegaDegPerSec, stick */
+        String toJson() {
+            StringBuilder sb = new StringBuilder(256 + rows.size() * 48);
+            sb.append(String.format(Locale.US,
+                    "{\"ok\":true,\"id\":%d,\"done\":true,\"kind\":\"heading\",\"settleSec\":%.3f,"
+                            + "\"voltageStart\":%.2f,\"voltageEnd\":%.2f,\"fault\":%s,\"gains\":%s,\"events\":[",
+                    id, settleSec, voltageStart, voltageEnd,
+                    fault == null ? "null" : "\"" + fault + "\"", gains.toJson()));
+            for (int i = 0; i < events.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append(events[i].toJson());
+            }
+            sb.append("],\"columns\":[\"tSec\",\"event\",\"headingDeg\",\"targetDeg\",\"holding\","
+                    + "\"omegaDegPerSec\",\"stick\"],\"rows\":[");
+            for (int r = 0; r < rows.size(); r++) {
+                float[] row = rows.get(r);
+                if (r > 0) sb.append(',');
+                sb.append('[');
+                for (int c = 0; c < row.length; c++) {
+                    if (c > 0) sb.append(',');
+                    Trial.appendFixed(sb, row[c], 3);
+                }
+                sb.append(']');
+            }
+            sb.append("]}");
+            return sb.toString();
         }
     }
 }

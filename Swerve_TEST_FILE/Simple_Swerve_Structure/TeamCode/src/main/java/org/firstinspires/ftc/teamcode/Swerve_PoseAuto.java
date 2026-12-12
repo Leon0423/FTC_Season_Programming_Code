@@ -26,7 +26,8 @@ import java.util.List;
  *
  *   用法 B：LinearOpMode 狀態機，每段自己呼叫 Command 的 initialize() / execute() / isFinished() / end()
  *   每段 = 「速度上限 + 終點位置 + 終點車頭角度」；直線 = DriveToPoseCommand，曲線 = FollowCurveCommand
- *   每段到點（停滿 settleTimeSec，或尾端逾時 pathEndTimeoutSec）→ stopModules() → 做動作 → 等待（可選）→ 下一段
+ *   每段到點（停滿 settleTimeSec，或尾端逾時 pathEndTimeoutSec，或段逾時）→ stopModules() → 做動作 → 等待（可選）→ 下一段
+ *   - 段逾時 = 被擋住保護：超過這段的預估時間還沒到點就強制換段（見 AutoConstants.kSegmentTimeoutScale）
  *
  *   座標：Pedro 場地座標（英寸 / deg，逆時針為正，heading 0 = 朝 +x），可直接從 Pedro Visualizer 抄點
  *   - 英寸 / deg → m / rad 只在 PathBuilder 換算一次
@@ -35,7 +36,7 @@ import java.util.List;
  *   流程：
  *     init   建 SwerveSubsystem、所有路徑段（曲線取樣、速度表都在這裡算好）；
  *            init 迴圈持續 periodic()，Pinpoint 不是 READY 時顯示「Pinpoint 尚未就緒」
- *     start  resetOdometry(起點) → 下一圈檢查位置離起點 < 1 cm、朝向 < 1°，不符就再重設（有次數上限）
+ *     start  resetOdometry(起點) → 下一圈檢查位置離起點 < 1 cm、朝向 < 1°，不符就再重設（有時間上限）
  *     每圈   periodic() → Pinpoint 檢查 → 狀態機 → PoseStorage.save() → telemetry
  *     Pinpoint 檢查（規則 C）：OpMode 層級一個 watchdog，START_CHECK 之後每圈都檢查（跑路徑、動作等待、完成後都算），
  *            整場 Auto 不 reset，跨段的連續異常圈數不會被清掉
@@ -84,8 +85,9 @@ public class Swerve_PoseAuto extends LinearOpMode {
     private static final double kStartCheckHeadingToleranceDeg = 1.0;      // 單位 deg
     private static final double kStartCheckHeadingToleranceRad =
             Math.toRadians(kStartCheckHeadingToleranceDeg);                // deg → rad 只在這裡換算一次
-    // * Pinpoint 寫入位置可能慢一圈才讀得回來，所以允許重設幾次
-    private static final int kStartCheckMaxResets = 5;                     // 最多重設幾次（含 start 當下那次）
+    // * Pinpoint 寫入位置可能慢一圈才讀得回來、START 當下也可能剛好一圈 I2C 異常，
+    // * 所以用「時間」限制而不是次數：這段時間內一直重試，過了還不通過才中止
+    private static final double kStartCheckTimeoutSec = 0.5;               // 單位 s
 
     // =====================================================================
     // 2. 欄位：底盤 / 路徑 / 狀態機 / loop 計時
@@ -100,7 +102,8 @@ public class Swerve_PoseAuto extends LinearOpMode {
     // 2-2 狀態機
     private AutoState state = AutoState.START_CHECK;
     private int segmentIndex = 0;                              // 目前第幾段（從 0 開始）
-    private int startResetCount = 0;                           // start 後已經重設起點幾次
+    private int startResetCount = 0;                           // start 後已經重設起點幾次（telemetry 用）
+    private final ElapsedTime startCheckTimer = new ElapsedTime(); // 起點確認計時
     private double startCheckErrorMeters = 0.0;                // 起點確認：位置誤差，單位 m
     private double startCheckErrorRad = 0.0;                   // 起點確認：朝向誤差，單位 rad
     private String abortReason = "";                           // Auto 中止原因（telemetry 顯示）
@@ -148,6 +151,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
             // 3-5 start：再重設一次起點，下一圈 START_CHECK 確認
             swerve.resetOdometry(startPose);
             startResetCount = 1;
+            startCheckTimer.reset();
             state = AutoState.START_CHECK;
             loopTimer.reset();
 
@@ -286,17 +290,20 @@ public class Swerve_PoseAuto extends LinearOpMode {
             return;
         }
 
-        // 5-3 重設次數用完 → 中止（位置不可信，不能開始跑）
-        if (startResetCount >= kStartCheckMaxResets) {
-            abortAuto(String.format("起點重設失敗：重設 %d 次後誤差 %.1f cm / %.1f°，Pinpoint = %s，Auto 已停止",
-                    startResetCount, DistanceUnit.METER.toCm(startCheckErrorMeters),
+        // 5-3 時間用完 → 中止（位置不可信，不能開始跑）
+        if (startCheckTimer.seconds() >= kStartCheckTimeoutSec) {
+            abortAuto(String.format("起點確認失敗：%.1f s 內（重設 %d 次）誤差 %.1f cm / %.1f°，Pinpoint = %s，Auto 已停止",
+                    kStartCheckTimeoutSec, startResetCount, DistanceUnit.METER.toCm(startCheckErrorMeters),
                     Math.toDegrees(startCheckErrorRad), swerve.getPinpointStatus()));
             return;
         }
 
-        // 5-4 再重設一次（Pinpoint 寫入可能慢一圈）
-        swerve.resetOdometry(startPose);
-        startResetCount++;
+        // 5-4 Pinpoint 正常但位置不符 → 再重設一次（寫入可能慢一圈）
+        // * Pinpoint 不是 READY 時重設也寫不進去，只等它恢復
+        if (swerve.isPinpointReady()) {
+            swerve.resetOdometry(startPose);
+            startResetCount++;
+        }
     }
 
     /** RUN_SEGMENT：跑目前這段的 Command（用法 B） */
@@ -352,6 +359,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
      * 執行這段到點後的動作（已經 stopModules()），然後進入 ACTION_WAIT
      * ! 動作執行時不會呼叫 periodic()，不要在動作裡阻塞太久；要等待請用 action() 的 waitSec
      */
+    // * 段逾時（沒到點，可能被擋住）時一樣執行這段的動作，再換下一段（使用者決定）
     private void runSegmentAction(PathSegment segment) {
         // 6-1 執行動作（可為 null）
         Runnable segmentAction = segment.action;
@@ -400,9 +408,9 @@ public class Swerve_PoseAuto extends LinearOpMode {
         if (state == AutoState.RUN_SEGMENT || state == AutoState.ACTION_WAIT) {
             addSegmentTelemetry(runners.get(segmentIndex));
         } else if (state == AutoState.START_CHECK) {
-            telemetry.addData("起點確認", "誤差 %.1f cm / %.1f°（重設 %d / %d 次）",
+            telemetry.addData("起點確認", "誤差 %.1f cm / %.1f°（重設 %d 次，%.2f / %.2f s）",
                     DistanceUnit.METER.toCm(startCheckErrorMeters), Math.toDegrees(startCheckErrorRad),
-                    startResetCount, kStartCheckMaxResets);
+                    startResetCount, startCheckTimer.seconds(), kStartCheckTimeoutSec);
         }
 
         // 7-3 位置、Pinpoint（含整場 Auto 的連續異常圈數）、loop 時間
@@ -430,10 +438,18 @@ public class Swerve_PoseAuto extends LinearOpMode {
 
         // 7-5-1 尾端逾時：計時中顯示秒數；到點後顯示是「停穩」還是「逾時」
         if (state == AutoState.ACTION_WAIT) {
-            telemetry.addData("到點方式", runner.endedByTimeout()
-                    ? "! 尾端逾時（沒停穩，檢查 kP / kF / 容許值）" : "停穩");
+            String arrivedText;
+            if (runner.endedBySegmentTimeout()) {
+                arrivedText = "! 段逾時（沒到點，可能被擋住）";
+            } else if (runner.endedByTimeout()) {
+                arrivedText = "! 尾端逾時（沒停穩，檢查 kP / kF / 容許值）";
+            } else {
+                arrivedText = "停穩";
+            }
+            telemetry.addData("到點方式", arrivedText);
         } else {
             telemetry.addData("尾端計時", "%.2f / %.2f s", runner.getEndSec(), gains.pathEndTimeoutSec);
+            telemetry.addData("段計時", "%.1f / %.1f s", runner.getSegmentSec(), runner.getSegmentTimeoutSec());
         }
 
         // 7-6 輸出速度（場地座標）

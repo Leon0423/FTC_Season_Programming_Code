@@ -169,6 +169,9 @@
   <h2>每顆 pod 目前最佳<span class="sub">「目前最佳」的分數是多次測試平均；越低越好</span></h2>
   <div class="grid4" id="podTuner"></div>
 
+  <h2>Heading hold（PIDF 收斂後自動接著調）<span class="sub">只搜尋 kP；容許誤差、延遲只給建議值，要手動抄到 OIConstants 5-4</span></h2>
+  <div class="card" id="headingTuner"><div class="muted">PIDF 還沒收斂，尚未開始</div></div>
+
   <h2>分數變化<span class="sub">線 = 目前最佳（平均）、點 = 每輪實測；對數軸，越低越好</span></h2>
   <div class="card">
     <div class="legend" id="costLegend"></div>
@@ -452,7 +455,24 @@ async function pollTuner() {
     $("round").textContent = `${s.round} / ${s.plannedRounds}`;
     $("prog").style.width = (s.phase === "trial" ? s.progress * 100 : 0) + "%";
     renderPodTuner(s);
+    renderHeadingTuner(s);
   } catch (e) { $("tunerMsg").textContent = "連不上調參伺服器"; }
+}
+
+function renderHeadingTuner(s) {
+  const h = s.heading;
+  const conv = s.pidfConvergedRound ? `PIDF 第 ${s.pidfConvergedRound} 輪收斂` : "PIDF 尚未收斂";
+  if (!h) { $("headingTuner").innerHTML = `<div class="muted">${conv}，heading hold 尚未開始</div>`; return; }
+  const sg = h.suggest || {};
+  const sv = (k, unit, d) => sg[k] ? `<b>${fmt(sg[k].value, d)}</b> ${unit}（${sg[k].reason}，${sg[k].samples} 次）` : "-";
+  const last = h.last;
+  $("headingTuner").innerHTML = `
+    <div class="nums">${conv}　輪次 <b>${h.round} / ${h.plannedRounds}</b>${h.enabled ? "" : "（已關閉）"}</div>
+    <div class="nums">目前最佳 kP <b>${h.incumbent}</b>　分數 <b>${fmt(h.incCost, 3)}</b>（${h.incSamples} 次平均）
+      σ <b>${fmt(h.sigma, 3)}</b>　接受 <b>${h.accepts}/${h.tries}</b>　狀態 <b>${h.mode === "confirm" ? "等待確認" : "探索"}</b></div>
+    <div class="nums">建議容許誤差 ${sv("toleranceDeg", "°", 2)}　建議延遲 ${sv("delaySec", "s", 3)}</div>
+    <div class="nums">目前最佳的問題：<b>${(h.issues || ["-"]).join("、")}</b></div>
+    ${last ? `<div class="muted" style="font-size:12px">最近一輪 #${last.seq}：kP=${last.kP}　分數 ${fmt(last.cost, 3)}　${last.reason}　${(last.issues || []).join("、")}</div>` : ""}`;
 }
 
 function renderPodTuner(s) {

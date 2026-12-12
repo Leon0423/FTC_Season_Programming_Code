@@ -436,6 +436,23 @@ public class SwerveSubsystem extends SubsystemBase {
         }
     }
 
+    /**
+     * 取得單顆模組（順序：0 FL, 1 FR, 2 BL, 3 BR）
+     * * PidfLiveTuner 用：轉向 PIDF 測試跟 heading hold 測試共用同一組模組，調好的 PIDF 才會沿用
+     */
+    public SwerveModule getModule(int index) {
+        return modules[index];
+    }
+
+    /** 四顆模組中最大的輪向誤差絕對值 (rad，0 ~ π)，起步對齊用 */
+    public double getMaxModuleAngleErrorRad() {
+        double maxErrorRad = 0.0;
+        for (SwerveModule module : modules) {
+            maxErrorRad = Math.max(maxErrorRad, Math.abs(module.getAngleErrorRad()));
+        }
+        return maxErrorRad;
+    }
+
     /** true = 四顆轉向編碼器都正常 */
     public boolean allEncodersHealthy() {
         for (SwerveModule module : modules) {

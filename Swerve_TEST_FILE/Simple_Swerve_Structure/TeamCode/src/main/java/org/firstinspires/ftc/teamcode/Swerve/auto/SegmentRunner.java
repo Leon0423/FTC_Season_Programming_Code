@@ -114,10 +114,36 @@ public final class SegmentRunner {
         return curveCommand != null ? curveCommand.getFollower().getDriveToPose() : lineCommand.getController();
     }
 
-    /** true = 這段是因為尾端逾時才換段（沒停穩）；停穩時為 false */
+    /** true = 這段是因為尾端逾時才換段（沒停穩）；停穩或段逾時時為 false */
     public boolean endedByTimeout() {
         DriveToPoseController controller = getDriveToPose();
         return !controller.isSettled() && controller.isEndTimedOut();
+    }
+
+    /**
+     * true = 段逾時：從這段開始超過預估時間還沒到點（多半是被擋住），強制換段
+     * ! 停穩 / 尾端逾時優先：同一圈兩者都成立時算正常到點
+     */
+    public boolean endedBySegmentTimeout() {
+        DriveToPoseController controller = getDriveToPose();
+        if (controller.isSettled() || controller.isEndTimedOut()) {
+            return false;
+        }
+        return curveCommand != null
+                ? curveCommand.getFollower().isSegmentTimedOut()
+                : controller.isSegmentTimedOut();
+    }
+
+    /** 這段已經跑了多久，單位 s（段逾時計時用） */
+    public double getSegmentSec() {
+        return curveCommand != null ? curveCommand.getFollower().getSegmentSec() : lineCommand.getController().getSegmentSec();
+    }
+
+    /** 這段的段逾時時間，單位 s（還沒開始時為無限大） */
+    public double getSegmentTimeoutSec() {
+        return curveCommand != null
+                ? curveCommand.getFollower().getSegmentTimeoutSec()
+                : lineCommand.getController().getSegmentTimeoutSec();
     }
 
     /** 到尾端後經過的時間，單位 s（曲線段交接前為 0） */

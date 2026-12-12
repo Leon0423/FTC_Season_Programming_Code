@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.Swerve.auto;
 
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 
 /**
@@ -19,6 +20,9 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
  *         不歸 0；超過 pathEndTimeoutSec 沒停穩也算到點（避免在尾端來回晃、永遠不換段）
  *     - 死區 < 容許：進入容許範圍後輸出不會立刻歸 0，車子繼續收斂到死區內，不會停在容許邊緣
  *     - 不用 SolversLib Debouncer（L4：它的單位其實是毫秒）
+ *   段逾時（被擋住保護）：第一圈依距離 / 角度 / 速度上限估計時間，從第一圈就開始計時，
+ *         超過 estimateTimeoutSec() 就算到點（不需要先進入容許範圍）
+ *     - 曲線交接（keepHeadingController = true）時關閉：曲線段的逾時由 CurveFollower 整段計算
  *
  * 單位：位置 m、角度 rad、速度 m/s、時間 s。
  *
@@ -29,6 +33,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
  *   4. 每圈計算
  *   5. 到點判定 / 讀取狀態
  *   6. 共用速度公式（CurveFollower 也用）
+ *   7. 段逾時估計（CurveFollower 也用）
  */
 public final class DriveToPoseController {
 
@@ -53,6 +58,12 @@ public final class DriveToPoseController {
     private double distanceErrorMeters = 0.0;
     private double headingErrorRad = 0.0;
 
+    // 1-4 段逾時（被擋住保護）
+    private boolean segmentTimeoutEnabled = true;  // 曲線交接時關閉（由 CurveFollower 整段計算）
+    private boolean segmentTimeoutPending = false; // 下一圈用量到的位置估計逾時時間
+    private double segmentTimeoutSec = Double.POSITIVE_INFINITY; // 單位 s
+    private double segmentSec = 0.0;               // 這段已經跑了多久，單位 s
+
     // =====================================================================
     // 2. 建構子
     // =====================================================================
@@ -75,6 +86,7 @@ public final class DriveToPoseController {
      * @param keepHeadingController true = 不 reset 朝向控制器（曲線交接用，角速度連續）；
      *                              false = 下一圈用量到的朝向重新 start
      *   - 上次速度一律沿用，不歸零（曲線交接時速度才連續）
+     *   - 段逾時：keep = false 時下一圈估計並開始計時；keep = true（曲線交接）時關閉
      */
     public void setTarget(Pose2d targetMetersRad, double maxSpeedMps, boolean keepHeadingController) {
         if (targetMetersRad == null) {
@@ -94,6 +106,10 @@ public final class DriveToPoseController {
         settleSec = 0.0;
         reachedEnd = false;
         endSec = 0.0;
+        segmentTimeoutEnabled = !keepHeadingController;
+        segmentTimeoutPending = segmentTimeoutEnabled;
+        segmentTimeoutSec = Double.POSITIVE_INFINITY;
+        segmentSec = 0.0;
     }
 
     // =====================================================================
@@ -123,6 +139,17 @@ public final class DriveToPoseController {
         double dxMeters = target.getX() - currentPose.getX();
         double dyMeters = target.getY() - currentPose.getY();
         distanceErrorMeters = Math.hypot(dxMeters, dyMeters);
+
+        // 4-3-1 段逾時：第一圈用量到的距離 / 角度估計，之後每圈累加
+        // ! 用 clamp 後的 dt 累加：loop 比 kMaxControlDtSec 慢時計時也會變慢（逾時只會延後，不會提早）
+        if (segmentTimeoutPending) {
+            double headingDeltaRad = AutoMath.angleWrapRad(target.getHeading() - headingRad);
+            segmentTimeoutSec = estimateTimeoutSec(distanceErrorMeters, headingDeltaRad, maxSpeedMps, gains);
+            segmentTimeoutPending = false;
+        }
+        if (segmentTimeoutEnabled) {
+            segmentSec += dtClampedSec;
+        }
 
         // 4-4 平移速度
         double vxMps = 0.0;
@@ -168,9 +195,27 @@ public final class DriveToPoseController {
     // 5. 到點判定 / 讀取狀態
     // =====================================================================
 
-    /** 換段條件：在容許範圍內連續停滿 settleTimeSec，或尾端逾時 */
+    /** 換段條件：在容許範圍內連續停滿 settleTimeSec，或尾端逾時，或段逾時 */
     public boolean atTarget() {
-        return target != null && (settleSec >= gains.settleTimeSec || isEndTimedOut());
+        return target != null && (settleSec >= gains.settleTimeSec || isEndTimedOut() || isSegmentTimedOut());
+    }
+
+    /**
+     * true = 段逾時：從這段第一圈算起超過 getSegmentTimeoutSec()（多半是被擋住）
+     * ! 曲線交接後的 DriveToPose 一律為 false，曲線段要看 CurveFollower.isSegmentTimedOut()
+     */
+    public boolean isSegmentTimedOut() {
+        return segmentTimeoutEnabled && segmentSec >= segmentTimeoutSec;
+    }
+
+    /** 這段已經跑了多久，單位 s（曲線交接後為 0） */
+    public double getSegmentSec() {
+        return segmentSec;
+    }
+
+    /** 這段的逾時時間，單位 s（還沒估計或關閉時為無限大） */
+    public double getSegmentTimeoutSec() {
+        return segmentTimeoutSec;
     }
 
     /**
@@ -250,5 +295,50 @@ public final class DriveToPoseController {
         // 6-2 加速限制：只限制往上，減速交給 √(2ad)
         speedMps = Math.min(speedMps, Math.max(0.0, lastSpeedMps) + g.maxAccelMps2 * dtSec);
         return Math.max(0.0, speedMps);
+    }
+
+    // =====================================================================
+    // 7. 段逾時估計（CurveFollower 也用）
+    // =====================================================================
+
+    /**
+     * 段逾時時間 = 預估時間 × kSegmentTimeoutScale + kSegmentTimeoutExtraSec（鎖死常數，不給調參工具改）
+     *   預估時間 = max(平移梯形時間, 朝向梯形時間) + pathEndTimeoutSec
+     *   - 平移：距離 / 速度 + 加速段 v / (2a) + 減速段 v / (2d)（短距離時是高估，比較安全）
+     *   - 朝向：角度 / ω + ω / α
+     * ! 速度上限、加速度等為 0 時預估是無限大，等於沒有段逾時
+     *
+     * @param distanceMeters  這段要走的距離（直線距離或曲線長），單位 m
+     * @param headingDeltaRad 這段要轉的角度，單位 rad（取絕對值）
+     * @param maxSpeedMps     這段的速度上限，單位 m/s
+     * @return 段逾時時間，單位 s
+     */
+    public static double estimateTimeoutSec(double distanceMeters, double headingDeltaRad,
+                                            double maxSpeedMps, AutoGains g) {
+        // 7-1 平移梯形時間
+        double translationSec = 0.0;
+        if (distanceMeters > 0.0) {
+            if (maxSpeedMps > 0.0 && g.maxAccelMps2 > 0.0 && g.maxDecelMps2 > 0.0) {
+                translationSec = distanceMeters / maxSpeedMps
+                        + maxSpeedMps / (2.0 * g.maxAccelMps2)
+                        + maxSpeedMps / (2.0 * g.maxDecelMps2);
+            } else {
+                translationSec = Double.POSITIVE_INFINITY;
+            }
+        }
+        // 7-2 朝向梯形時間
+        double headingSec = 0.0;
+        double absHeadingRad = Math.abs(headingDeltaRad);
+        if (absHeadingRad > 0.0) {
+            if (g.maxOmegaRadPerSec > 0.0 && g.maxAlphaRadPerSec2 > 0.0) {
+                headingSec = absHeadingRad / g.maxOmegaRadPerSec + g.maxOmegaRadPerSec / g.maxAlphaRadPerSec2;
+            } else {
+                headingSec = Double.POSITIVE_INFINITY;
+            }
+        }
+        // 7-3 加上尾端逾時，再乘倍數加寬限
+        double estimateSec = Math.max(translationSec, headingSec) + Math.max(0.0, g.pathEndTimeoutSec);
+        double timeoutSec = estimateSec * AutoConstants.kSegmentTimeoutScale + AutoConstants.kSegmentTimeoutExtraSec;
+        return Double.isNaN(timeoutSec) ? Double.POSITIVE_INFINITY : timeoutSec;
     }
 }
