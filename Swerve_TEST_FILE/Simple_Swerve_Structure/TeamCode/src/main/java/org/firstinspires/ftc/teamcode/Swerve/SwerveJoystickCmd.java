@@ -8,16 +8,18 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.command.CommandBase;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
+import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
 
 /**
  * FTC 版 Swerve 搖桿駕駛
  *
  *   從 FRC 的 SwerveJoystickCmd（Command-based）移植過來，
- *   改接 SolversLib 的 CommandBase 與 SlewRateLimiter。
+ *   改接 SolversLib 的 CommandBase；旋轉用 SolversLib SlewRateLimiter，
+ *   平移改用 VectorSlewRateLimiter（2D 向量限制，加減速時方向不變）。
  *   原本自寫的版本以註解保留在原位置，標示 [原自寫]。
  *
  * 按鍵配置（跟 Swerve_TeleOp 一致）：
- *   A          重設陀螺儀（swerve.zeroHeading()）
+ *   A          重設駕駛視角（swerve.resetDriverForward()：車頭現在朝駕駛手的前方）
  *   B          開 / 關 heading hold（toggleHeadingHold()）
  *   LB         切換 Field-centric / Robot-centric（切換 fieldRelative 欄位）
  *   dpad ↑ / ↓ 平移速度 ± 一格（changeDriveSpeedPercent）
@@ -37,8 +39,8 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
  *   joystickCmd.initialize();
  *   while (opModeIsActive()) {
  *       swerve.periodic();                                          // 先更新編碼器 / 陀螺儀 / 里程計
- *       if (gamepad1.aWasPressed()) {                               // A：重設陀螺儀
- *           swerve.zeroHeading();
+ *       if (gamepad1.aWasPressed()) {                               // A：重設駕駛視角
+ *           swerve.resetDriverForward();
  *           joystickCmd.resetHeadingHold();                         // ! 一定要一起重設，不然會轉回舊目標
  *       }
  *       if (gamepad1.bWasPressed()) joystickCmd.toggleHeadingHold(); // B：heading hold 開 / 關
@@ -56,12 +58,16 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
  *   // CommandOpMode 會自動呼叫 swerve.periodic() 和這個 Command
  * </pre>
  *
+ * 駕駛視角（field-centric 才有作用，見 4-5）：
+ *   搖桿的 (往前, 往左) 向量先轉 +kDriverForwardHeadingDeg，變成場地座標，再交給底盤
+ *   kDriverForwardHeadingDeg = 0 時不轉，跟舊版完全相同；robot-centric 不受影響
+ *
  * 檔案分區：
- *   1. 欄位：底盤與輸入
- *   2. 欄位：加速度限制器、速度百分比、heading hold 狀態
+ *   1. 欄位：底盤與輸入、駕駛視角
+ *   2. 欄位：加速度限制器、loop 計時、速度百分比、heading hold 狀態
  *   3. 建構子
  *   4. 生命週期（initialize / execute / end / isFinished）
- *   5. 速度百分比（dpad 調速）
+ *   5. 速度百分比（dpad 調速）、駕駛視角 getter
  *   5-1 工具方法
  *   6. SlewRateLimiter（[原自寫]，已改用 SolversLib 版本）
  *   7. Heading hold（放開旋轉搖桿後鎖住車頭方向）
@@ -76,12 +82,27 @@ public class SwerveJoystickCmd extends CommandBase {
     private final Supplier<Double> xSpdFunction, ySpdFunction, turningSpdFunction;
     private final Supplier<Boolean> fieldOrientedFunction;
 
+    // 1-1 駕駛視角：駕駛手「搖桿往前」對應的場地朝向 (rad)
+    // * 由 SwerveSubsystem 換算（deg → rad 只在那裡換算一次），建構子讀一次
+    private final double driverForwardRad;
+    private final double driverForwardCos;
+    private final double driverForwardSin;
+
     // =====================================================================
-    // 2. 欄位：加速度限制器（SolversLib SlewRateLimiter）
-    //    SolversLib 版本沒有 reset()，所以不設 final，在 initialize() 重新建立
+    // 2. 欄位：加速度限制器
+    //    平移：VectorSlewRateLimiter（x、y 一起限制，方向不會在加減速途中改變）
+    //    旋轉：SolversLib SlewRateLimiter（沒有 reset()，所以不設 final，在 initialize() 重新建立）
     // =====================================================================
 
-    private SlewRateLimiter xLimiter, yLimiter, turningLimiter;
+    private final VectorSlewRateLimiter translationLimiter =
+            new VectorSlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+    private SlewRateLimiter turningLimiter;
+
+    // [原版] x、y 各自限制：斜向起步 / 煞車時方向會變，輪子邊加減速邊轉向
+    // private SlewRateLimiter xLimiter, yLimiter;
+
+    // 2-0 loop 計時：給平移限制器的 dt，也給 drive() 做邊轉邊走補償
+    private final ElapsedTime loopTimer = new ElapsedTime();
 
     // 2-1 速度百分比（全速 = 100%），TeleOp 用 dpad 調整
     private double driveSpeedPercent = OIConstants.kDriveSpeedStartPercent; // 平移
@@ -114,6 +135,9 @@ public class SwerveJoystickCmd extends CommandBase {
         this.ySpdFunction = ySpdFunction;
         this.turningSpdFunction = turningSpdFunction;
         this.fieldOrientedFunction = fieldOrientedFunction;
+        this.driverForwardRad = swerveSubsystem.getDriverForwardHeadingRad();
+        this.driverForwardCos = Math.cos(driverForwardRad);
+        this.driverForwardSin = Math.sin(driverForwardRad);
         createLimiters();
 
         // 告訴 CommandScheduler 這個 Command 佔用底盤，避免兩個 Command 同時控制
@@ -131,6 +155,7 @@ public class SwerveJoystickCmd extends CommandBase {
     public void initialize() {
         createLimiters();
         resetHeadingHold();
+        loopTimer.reset();
 
         // [原自寫]
         // xLimiter.reset(0.0);
@@ -141,6 +166,10 @@ public class SwerveJoystickCmd extends CommandBase {
     /** 每個 loop 呼叫一次（一般 OpMode 記得先呼叫 swerveSubsystem.periodic()） */
     @Override
     public void execute() {
+        // 4-0 這一圈的時間（上一次 execute → 這一次）
+        double dtSec = loopTimer.seconds();
+        loopTimer.reset();
+
         // 4-1 讀取即時搖桿輸入
         double xSpeed = xSpdFunction.get();
         double ySpeed = ySpdFunction.get();
@@ -152,24 +181,44 @@ public class SwerveJoystickCmd extends CommandBase {
         turningSpeed = applyDeadband(turningSpeed);
         boolean rawTurningIsZero = (turningSpeed == 0.0);
 
+        // 4-2-1 平移向量長度限制在 1（手把斜推會超過 1，低速檔斜走會比直走快）
+        double[] clamped = VectorSlewRateLimiter.clampToUnitCircle(xSpeed, ySpeed);
+        xSpeed = clamped[0];
+        ySpeed = clamped[1];
+
         // 4-3 限制加速度讓駕駛更平順，再換算成實際速度（× 速度百分比）
         // * 百分比乘在限制器之後：dpad 調速會立刻生效，不會被加速度限制拖慢
+        // * 平移用 2D 向量限制：斜向起步 / 煞車都沿直線，輪子不用中途轉向
         double driveScale = driveSpeedPercent / 100.0;
         double turnScale = turnSpeedPercent / 100.0;
-        xSpeed = xLimiter.calculate(xSpeed) * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
-        ySpeed = yLimiter.calculate(ySpeed) * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
+        translationLimiter.calculate(xSpeed, ySpeed, dtSec);
+        xSpeed = translationLimiter.getX() * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
+        ySpeed = translationLimiter.getY() * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
+        // [原版] xSpeed = xLimiter.calculate(xSpeed) * ...；ySpeed = yLimiter.calculate(ySpeed) * ...
         turningSpeed = turningLimiter.calculate(turningSpeed)
                 * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond * turnScale;
 
         // 4-4 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向
         turningSpeed = applyHeadingHold(turningSpeed, rawTurningIsZero);
 
-        // 4-5 輸出到底盤
+        // 4-5 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標（robot-centric 不轉）
+        // * 例：駕駛視角 90° 時，搖桿往前 (1, 0) → 場地 +y (0, 1)
+        boolean fieldRelative = fieldOrientedFunction.get();
+        if (fieldRelative) {
+            double fieldXSpeed = xSpeed * driverForwardCos - ySpeed * driverForwardSin;
+            double fieldYSpeed = xSpeed * driverForwardSin + ySpeed * driverForwardCos;
+            xSpeed = fieldXSpeed;
+            ySpeed = fieldYSpeed;
+        }
+
+        // 4-6 輸出到底盤（含邊轉邊走補償：用這一圈中間的朝向做場地 → 機器人座標轉換）
         //   SwerveSubsystem.drive() 內部已改用 SolversLib：
-        //     ChassisSpeeds.fromFieldRelativeSpeeds(..., getRotation2d())
+        //     ChassisSpeeds.fromFieldRelativeSpeeds(..., 中間朝向)
         //     → kDriveKinematics.toSwerveModuleStates(chassisSpeeds)
         //     → setModuleStates(moduleStates)
-        swerveSubsystem.drive(xSpeed, ySpeed, turningSpeed, fieldOrientedFunction.get());
+        // * dt 跟 Auto 一樣 clamp 到 kMaxControlDtSec，避免第一圈或卡頓的一圈補償過頭
+        // ! 只補償 loop 的延遲，補不到 CRServo 轉向的延遲，所以邊轉邊走仍可能微偏
+        swerveSubsystem.drive(xSpeed, ySpeed, turningSpeed, fieldRelative, AutoMath.clampDtSec(dtSec));
     }
 
     /** Command 結束（或被中斷）時呼叫 */
@@ -206,6 +255,11 @@ public class SwerveJoystickCmd extends CommandBase {
         return turnSpeedPercent;
     }
 
+    /** 駕駛視角 (deg)：駕駛手「搖桿往前」對應的場地朝向，給 telemetry 看 */
+    public double getDriverForwardDeg() {
+        return Math.toDegrees(driverForwardRad);
+    }
+
     // =====================================================================
     // 5-1 工具方法
     // =====================================================================
@@ -220,10 +274,9 @@ public class SwerveJoystickCmd extends CommandBase {
         return Math.abs(value) > OIConstants.kDeadband ? value : 0.0;
     }
 
-    /** 建立（重設）三個加速度限制器，起始值為 0 */
+    /** 重設平移 / 旋轉加速度限制器，起始值為 0 */
     private void createLimiters() {
-        xLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
-        yLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+        translationLimiter.reset();
         turningLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
     }
 
@@ -274,7 +327,7 @@ public class SwerveJoystickCmd extends CommandBase {
 
     /**
      * 清掉目前鎖住的方向，等下一次放開搖桿時重新抓目標。
-     * ! 呼叫 swerve.zeroHeading() / resetOdometry() 之後一定要呼叫，
+     * ! 呼叫 swerve.resetDriverForward() / zeroHeading() / resetOdometry() 之後一定要呼叫，
      * ! 否則舊目標是舊座標系的角度，車子會突然轉向。
      */
     public void resetHeadingHold() {

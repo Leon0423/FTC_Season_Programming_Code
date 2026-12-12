@@ -14,6 +14,7 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.PIDController;
+import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.wpilibcontroller.SimpleMotorFeedforward;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Rotation2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveModuleState;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.util.MathUtils;
@@ -34,6 +35,9 @@ import java.util.Map;
  *     - 驅動功率 × cos(角度誤差)：輪子還沒轉到位時自動降速，減少打滑
  *       （只用在 setDesiredState；Pedro 的 setDesiredPower 交給 Pedro 自己的 cos 降速）
  *     - 硬體快取：功率變化太小就不寫入硬體，減少 loop 時間
+ *   速度 → 功率（setDesiredState，見 9-2）：
+ *     12 V 下的功率 = SimpleMotorFeedforward(kS, kV).calculate(v)
+ *     實際功率     = 12 V 下的功率 × (標稱電壓 / 電池電壓)（電池電壓由 SwerveSubsystem 傳入）
  *   參考 Coxial_Swerve_GearRatio_1 加入編碼器合理檢查（見 7-2）：
  *     - 電壓超出 min/max（加邊界）、NaN、讀取例外 → 丟掉這筆，沿用上一筆有效角度
  *     - 連續多筆無效 → FAULT，這顆模組驅動與轉向都鎖 0；連續多筆有效才恢復
@@ -87,6 +91,11 @@ public class SwerveModule {
     private final double analogMinVolts;             // 單位 V：對應原始角度 0°
     private final double analogMaxVolts;             // 單位 V：對應原始角度 360°
     private PidfGains turnPidf;                      // 這顆 pod 的轉向 PIDF（調參 OpMode 可即時更換）
+
+    // 2-1 驅動前饋（四顆共用）：12 V 下的功率 = kS × sign(v) + kV × v
+    // * 奇函數：optimize 把速度翻正負號時，功率也只翻正負號，不受影響
+    private static final SimpleMotorFeedforward kDriveFeedforward =
+            new SimpleMotorFeedforward(DriveConstants.kDriveKsPower, DriveConstants.kDriveKvPowerPerMps);
 
     // =====================================================================
     // 3. 欄位：零點 offset
@@ -418,17 +427,33 @@ public class SwerveModule {
     // 9. 控制輸出
     // =====================================================================
 
-    /** 設定模組目標：速度 (m/s) + 角度（TeleOp / SwerveSubsystem 用） */
+    /** 設定模組目標：速度 (m/s) + 角度，電池電壓當成標稱電壓（不補償） */
     public void setDesiredState(SwerveModuleState state) {
+        setDesiredState(state, DriveConstants.kNominalVoltageVolts);
+    }
+
+    /**
+     * 設定模組目標：速度 (m/s) + 角度（TeleOp / SwerveSubsystem 用）
+     *
+     * @param state        目標速度 (m/s) + 輪向
+     * @param batteryVolts 單位 V：補償用的電池電壓（SwerveSubsystem 關閉補償時會傳標稱電壓）
+     */
+    public void setDesiredState(SwerveModuleState state, double batteryVolts) {
         // 9-1 速度太小就停止，避免輪子亂轉
         if (Math.abs(state.speedMetersPerSecond) < 0.001) {
             stop();
             return;
         }
 
-        // 9-2 速度 (m/s) 換成功率比例，交給共用的輸出流程
-        applyState(state.speedMetersPerSecond / DriveConstants.kPhysicalMaxSpeedMetersPerSecond,
-                state.angle.getRadians(), false, true);
+        // 9-2 速度 (m/s) → 12 V 下的功率（前饋）→ 電壓補償，交給共用的輸出流程
+        // * kS = 0、kV = 1 / kPhysicalMax、電壓 = 12 V（或關補償）時：
+        // * 功率 = v / kPhysicalMax × 1，跟舊版「v / kPhysicalMax」完全相同
+        // ! 電壓讀不到（≤ 0 或 NaN）時當成標稱電壓，避免除以 0
+        double volts = (batteryVolts > 0.0 && !Double.isInfinite(batteryVolts) && !Double.isNaN(batteryVolts))
+                ? batteryVolts : DriveConstants.kNominalVoltageVolts;
+        double power12 = kDriveFeedforward.calculate(state.speedMetersPerSecond);
+        double power = power12 * (DriveConstants.kNominalVoltageVolts / volts);
+        applyState(power, state.angle.getRadians(), false, true);
     }
 
     /**

@@ -4,78 +4,153 @@
 <meta charset="utf-8">
 <title>Swerve 電腦模擬器</title>
 <style>
-  :root { --bg:#15171c; --panel:#1e2128; --line:#2e323c; --text:#e6e8ee; --dim:#8a90a0;
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262a33; --text:#e6e8ee; --dim:#7d8494;
           --ok:#3fb950; --bad:#f85149; --warn:#d29922; --blue:#58a6ff; --orange:#f0883e; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:13px/1.45 "Segoe UI","Microsoft JhengHei",sans-serif; }
-  header { padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
-  header h1 { font-size:16px; margin:0; }
-  .pill { padding:2px 10px; border-radius:99px; background:var(--panel); border:1px solid var(--line); }
+
+  /* 1. 頂部列 */
+  header { position:sticky; top:0; z-index:5; background:var(--bg); padding:8px 14px; border-bottom:1px solid var(--line);
+           display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:15px; margin:0 6px 0 0; letter-spacing:.5px; }
+  header .sp { flex:1; }
+  .pill { padding:2px 10px; border-radius:99px; background:var(--panel); border:1px solid var(--line); white-space:nowrap; }
   .pill.ok { color:var(--ok); border-color:var(--ok); } .pill.bad { color:var(--bad); border-color:var(--bad); }
   .pill.warn { color:var(--warn); border-color:var(--warn); }
-  main { display:grid; grid-template-columns: auto auto minmax(520px,1fr); gap:12px; padding:12px; align-items:start; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
-  .card h2 { font-size:13px; margin:0 0 8px; color:var(--dim); font-weight:600; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  canvas { display:block; background:#101216; border-radius:6px; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; }
+
+  /* 2. 版面：左 = 場地 + 機器人，右 = v-t 圖 + 分頁 */
+  main { display:grid; grid-template-columns:auto minmax(560px,1fr); gap:10px; padding:10px; align-items:start; }
+  .col { display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 10px; min-width:0; }
+  .card h2 { font-size:12px; margin:0 0 6px; color:var(--dim); font-weight:600; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  canvas { display:block; background:#0b0d11; border-radius:6px; }
+  .row { display:flex; gap:10px; align-items:flex-start; }
+
+  /* 3. 表格 / 控制項 */
   table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
   td, th { padding:3px 6px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
   th { color:var(--dim); font-weight:500; } td:first-child, th:first-child { text-align:left; }
   .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .dim { color:var(--dim); }
-  .stack { display:flex; flex-direction:column; gap:12px; }
-  button, select { background:#2b303b; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; font:inherit; }
+  button, select { background:#232833; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:3px 10px; cursor:pointer; font:inherit; }
   button:hover, select:hover { border-color:var(--blue); }
-  input[type=number] { width:62px; background:#101216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:2px 4px; font:inherit; text-align:right; }
+  button:disabled, select:disabled { opacity:.4; cursor:default; }
+  button.on { border-color:var(--ok); color:var(--ok); background:#1b2a20; }
+  .seg button.on { background:#1b2a20; }
+  button.danger.on { border-color:var(--bad); color:var(--bad); background:#2a1b1b; }
+  input[type=number] { width:62px; background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:2px 4px; font:inherit; text-align:right; }
   input[type=number].on { border-color:var(--bad); color:var(--bad); }
   input[type=checkbox] { width:16px; height:16px; accent-color:var(--bad); }
   .help { color:var(--dim); font-size:12px; }
-  kbd { background:#2b303b; border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:11px; }
+  kbd { background:#232833; border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:11px; }
+  .legend span { margin-right:12px; }
+  .bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+  .speedbar { display:inline-block; width:90px; height:8px; border-radius:4px; vertical-align:middle;
+              background:linear-gradient(90deg, hsl(0,80%,55%), hsl(60,80%,55%), hsl(120,70%,50%)); }
+
+  /* 4. v-t 圖：4 欄 × 2 列（上 = 驅動馬達，下 = 轉向伺服） */
+  .vtgrid { display:grid; grid-template-columns:44px repeat(4, minmax(0,1fr)); gap:6px; align-items:center; }
+  .vtgrid .lab { color:var(--dim); font-size:11px; writing-mode:vertical-rl; text-align:center; letter-spacing:1px; }
+  .vtgrid canvas { width:100%; height:128px; }
+  /* * 視窗太窄時改成單欄，場地在上、圖表在下 */
+  @media (max-width:1180px) { main { grid-template-columns:1fr; } }
+  .key { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+
+  /* 5. 分頁 */
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin:-2px -2px 8px; }
+  .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--dim); padding:5px 12px; }
+  .tabs button.on { color:var(--text); border-bottom-color:var(--blue); background:none; }
+  .pane { display:none; overflow-x:auto; } .pane.on { display:block; }
   #faults td { text-align:center; } #faults td:first-child { text-align:left; white-space:normal; }
   #guide td { white-space:normal; text-align:left; vertical-align:top; }
   #guide td:first-child { white-space:nowrap; font-weight:600; }
-  .full { grid-column: 1 / -1; }
-  .legend span { margin-right:12px; }
+  #autoStat td { white-space:normal; } #autoStat td:first-child { white-space:nowrap; color:var(--dim); }
+  #checks td { padding:2px 4px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Swerve 電腦模擬器</h1>
+  <h1>SWERVE SIM</h1>
+  <div class="seg"><button id="mTele">TeleOp</button><button id="mAuto">AUTO</button></div>
+  <span id="mode" class="pill">—</span>
+  <span id="batt" class="pill">電池 —</span>
+  <span id="faultCount" class="pill">故障：0</span>
+  <button id="reset">⟲ 重設位置</button>
+  <span class="sp"></span>
+  <span class="help"><kbd>WASD</kbd> 平移 <kbd>Q</kbd><kbd>E</kbd> 旋轉 <kbd>Space</kbd> 重設視角 <kbd>F</kbd> 切模式</span>
   <span id="pad" class="pill">搖桿：未偵測</span>
   <span id="srv" class="pill">模擬器：未連線</span>
-  <span id="mode" class="pill">—</span>
-  <span id="faultCount" class="pill">故障：0</span>
-  <button id="reset">重設位置</button>
-  <span class="help">左搖桿平移｜右搖桿 X 旋轉｜<kbd>A</kbd> 重設陀螺儀｜<kbd>LB</kbd> 切換模式。鍵盤：<kbd>WASD</kbd> 平移、<kbd>Q</kbd>/<kbd>E</kbd> 旋轉、<kbd>Space</kbd>=A、<kbd>F</kbd>=LB</span>
 </header>
 <main>
-  <div class="card">
-    <h2>場地（上方 = 場地前方 +x，駕駛站在下方）</h2>
-    <canvas id="field" width="520" height="520"></canvas>
-    <div class="help legend" style="margin-top:6px"><span class="ok">■ 駕駛想要的方向</span><span style="color:var(--blue)">■ 實際速度</span></div>
-  </div>
-  <div class="stack">
+  <!-- 左欄：場地 + 機器人 -->
+  <div class="col">
     <div class="card">
-      <h2>機器人放大圖（車頭朝上，畫在「實際安裝位置」）</h2>
-      <canvas id="bot" width="360" height="360"></canvas>
-      <div class="help legend" style="margin-top:6px">
-        <span>粗白 = 真實輪向</span><span style="color:var(--blue)">細藍 = 程式讀到的</span><span class="ok">虛線 = 目標</span><br>
-        <span style="color:var(--orange)">箭頭 = 輪子實際推的方向</span><span class="bad">紅圈 = 打滑</span>
+      <h2>場地　<span class="dim" style="font-weight:400">上 = +x（前）、左 = +y，駕駛在下方</span></h2>
+      <canvas id="field" width="520" height="520"></canvas>
+      <div class="help legend" style="margin-top:5px"><span class="ok">■ 想要的方向</span><span style="color:var(--blue)">■ 實際速度 / 軌跡</span></div>
+      <div class="help legend" id="autoLegend" style="margin-top:2px; display:none">
+        <span>取樣點 = 速度表 <span class="speedbar"></span> 慢 → 快</span>
+        <span style="color:#d29922">◎ 目標</span><span style="color:#d2a8ff">● 最近點</span><span style="color:#56d4dd">+ Pinpoint</span>
       </div>
     </div>
-    <div class="card"><h2>自動檢查</h2><table id="checks"></table></div>
-  </div>
-  <div class="stack">
     <div class="card">
-      <h2>故障注入
-        <select id="preset"><option value="">— 預設情境 —</option></select>
-        <button id="clear">全部清除</button>
-      </h2>
-      <table id="faults"></table>
-      <table id="gfaults" style="margin-top:8px"></table>
+      <h2>機器人（車頭朝上，實際安裝位置）</h2>
+      <div class="row">
+        <canvas id="bot" width="250" height="250"></canvas>
+        <table id="checks"></table>
+      </div>
+      <div class="help legend" style="margin-top:5px">
+        <span>粗白 真實輪向</span><span style="color:var(--blue)">細藍 程式讀到</span><span class="ok">虛線 目標</span>
+        <span style="color:var(--orange)">箭頭 輪子推力</span><span class="bad">紅圈 打滑</span>
+      </div>
     </div>
-    <div class="card"><h2>計算流程（SwerveJoystickCmd → SwerveSubsystem.drive）</h2><table id="pipe"></table></div>
   </div>
-  <div class="card full"><h2>各模組（SwerveModule.applyState）</h2><table id="mods"></table></div>
-  <div class="card full"><h2>症狀對照表：實車看到這個現象，可能是哪裡錯</h2><table id="guide"></table></div>
+
+  <!-- 右欄：v-t 圖 + 分頁 -->
+  <div class="col">
+    <div class="card">
+      <h2>v-t 圖
+        <span class="help" style="font-weight:400"><span class="key" style="background:var(--ok)"></span>目標 / 指令　<span class="key" style="background:var(--blue)"></span>實際</span>
+        <span class="sp" style="flex:1"></span>
+        <select id="vtWin"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="20">20 s</option></select>
+        <button id="vtPause">⏸ 暫停</button>
+      </h2>
+      <div class="vtgrid" id="vtgrid"></div>
+      <div class="help" style="margin-top:4px">驅動：目標 = optimize 後的輪速（× cos 前）。伺服：指令 = 轉向功率 × 最高轉速，實際含方向反 / 靜摩擦 / 倍率。標題 RMS = 視窗內兩線的均方根差。</div>
+    </div>
+
+    <div class="card">
+      <div class="tabs" id="tabs">
+        <button data-p="pPipe" class="on">計算流程</button>
+        <button data-p="pMods">各模組</button>
+        <button data-p="pFaults">故障注入</button>
+        <button data-p="pAuto">AUTO</button>
+        <button data-p="pGuide">症狀對照</button>
+      </div>
+      <div class="pane on" id="pPipe"><div class="help" id="pipeTitle" style="margin-bottom:4px"></div><table id="pipe"></table></div>
+      <div class="pane" id="pMods"><table id="mods"></table></div>
+      <div class="pane" id="pFaults">
+        <div class="bar"><select id="preset"><option value="">— 預設情境 —</option></select><button id="clear">全部清除</button></div>
+        <table id="faults"></table>
+        <table id="gfaults" style="margin-top:8px"></table>
+      </div>
+      <div class="pane" id="pAuto">
+        <div class="bar">
+          <select id="demo"></select>
+          <button id="aStart">▶ Start</button><button id="aStop">■ Stop</button><button id="aReset">⟲ Reset</button>
+          <button id="pushL">推車 ← 20 cm</button><button id="pushR">推車 → 20 cm</button>
+          <button id="drop" class="danger">Pinpoint 掉線：關</button>
+        </div>
+        <div class="row">
+          <table id="autoGains"></table>
+          <table id="autoStat"></table>
+        </div>
+        <div class="help" style="margin-top:6px">Start 一律從第一段重新開始（resetOdometry）。每段到點停 0.3 s 當作做動作。改 maxDecel / 側向加速度下次 Start 生效；kP 類即時生效。</div>
+      </div>
+      <div class="pane" id="pGuide"><table id="guide"></table></div>
+    </div>
+  </div>
 </main>
 <script>
 // =====================================================================
@@ -101,6 +176,8 @@ const GLOBAL_FAULTS = [
   { k: 'swap',         label: '硬體名稱對調', type: 'sel', opts: ['無', 'FL ↔ FR', 'FL ↔ BL', 'FL ↔ BR', 'FR ↔ BR'] },
   { k: 'loopMs',       label: 'OpMode 一圈時間 (ms)', type: 'num', def: 15, step: 5 },
   { k: 'servoSpeed',   label: '伺服最高轉速 (rad/s，power 1.0 時)', type: 'num', def: 8, step: 1 },
+  { k: 'batteryVolts', label: '電池電壓 (V)（低電量：可達速度變低，方向不可歪）', type: 'num', def: 12, step: 0.5 },
+  { k: 'pinpointDropout', label: 'Pinpoint 掉線（AUTO 應在 N 圈內停止）', type: 'bool' },
 ];
 
 // 預設情境：[模組 index（-1 = 全車）, key, 值]
@@ -126,6 +203,8 @@ const PRESETS = {
   '找不到陀螺儀': [[-1, 'gyroMissing', 1]],
   '陀螺儀漂移 3°/s': [[-1, 'gyroDrift', 3]],
   'Loop 太慢 (80 ms)': [[-1, 'loopMs', 80]],
+  '低電量 10.5 V': [[-1, 'batteryVolts', 10.5]],
+  'Pinpoint 掉線': [[-1, 'pinpointDropout', 1]],
 };
 
 // 症狀對照表
@@ -146,6 +225,8 @@ const GUIDE = [
   ['找不到陀螺儀', 'Field-centric 跟 Robot-centric 一模一樣（朝向一直是 0）。', 'Telemetry 看 Gyro 是不是 NONE，檢查 Robot Configuration 名稱。'],
   ['陀螺儀漂移', 'Field-centric 的「前方」慢慢轉走，按 A 重設後暫時恢復。', '靜止時看 Heading 有沒有慢慢變。初始化時機器人不要動。'],
   ['Loop 太慢', '輪子轉向會過衝、來回振盪。', 'Telemetry 看 loop 時間；減少 telemetry、用 bulk read。'],
+  ['電池電壓低', '全速變慢；有電壓補償時路線方向不變（先用可達速度 normalize，功率不會超過 1）。', 'Telemetry 看 Battery 那行的電壓與可達速度；換電池。'],
+  ['Pinpoint 掉線', 'AUTO：連續 N 圈不是 READY 就停車、後面的段不再跑。位置凍結，車子不會被推著走。', 'Telemetry 看 Pinpoint 狀態；檢查 I2C 線、pod 線。'],
 ];
 
 // =====================================================================
@@ -193,7 +274,7 @@ function buildFaultTable() {
     if (!p) return;
     await fetch('/clear');
     await fetch('/reset');
-    trail.length = 0;
+    clearHistory();
     for (const [m, k, v] of p) await fetch(`/set?m=${m}&k=${k}&v=${v}`);
   };
   document.getElementById('clear').onclick = () => { fetch('/clear'); sel.value = ''; };
@@ -269,15 +350,17 @@ async function tick() {
       const r = await fetch('/input', { method: 'POST',
         body: [i.lx, i.ly, i.rx, i.a ? 1 : 0, i.lb ? 1 : 0].join(',') });
       stateRef = await r.json();
+      await pullVt();
       setPill('srv', '模擬器：已連線', true);
     } catch (e) { setPill('srv', '模擬器：未連線（run.ps1 有在跑嗎？）', false); }
     busy = false;
   }
-  if (stateRef && stateRef.robot) render(stateRef);
+  if (stateRef && stateRef.robot) { render(stateRef); drawVt(stateRef); }
   requestAnimationFrame(tick);
 }
 function setPill(id, txt, ok) { const el = document.getElementById(id); el.textContent = txt; el.className = 'pill ' + (ok ? 'ok' : 'bad'); }
-document.getElementById('reset').onclick = () => { fetch('/reset'); trail.length = 0; };
+document.getElementById('reset').onclick = () => { fetch('/reset'); clearHistory(); };
+function clearHistory() { trail.length = 0; vtRows.length = 0; }
 
 // =====================================================================
 // 5. 畫面
@@ -291,26 +374,43 @@ const wrapDeg = x => ((x + 180) % 360 + 360) % 360 - 180;
 
 function render(s) {
   const mode = document.getElementById('mode');
-  mode.textContent = s.fieldRelative ? 'FIELD-centric' : 'ROBOT-centric';
-  mode.className = 'pill ' + (s.fieldRelative ? 'ok' : '');
+  const au = s.auto;
+  if (au.mode) { mode.textContent = 'AUTO：' + au.state; mode.className = 'pill ' + AUTO_STATE_CLS[au.state]; }
+  else { mode.textContent = s.fieldRelative ? 'FIELD-centric' : 'ROBOT-centric'; mode.className = 'pill ' + (s.fieldRelative ? 'ok' : ''); }
+  const st = s.stage, c = s.consts;
+  const batt = document.getElementById('batt');
+  batt.textContent = `電池 ${(+s.global.batteryVolts).toFixed(1)} V｜補償${c.voltComp ? '開' : '關'}｜可達 ${f(st.achievable)} m/s`;
+  batt.className = 'pill ' + (s.global.batteryVolts < 11.5 ? 'warn' : '');
 
   syncFaults(s);
+  syncAuto(s);
   drawField(s); drawBot(s);
 
-  const st = s.stage, c = s.consts;
-  document.getElementById('pipe').innerHTML =
-    head('步驟', 'x 往前', 'y 往左', '旋轉 逆時針') +
-    row('搖桿原始 (ly, lx, rx)', f(s.input.ly), f(s.input.lx), f(s.input.rx)) +
-    row('加負號後', f(st.x), f(st.y), f(st.t)) +
-    row(`死區 (${c.deadband})`, f(st.dbX), f(st.dbY), f(st.dbT)) +
-    row('SlewRateLimiter', f(st.slX), f(st.slY), f(st.slT)) +
-    row('× 速度上限 → drive()', f(st.vx) + ' m/s', f(st.vy) + ' m/s', f(st.omega) + ' rad/s') +
-    row(s.fieldRelative ? `field → robot（陀螺儀 ${d(s.robot.gyroDeg)}）` : 'robot 座標（不轉換）', f(st.rvx) + ' m/s', f(st.rvy) + ' m/s', f(st.romega) + ' rad/s') +
-    row('normalize 縮放', f(st.normScale), '', '') +
+  const fieldRow = (label) => row(label, f(st.rvx) + ' m/s', f(st.rvy) + ' m/s', f(st.romega) + ' rad/s');
+  const tail =
+    row(`normalize 縮放（上限 = 可達速度 ${f(st.achievable)} m/s @ ${(+st.compVolts).toFixed(1)} V）`, f(st.normScale), '', '') +
     row('機器人實際速度', f(s.robot.avx) + ' m/s', f(s.robot.avy) + ' m/s', f(s.robot.aomega) + ' rad/s') +
     row(`<span class="dim">真實朝向 ${d(s.robot.headingDeg)}｜位置 ${f(s.robot.x)}, ${f(s.robot.y)} m｜loop ${s.loopMs.toFixed(1)} ms</span>`, '', '', '');
+  if (au.mode) {
+    document.getElementById('pipeTitle').textContent = 'DriveToPose / CurveFollower → SwerveSubsystem.drive(…, true, dt)';
+    document.getElementById('pipe').innerHTML =
+      head('步驟', 'x', 'y', '旋轉 逆時針') +
+      row('控制器輸出（場地座標）', f(st.fx) + ' m/s', f(st.fy) + ' m/s', f(st.fomega) + ' rad/s') +
+      fieldRow(`field → robot（朝向 ${d(s.robot.odomDeg)} + ω·dt/2，dt ${(st.dt * 1000).toFixed(1)} ms）`) + tail;
+  } else {
+    document.getElementById('pipeTitle').textContent = `SwerveJoystickCmd → SwerveSubsystem.drive(…, dt ${(st.dt * 1000).toFixed(1)} ms)`;
+    document.getElementById('pipe').innerHTML =
+      head('步驟', 'x 往前', 'y 往左', '旋轉 逆時針') +
+      row('搖桿原始 (ly, lx, rx)', f(s.input.ly), f(s.input.lx), f(s.input.rx)) +
+      row('加負號後', f(st.x), f(st.y), f(st.t)) +
+      row(`死區 (${c.deadband})`, f(st.dbX), f(st.dbY), f(st.dbT)) +
+      row('加速度限制（平移 2D 向量 / 旋轉）', f(st.slX), f(st.slY), f(st.slT)) +
+      row('× 速度上限', f(st.vx) + ' m/s', f(st.vy) + ' m/s', f(st.omega) + ' rad/s') +
+      (s.fieldRelative ? row(`轉 +駕駛視角 ${d(c.driverForwardDeg)} → drive()`, f(st.fx) + ' m/s', f(st.fy) + ' m/s', f(st.fomega) + ' rad/s') : '') +
+      fieldRow(s.fieldRelative ? `field → robot（朝向 ${d(s.robot.odomDeg)} + ω·dt/2）` : 'robot 座標（不轉換）') + tail;
+  }
 
-  let m = head('模組', '裝在', '運動學角度', '運動學速度', 'optimize 角度', '程式讀到', '真實角度', '讀值誤差', '追角誤差', 'cos', '驅動功率', '轉向功率', '輪速 m/s', '打滑 m/s');
+  let m = head('模組', '裝在', '運動學角度', '運動學速度', 'optimize 角度', '程式讀到', '真實角度', '讀值誤差', '追角誤差', 'cos', '驅動功率', '轉向功率', '目標輪速', '實際輪速', '打滑 m/s');
   for (const x of s.modules) {
     const readErr = wrapDeg(x.measDeg - x.trueDeg);
     const slipCls = x.slip > 0.3 ? 'bad' : x.slip > 0.1 ? 'warn' : '';
@@ -321,7 +421,7 @@ function render(s) {
       d(x.measDeg), d(x.trueDeg),
       `<span class="${Math.abs(readErr) > 2 ? 'bad' : ''}">${d(readErr)}</span>`,
       x.active ? d(x.errDeg) : '—', x.active ? f(x.cos) : '—', f(x.drive),
-      `<span class="${turnCls}">${f(x.turn)}</span>`, f(x.wheelSpeed),
+      `<span class="${turnCls}">${f(x.turn)}</span>`, f(x.targetMps), f(x.wheelSpeed),
       `<span class="${slipCls}">${f(x.slip)}</span>`);
   }
   document.getElementById('mods').innerHTML = m;
@@ -333,14 +433,15 @@ function render(s) {
     : k.rot === 2 ? '<span class="warn">幾乎沒轉</span>' : '<span class="bad">✗ 轉反了</span>';
   const maxSlip = Math.max(...s.modules.map(x => x.slip));
   document.getElementById('checks').innerHTML =
-    head('檢查', '結果') +
-    row('正運動學驗算誤差', mark(k.fkErr < 1e-3, f(k.fkErr) + ' ✓', f(k.fkErr) + ' ✗')) +
-    row('輪速 ≤ 物理上限', mark(k.speedOk, '✓', '✗ 超過')) +
-    row('optimize 後轉向 ≤ 90°', mark(k.optOk, '✓', '✗')) +
-    row('實際移動方向 − 想要的方向', dirTxt) +
+    head('自動檢查', '') +
+    row('正運動學驗算', mark(k.fkErr < 1e-3, '✓', f(k.fkErr) + ' ✗')) +
+    row('輪速 ≤ 可達速度', mark(k.speedOk, '✓', '✗ 超過')) +
+    row('驅動功率 ≤ 1', mark(k.powerOk, '✓', '✗ 被 clamp')) +
+    row('optimize ≤ 90°', mark(k.optOk, '✓', '✗')) +
+    row('方向誤差', dirTxt) +
     row('旋轉方向', rotTxt) +
     row('最大打滑', `<span class="${maxSlip > 0.3 ? 'bad' : maxSlip > 0.1 ? 'warn' : 'ok'}">${f(maxSlip)} m/s</span>`) +
-    row('<span class="dim">輪子轉到位前方向誤差會暫時偏大，穩定後應接近 0°</span>', '');
+    '';
 }
 
 // 5-1 場地：場地座標 (x 往前, y 往左) → 螢幕 (右, 下)
@@ -360,7 +461,8 @@ function drawField(s) {
   trail.push([r.x, r.y]); if (trail.length > 2000) trail.shift();
   const ox0 = Math.round(r.x / FIELD_M) * FIELD_M, oy0 = Math.round(r.y / FIELD_M) * FIELD_M;
   const toV = (x, y) => toS(x - ox0, y - oy0);
-  g.strokeStyle = 'rgba(88,166,255,.45)'; g.beginPath();
+  if (s.auto.mode) drawPath(g, s, toV, sc);
+  g.strokeStyle = 'rgba(88,166,255,.45)'; g.lineWidth = 1.5; g.beginPath();
   trail.forEach((p, i) => { const [a, b] = toV(p[0], p[1]); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.stroke();
 
   const h = r.headingDeg * Math.PI / 180, L = s.consts.base / 2 + 0.06, Wd = s.consts.track / 2 + 0.06;
@@ -371,7 +473,13 @@ function drawField(s) {
   const [hx, hy] = corner(L + 0.08, 0), [ox, oy] = toV(r.x, r.y);
   g.beginPath(); g.moveTo(ox, oy); g.lineTo(hx, hy); g.stroke();
 
-  const spd = Math.hypot(s.stage.vx, s.stage.vy), ia = r.intendedDeg * Math.PI / 180;
+  // Pinpoint 讀到的位置（跟真實位置差 > 1 cm 才畫）
+  if (Math.hypot(r.odomX - r.x, r.odomY - r.y) > 0.01) {
+    const [px, py] = toV(r.odomX, r.odomY);
+    g.strokeStyle = '#56d4dd'; g.lineWidth = 2; g.beginPath();
+    g.moveTo(px - 7, py); g.lineTo(px + 7, py); g.moveTo(px, py - 7); g.lineTo(px, py + 7); g.stroke();
+  }
+  const spd = r.cmdSpeed, ia = r.intendedDeg * Math.PI / 180;
   if (spd > 0.01) arrow(g, ox, oy, ...toV(r.x + spd * Math.cos(ia) * 0.4, r.y + spd * Math.sin(ia) * 0.4), '#3fb950');
   arrow(g, ox, oy, ...toV(r.x + r.fvx * 0.4, r.y + r.fvy * 0.4), '#58a6ff');
   if (ox0 || oy0) { g.fillStyle = '#d29922'; g.fillText(`畫面已平移 (${ox0.toFixed(1)}, ${oy0.toFixed(1)}) m`, 8, 16); }
@@ -382,6 +490,7 @@ function drawBot(s) {
   const cv = document.getElementById('bot'), g = cv.getContext('2d');
   const W = cv.width, cx = W / 2, cy = W / 2;
   const sc = (W * 0.26) / Math.max(s.consts.base / 2, s.consts.track / 2);
+  const k = W / 360;                      // * 線長 / 字的位置照畫布大小縮放
   const toS = (x, y) => [cx - y * sc, cy - x * sc];
   g.clearRect(0, 0, W, W);
   const pos = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => [a * s.consts.base / 2, b * s.consts.track / 2]);
@@ -401,18 +510,18 @@ function drawBot(s) {
     const [px, py] = toS(...pos[m.pos]);
     if (m.slip > 0.1) {
       g.strokeStyle = m.slip > 0.3 ? '#f85149' : '#d29922'; g.lineWidth = 2;
-      g.beginPath(); g.arc(px, py, 34, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.arc(px, py, 34 * k, 0, Math.PI * 2); g.stroke();
     }
-    line(px, py, m.trueDeg, 24, '#c9d1d9', 8, []);
-    line(px, py, m.measDeg, 30, '#58a6ff', 2, []);
-    if (m.active) line(px, py, m.optAngleDeg, 30, '#3fb950', 2, [5, 4]);
+    line(px, py, m.trueDeg, 24 * k, '#c9d1d9', 8 * k, []);
+    line(px, py, m.measDeg, 30 * k, '#58a6ff', 2, []);
+    if (m.active) line(px, py, m.optAngleDeg, 30 * k, '#3fb950', 2, [5, 4]);
     if (Math.abs(m.wheelSpeed) > 0.01) {
-      const [ux, uy] = dir(m.trueDeg), len = 70 * m.wheelSpeed / s.consts.maxSpeed;
+      const [ux, uy] = dir(m.trueDeg), len = 70 * k * m.wheelSpeed / s.consts.maxSpeed;
       arrow(g, px, py, px + ux * len, py + uy * len, '#f0883e');
     }
     const label = m.name === NAMES[m.pos] ? m.name : `${m.name}→${NAMES[m.pos]}`;
     g.fillStyle = m.name === NAMES[m.pos] ? '#e6e8ee' : '#f85149';
-    g.fillText(label, px + (pos[m.pos][1] > 0 ? -78 : 40), py + 4);
+    g.fillText(label, px + (pos[m.pos][1] > 0 ? -78 * k : 40 * k), py + 4);
   });
 }
 
@@ -425,7 +534,249 @@ function arrow(g, x1, y1, x2, y2, color) {
   g.beginPath(); g.moveTo(x2, y2); g.lineTo(x2 - ux * 9 - uy * 5, y2 - uy * 9 + ux * 5); g.lineTo(x2 - ux * 9 + uy * 5, y2 - uy * 9 - ux * 5); g.closePath(); g.fill();
 }
 
+// =====================================================================
+// 6. AUTO 模式（key 要跟 SwerveDesktopSim.applyAutoGain / autoCommand 一致）
+// =====================================================================
+const AUTO_STATE_CLS = { IDLE: '', RUNNING: 'ok', ACTION: 'ok', DONE: 'ok', STOPPED: 'warn', ABORTED: 'bad' };
+const AUTO_GAINS = [
+  { k: 'kPTranslation',       label: 'kPTranslation ((m/s)/m)：最後幾公分收斂', step: 0.5 },
+  { k: 'kPTheta',             label: 'kPTheta ((rad/s)/rad)：朝向追 profile', step: 0.5 },
+  { k: 'kFThetaRadPerSec',    label: 'kFTheta (rad/s)：朝向 F 項，推過靜摩擦', step: 0.05 },
+  { k: 'pathEndTimeoutSec',   label: '尾端逾時 (s)：到尾端後最多等多久', step: 0.1 },
+  { k: 'maxDecelMps2',        label: '最大減速度 (m/s²)：√(2ad) 減速曲線 + 曲線速度表', step: 0.1 },
+  { k: 'kPCrossTrack',        label: 'kPCrossTrack ((m/s)/m)：偏離曲線拉回', step: 0.5 },
+  { k: 'maxLateralAccelMps2', label: '最大側向加速度 (m/s²)：彎道降速', step: 0.1 },
+];
+let pathData = null, pathLoading = false;
+const autoCmd = (cmd, v) => fetch(`/auto?cmd=${cmd}` + (v === undefined ? '' : `&v=${v}`));
+
+function buildAutoPanel() {
+  document.getElementById('autoGains').innerHTML = '<tr><th>AutoGains（即時）</th><th></th></tr>' +
+    AUTO_GAINS.map(g => `<tr><td>${g.label}</td><td><input type="number" id="ag_${g.k}" data-k="${g.k}" step="${g.step}"></td></tr>`).join('');
+  document.querySelectorAll('#autoGains input').forEach(el =>
+    el.addEventListener('change', () => fetch(`/set?m=-2&k=${el.dataset.k}&v=${el.value}`)));
+  document.getElementById('mTele').onclick = () => { autoCmd('mode', 0); clearHistory(); };
+  document.getElementById('mAuto').onclick = () => { autoCmd('mode', 1); clearHistory(); };
+  document.getElementById('demo').onchange = e => { autoCmd('demo', e.target.value); clearHistory(); };
+  document.getElementById('aStart').onclick = () => { autoCmd('start'); clearHistory(); };
+  document.getElementById('aStop').onclick = () => autoCmd('stop');
+  document.getElementById('aReset').onclick = () => { autoCmd('reset'); clearHistory(); };
+  document.getElementById('pushL').onclick = () => autoCmd('push', 1);
+  document.getElementById('pushR').onclick = () => autoCmd('push', -1);
+  document.getElementById('drop').onclick = () => setFault(-1, 'pinpointDropout', stateRef && stateRef.global.pinpointDropout ? 0 : 1);
+}
+
+// 6-1 同步 AUTO 面板（正在編輯的欄位不覆蓋）
+let lastAutoMode = null;
+function syncAuto(s) {
+  const a = s.auto, g = a.gains;
+  // 6-1-1 切到 AUTO 模式時自動打開 AUTO 分頁；切回 TeleOp 打開計算流程
+  if (a.mode !== lastAutoMode) { if (lastAutoMode !== null) showTab(a.mode ? 'pAuto' : 'pPipe'); lastAutoMode = a.mode; }
+  document.getElementById('mTele').classList.toggle('on', !a.mode);
+  document.getElementById('mAuto').classList.toggle('on', a.mode);
+  document.getElementById('autoLegend').style.display = a.mode ? '' : 'none';
+  const sel = document.getElementById('demo');
+  if (sel.options.length !== a.demos.length) sel.innerHTML = a.demos.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+  if (document.activeElement !== sel) sel.value = a.demo;
+  for (const x of AUTO_GAINS) {
+    const el = document.getElementById('ag_' + x.k);
+    if (document.activeElement !== el) el.value = +(+g[x.k]).toFixed(3);
+  }
+  const drop = document.getElementById('drop');
+  drop.textContent = 'Pinpoint 掉線：' + (s.global.pinpointDropout ? '開' : '關');
+  drop.classList.toggle('on', s.global.pinpointDropout);
+  ['aStart', 'aStop', 'aReset', 'pushL', 'pushR', 'demo', 'drop'].forEach(id => document.getElementById(id).disabled = !a.mode);
+
+  // 6-2 路徑幾何：版本變了才重抓
+  if (!pathLoading && (!pathData || pathData.version !== a.pathVersion)) {
+    pathLoading = true;
+    fetch('/path').then(r => r.json()).then(p => { pathData = p; }).finally(() => { pathLoading = false; });
+  }
+
+  // 6-3 狀態表
+  const na = '<span class="dim">—</span>';
+  const cls = (ok, warnOk) => ok ? 'ok' : (warnOk ? 'warn' : 'bad');
+  const over = a.segMaxActual > a.segLimit + 0.02;
+  let h = head('項目', '值');
+  h += row('狀態', `<span class="${AUTO_STATE_CLS[a.state] || ''}">${a.state}</span> ${a.message ? '｜' + a.message : ''}`);
+  h += row('第幾段', a.segCount ? `${a.segIndex + 1} / ${a.segCount}｜${a.segLabel || ''}` : na);
+  if (a.segCount) {
+    h += row('目標（m, deg）', `(${f(a.tx)}, ${f(a.ty)})｜${d(a.tDeg)}`);
+    h += row('距離誤差', `<span class="${cls(a.distErrCm < g.posTolCm, a.distErrCm < 5)}">${(+a.distErrCm).toFixed(2)} cm</span>（容許 ${(+g.posTolCm).toFixed(1)} cm，死區 ${(+g.posDeadbandCm).toFixed(1)} cm）`);
+    h += row('朝向誤差', a.headingErrDeg === null ? na
+      : `<span class="${cls(Math.abs(a.headingErrDeg) < g.headTolDeg, Math.abs(a.headingErrDeg) < 5)}">${(+a.headingErrDeg).toFixed(2)}°</span>（容許 ${(+g.headTolDeg).toFixed(1)}°，死區 ${(+g.headDeadbandDeg).toFixed(1)}°）`);
+    h += row('朝向落後 profile', a.setpointLagDeg === null ? na
+      : `${(+a.setpointLagDeg).toFixed(2)}°｜setpoint 角速度 ${(+a.setpointVelDeg).toFixed(1)}°/s`);
+    h += row('輸出速度', `${f(a.cmdSpeed)} m/s｜ω ${(+a.cmdOmegaDeg).toFixed(1)}°/s｜實際 ${f(a.actualSpeed)} m/s`);
+    h += row('這段最快 vs 上限', `<span class="${over ? 'bad' : 'ok'}">實際 ${f(a.segMaxActual)}</span>｜指令 ${f(a.segMaxCmd)}｜上限 ${f(a.segLimit)} m/s ${over ? '✗ 超速' : '✓'}`);
+    h += row('曲線進度', a.isCurve
+      ? `s ${f(a.curveS)} / ${f(a.curveLen)} m｜速度表 ${f(a.curveVmax)} m/s｜偏離 ${(+a.crossTrackCm).toFixed(2)} cm｜${a.handedOff ? '<span class="ok">已交給 DriveToPose</span>' : '跟隨中'}`
+      : na);
+    h += row('settle 計時', `${(+a.settleSec).toFixed(2)} / ${(+g.settleTimeSec).toFixed(2)} s`);
+    h += row('尾端逾時計時', `${(+a.endSec).toFixed(2)} / ${(+g.pathEndTimeoutSec).toFixed(2)} s${a.endTimedOut ? '（已逾時）' : ''}`);
+  }
+  h += row('Pinpoint（規則 C）', `<span class="${a.pinReady ? 'ok' : 'bad'}">${a.pinStatus}</span>｜連續異常 ${a.wdBad} / ${a.wdSamples} 圈｜${a.wdFaulted ? '<span class="bad">已判定掉線</span>' : '正常'}`);
+  h += row('動作 / 時間', `已做 ${a.actionsRun} 次動作｜總 ${(+a.elapsed).toFixed(1)} s｜這段 ${(+a.segElapsed).toFixed(1)} s`);
+  document.getElementById('autoStat').innerHTML = h;
+}
+
+// 6-4 場地上畫路徑：直線段、曲線取樣點（顏色 = 速度表）、目標、最近點
+function drawPath(g, s, toV, sc) {
+  const p = pathData, a = s.auto;
+  if (!p || !p.segs) return;
+  const headTick = (x, y, deg, len) => {
+    const h = deg * Math.PI / 180;
+    const [x1, y1] = toV(x, y), [x2, y2] = toV(x + len * Math.cos(h), y + len * Math.sin(h));
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+  };
+  let px = p.start.x, py = p.start.y;
+  p.segs.forEach((seg, i) => {
+    const cur = a.state !== 'IDLE' && i === a.segIndex;
+    if (seg.type === 'CURVE') {
+      // 控制多邊形（淡）
+      g.strokeStyle = 'rgba(138,144,160,.25)'; g.lineWidth = 1; g.setLineDash([3, 4]); g.beginPath();
+      seg.cp.forEach((c, j) => { const [u, v] = toV(c[0], c[1]); j ? g.lineTo(u, v) : g.moveTo(u, v); }); g.stroke(); g.setLineDash([]);
+      g.fillStyle = 'rgba(138,144,160,.6)';
+      seg.cp.slice(1, -1).forEach(c => { const [u, v] = toV(c[0], c[1]); g.fillRect(u - 2.5, v - 2.5, 5, 5); });
+      // 取樣點：顏色 = 速度表 ÷ 這段上限
+      for (let j = 0; j < seg.sx.length; j++) {
+        const t = Math.max(0, Math.min(1, (seg.sv[j] === null ? seg.max : Math.min(seg.sv[j], seg.max)) / seg.max));
+        g.fillStyle = `hsl(${t * 120},75%,${cur ? 55 : 42}%)`;
+        const [u, v] = toV(seg.sx[j], seg.sy[j]);
+        g.beginPath(); g.arc(u, v, cur ? 2.6 : 2, 0, Math.PI * 2); g.fill();
+      }
+    } else {
+      g.strokeStyle = cur ? 'rgba(210,153,34,.8)' : 'rgba(138,144,160,.45)'; g.lineWidth = cur ? 2 : 1.2; g.setLineDash([6, 5]);
+      const [u1, v1] = toV(px, py), [u2, v2] = toV(seg.x, seg.y);
+      g.beginPath(); g.moveTo(u1, v1); g.lineTo(u2, v2); g.stroke(); g.setLineDash([]);
+    }
+    // 終點 + 終點車頭
+    const [ux, uy] = toV(seg.x, seg.y);
+    g.strokeStyle = cur ? '#d29922' : 'rgba(138,144,160,.7)'; g.lineWidth = cur ? 2.5 : 1.2;
+    g.beginPath(); g.arc(ux, uy, cur ? 9 : 5, 0, Math.PI * 2); g.stroke();
+    if (cur) { g.beginPath(); g.arc(ux, uy, 3, 0, Math.PI * 2); g.stroke(); }
+    headTick(seg.x, seg.y, seg.deg, cur ? 0.22 : 0.12);
+    px = seg.x; py = seg.y;
+  });
+  // 起點
+  g.strokeStyle = 'rgba(63,185,80,.7)'; g.lineWidth = 1.5;
+  const [sx, sy] = toV(p.start.x, p.start.y); g.strokeRect(sx - 5, sy - 5, 10, 10);
+  // 曲線最近點 → 車子
+  if (a.isCurve && !a.handedOff && a.cx !== undefined) {
+    const [cx, cy] = toV(a.cx, a.cy), [rx, ry] = toV(s.robot.odomX, s.robot.odomY);
+    g.strokeStyle = '#d2a8ff'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx, cy); g.lineTo(rx, ry); g.stroke();
+    g.fillStyle = '#d2a8ff'; g.beginPath(); g.arc(cx, cy, 4.5, 0, Math.PI * 2); g.fill();
+  }
+}
+
+// =====================================================================
+// 7. 分頁
+// =====================================================================
+function showTab(id) {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === id));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === id));
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.p));
+
+// =====================================================================
+// 8. v-t 圖（資料由模擬器每圈記錄，/vt?since= 抓新的，不會漏點）
+//    每筆 row：[t, 再每顆模組 4 個值：驅動目標 m/s、驅動實際 m/s、伺服指令 deg/s、伺服實際 deg/s]
+// =====================================================================
+const vtRows = [];
+let vtLastT = -1, vtPaused = false;
+const VT_KEEP_SEC = 25;                     // 瀏覽器最多保留幾秒（≥ 最大視窗 20 s）
+
+// 8-1 建立 8 張圖：上排驅動馬達、下排轉向伺服（順序 = 程式裡的 FL, FR, BL, BR）
+const vtCanvases = { drive: [], servo: [] };
+(function buildVt() {
+  const grid = document.getElementById('vtgrid');
+  for (const kind of ['drive', 'servo']) {
+    grid.insertAdjacentHTML('beforeend', `<div class="lab">${kind === 'drive' ? '驅動馬達 (m/s)' : '轉向伺服 (deg/s)'}</div>`);
+    for (let i = 0; i < 4; i++) {
+      const cv = document.createElement('canvas');
+      grid.appendChild(cv);
+      vtCanvases[kind].push(cv);
+    }
+  }
+  document.getElementById('vtPause').onclick = e => {
+    vtPaused = !vtPaused;
+    e.target.textContent = vtPaused ? '▶ 繼續' : '⏸ 暫停';
+    e.target.classList.toggle('on', vtPaused);
+  };
+})();
+
+// 8-2 抓新紀錄（暫停時照樣抓，繼續後畫面是連續的）
+async function pullVt() {
+  try {
+    const r = await (await fetch('/vt?since=' + vtLastT)).json();
+    for (const row of r.rows) vtRows.push(row);
+    if (r.rows.length) vtLastT = r.rows[r.rows.length - 1][0];
+    const cut = vtLastT - VT_KEEP_SEC;
+    let n = 0; while (n < vtRows.length && vtRows[n][0] < cut) n++;
+    if (n) vtRows.splice(0, n);
+  } catch (e) { /* 模擬器沒開：下次再試 */ }
+}
+
+// 8-3 畫全部 8 張
+function drawVt(s) {
+  if (vtPaused) return;
+  const win = +document.getElementById('vtWin').value;
+  const tEnd = vtRows.length ? vtRows[vtRows.length - 1][0] : 0;
+  const rows = vtRows.filter(r => r[0] >= tEnd - win);
+  const driveMax = s.consts.maxSpeed * 1.1;
+  const servoMax = s.global.servoSpeed * 180 / Math.PI * 1.1;
+  for (let i = 0; i < 4; i++) {
+    const name = s.modules[i].name;
+    drawVtChart(vtCanvases.drive[i], rows, tEnd, win, 1 + i * 4, 2 + i * 4, driveMax, name + ' 驅動', 2);
+    drawVtChart(vtCanvases.servo[i], rows, tEnd, win, 3 + i * 4, 4 + i * 4, servoMax, name + ' 伺服', 0);
+  }
+}
+
+// 8-4 畫一張：目標（綠）+ 實際（藍），y 軸固定 ±上限，四顆可以直接比
+function drawVtChart(cv, rows, tEnd, win, iTgt, iAct, yMax, title, digits) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const padL = 4, padR = 4, padT = 18, padB = 4;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const xOf = t => padL + (t - (tEnd - win)) / win * pw;
+  const yOf = v => padT + ph / 2 - Math.max(-1, Math.min(1, v / yMax)) * ph / 2;
+
+  // 8-4-1 格線：0、±上限、每秒一條直線
+  g.strokeStyle = '#1d2129'; g.lineWidth = 1;
+  for (let t = Math.ceil(tEnd - win); t <= tEnd; t++) { const x = xOf(t); g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + ph); g.stroke(); }
+  g.strokeStyle = '#2e323c';
+  g.beginPath(); g.moveTo(padL, yOf(0)); g.lineTo(padL + pw, yOf(0)); g.stroke();
+
+  // 8-4-2 兩條線
+  const line = (idx, color, width) => {
+    g.strokeStyle = color; g.lineWidth = width; g.lineJoin = 'round'; g.beginPath();
+    rows.forEach((r, k) => { const x = xOf(r[0]), y = yOf(r[idx]); k ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  };
+  if (rows.length > 1) { line(iTgt, 'rgba(63,185,80,.9)', 1.5); line(iAct, '#58a6ff', 2); }
+
+  // 8-4-3 標題：名稱、視窗內 RMS 誤差（大就變色；目前數值看「各模組」分頁）
+  let sq = 0; for (const r of rows) sq += (r[iAct] - r[iTgt]) ** 2;
+  const rms = rows.length ? Math.sqrt(sq / rows.length) : 0;
+  const rel = rms / (yMax / 1.1);
+  g.font = '600 11px "Segoe UI",sans-serif'; g.fillStyle = '#e6e8ee'; g.textBaseline = 'top';
+  g.fillText(title, padL + 2, 3);
+  g.font = '11px "Segoe UI",sans-serif'; g.textAlign = 'right';
+  g.fillStyle = rel > 0.15 ? '#f85149' : rel > 0.05 ? '#d29922' : '#7d8494';
+  g.fillText(`RMS ${rms.toFixed(digits)}`, W - padR - 2, 3);
+  g.textAlign = 'left';
+  g.fillStyle = '#4a5060'; g.textBaseline = 'bottom';
+  g.fillText('±' + (yMax / 1.1).toFixed(digits), padL + 2, padT + ph);
+}
+
 buildFaultTable();
+buildAutoPanel();
 requestAnimationFrame(tick);
 </script>
 </body>

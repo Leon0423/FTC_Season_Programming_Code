@@ -3,16 +3,32 @@ package desktopsim;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.PIDController;
+import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.wpilibcontroller.SimpleMotorFeedforward;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
+import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Rotation2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.ChassisSpeeds;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveDriveKinematics;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveModuleState;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.util.MathUtils;
+import org.firstinspires.ftc.teamcode.Swerve.VectorSlewRateLimiter;
+import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
+import org.firstinspires.ftc.teamcode.Swerve.auto.AutoGains;
+import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
+import org.firstinspires.ftc.teamcode.Swerve.auto.BezierCurve;
+import org.firstinspires.ftc.teamcode.Swerve.auto.CurveFollower;
+import org.firstinspires.ftc.teamcode.Swerve.auto.DriveToPoseController;
+import org.firstinspires.ftc.teamcode.Swerve.auto.FieldSpeeds;
+import org.firstinspires.ftc.teamcode.Swerve.auto.HeadingController;
+import org.firstinspires.ftc.teamcode.Swerve.auto.PathBuilder;
+import org.firstinspires.ftc.teamcode.Swerve.auto.PathSegment;
+import org.firstinspires.ftc.teamcode.Swerve.auto.PinpointWatchdog;
 import org.firstinspires.ftc.teamcode.Swerve.config.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
 
@@ -24,7 +40,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
@@ -33,15 +51,18 @@ import java.util.Random;
  * 電腦版 Swerve 模擬器（不接機器人，用電腦上的搖桿測試計算）
  *
  *   直接使用 TeamCode 裡的真實類別：
- *     Constants（尺寸、速度上限、PIDF、死區、加速度限制）
+ *     Constants（尺寸、速度上限、PIDF、死區、加速度限制、前饋、Auto 常數）
  *     SolversLib：SlewRateLimiter / ChassisSpeeds / SwerveDriveKinematics /
- *                 SwerveModuleState.optimize / PIDController
+ *                 SwerveModuleState.optimize / PIDController / SimpleMotorFeedforward
+ *     Swerve/auto：PathBuilder / DriveToPoseController / CurveFollower / BezierCurve /
+ *                  PinpointWatchdog（AUTO 模式，純計算類別原封不動拿來跑）
  *   無法直接使用的（需要硬體）就照抄邏輯，並註明對應原始檔：
  *     SwerveJoystickCmd.execute()、SwerveSubsystem.drive() / setModuleStates()、
- *     SwerveModule.setDesiredState() / applyState() / calculateTurn()
+ *     SwerveModule.setDesiredState() / applyState() / calculateTurn()、
+ *     Swerve_PoseAuto 每圈流程（計畫 1-5）
  *   ! 修改上面這些方法時，這裡要一起改，否則模擬結果跟實車不同
  *
- *   可以注入硬體故障（馬達反轉、伺服反轉、offset 偏差、陀螺儀反向…），
+ *   可以注入硬體故障（馬達反轉、伺服反轉、offset 偏差、陀螺儀反向、低電量、Pinpoint 掉線…），
  *   看程式在「硬體裝錯 / 設定錯」時會出現什麼症狀。
  *
  *   搖桿由瀏覽器的 Gamepad API 讀取，透過 HTTP 傳給這支程式。
@@ -51,16 +72,19 @@ import java.util.Random;
  *   1. 欄位：模擬設定
  *   2. 欄位：故障設定（全車）
  *   3. 欄位：模擬狀態
- *   4. 主程式 / HTTP
- *   5. 主迴圈（對應 Swerve_TeleOp.runOpMode 的 while 迴圈）
- *   6. 搖桿駕駛（對應 SwerveJoystickCmd.execute）
- *   7. 底盤輸出（對應 SwerveSubsystem.drive / setModuleStates）
- *   8. 物理模擬（假的機器人）
- *   9. 自動檢查
- *  10. JSON 輸出
- *  11. 工具方法
- *  12. 內部類別：Fault（單顆模組的故障）
- *  13. 內部類別：SimModule（對應 SwerveModule + 假硬體）
+ *   4. 欄位：AUTO 模式
+ *   5. 主程式 / HTTP
+ *   6. 主迴圈（對應 Swerve_TeleOp / Swerve_PoseAuto 的 while 迴圈）
+ *   7. 搖桿駕駛（對應 SwerveJoystickCmd.execute）
+ *   8. AUTO 模式（對應 Swerve_PoseAuto 每圈流程）
+ *   9. 示範路徑（PathBuilder，Pedro 座標 in / deg）
+ *  10. 底盤輸出（對應 SwerveSubsystem.drive / setModuleStates）
+ *  11. 物理模擬（假的機器人 + 假 Pinpoint）
+ *  12. 自動檢查
+ *  13. JSON 輸出
+ *  14. 工具方法
+ *  15. 內部類別：Fault（單顆模組的故障）
+ *  16. 內部類別：SimModule（對應 SwerveModule + 假硬體）
  */
 public class SwerveDesktopSim {
 
@@ -74,6 +98,21 @@ public class SwerveDesktopSim {
     // ? 實際轉速未量測，只影響轉向追角度的快慢，不影響計算是否正確
     private double servoMaxRadPerSec = 8.0;
 
+    // 1-1 模擬電池電壓（單位 V）：真實底盤 = voltageSensor 讀值；預設標稱電壓（12 V）
+    // * 實際輪速 = 功率 × 電壓 換算成 12 V 功率，再用 Constants 的 kS / kV 反推（假設前饋量得準）
+    private double simBatteryVolts = DriveConstants.kNominalVoltageVolts;
+
+    // 1-2 駕駛視角（對應 SwerveSubsystem.kDriverForwardHeadingRad）
+    // ! 真實程式的換算在 SwerveSubsystem（private），模擬器無法拿到，只能在這裡再換算一次
+    private static final double kDriverForwardHeadingRad =
+            Math.toRadians(TeleOpStartConstants.kDriverForwardHeadingDeg);
+    private static final double kDriverForwardCos = Math.cos(kDriverForwardHeadingRad);
+    private static final double kDriverForwardSin = Math.sin(kDriverForwardHeadingRad);
+
+    // 1-3 AUTO 模式設定
+    private static final double kFakeActionSec = 0.3;     // 單位 s：每段到點後「做動作」的假等待時間
+    private static final double kPushMeters = 0.20;       // 單位 m：「推車」按鈕把車往側面推多遠
+
     // =====================================================================
     // 2. 欄位：故障設定（全車），單顆模組的故障在 Fault 類別
     // =====================================================================
@@ -81,6 +120,7 @@ public class SwerveDesktopSim {
     private boolean gyroReversed = false;       // 陀螺儀方向反（例如 Hub 方向設錯）
     private double gyroDriftDegPerSec = 0.0;    // 陀螺儀漂移（deg/s）
     private boolean gyroMissing = false;        // 找不到陀螺儀（GyroType.NONE，朝向固定 0）
+    private boolean pinpointDropout = false;    // Pinpoint 掉線（狀態不是 READY，位置 / 朝向凍結）
     private int swapMode = 0;                   // 硬體名稱對調：0 無、1 FL↔FR、2 FL↔BL、3 FL↔BR、4 FR↔BR
     private long loopPeriodMs = 15;             // OpMode 一圈的時間（太慢時 PID 容易振盪）
 
@@ -98,81 +138,173 @@ public class SwerveDesktopSim {
 
     // 3-2 駕駛狀態
     private boolean fieldRelative = true;               // 對應 Swerve_TeleOp.fieldRelative
-    private SlewRateLimiter xLimiter, yLimiter, turningLimiter;
+    // * 平移用 VectorSlewRateLimiter（跟 SwerveJoystickCmd 同一個類別），旋轉用 SolversLib SlewRateLimiter
+    private final VectorSlewRateLimiter translationLimiter =
+            new VectorSlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+    private SlewRateLimiter turningLimiter;
 
     // 3-3 假機器人（場地座標：+x 往前遠離聯盟牆，+y 往左，逆時針為正）
     private double poseX, poseY, trueHeadingRad;
     private double gyroRawRad = 0.0;                    // 陀螺儀自己累積的角度（含反向 / 漂移）
-    private double gyroZeroRad = 0.0;                   // 按 A 時的陀螺儀讀值
-    private double trueHeadingAtZeroRad = 0.0;          // 按 A 時的真實朝向（= 駕駛心中的場地前方）
+    private double gyroZeroRad = 0.0;                   // 重設朝向時的陀螺儀原始讀值（扣掉設定的朝向）
+    // * 重設朝向那一刻「真實朝向 − 程式朝向」：用來把程式的場地方向換回真實場地方向（9-4 方向檢查）
+    private double trueMinusGyroAtResetRad = 0.0;
 
-    // 3-4 四顆模組（陣列順序 = 程式裡的 FL, FR, BL, BR）
+    // 3-4 假 Pinpoint 里程計（程式讀到的位置；朝向 = 陀螺儀）
+    // * 用「機器人座標實際速度 × 程式讀到的朝向」積分，陀螺儀故障會跟著讓位置歪掉，跟實車一樣
+    private double odomX, odomY, odomHeadingRad;
+
+    // 3-5 四顆模組（陣列順序 = 程式裡的 FL, FR, BL, BR）
     private final SimModule[] modules = new SimModule[4];
     private int[] physicalIndex = {0, 1, 2, 3};         // 程式的第 i 顆模組，實際裝在哪個位置
 
-    // 3-5 中間計算結果（給畫面顯示）
+    // 3-6 中間計算結果（給畫面顯示）
     private double dbX, dbY, dbT;                       // 死區後
     private double slX, slY, slT;                       // SlewRateLimiter 後（-1 ~ 1）
-    private double cmdVx, cmdVy, cmdOmega;              // 送進 drive() 的速度
+    private double cmdVx, cmdVy, cmdOmega;              // 搖桿換算的速度（駕駛視角轉換前）
+    private double driveVx, driveVy, driveOmega;        // 實際送進 drive() 的速度（場地或機器人座標）
+    private double driveDtSec;                          // 送進 drive() 的 dt（TeleOp / Auto 都 clamp 到 kMaxControlDtSec）
     private ChassisSpeeds robotSpeeds = new ChassisSpeeds();
     private final SwerveModuleState[] rawStates = new SwerveModuleState[4];   // 運動學結果
     private final SwerveModuleState[] normStates = new SwerveModuleState[4];  // normalize 後
     private double normalizeScale = 1.0;
+    private double compVolts = DriveConstants.kNominalVoltageVolts;           // 補償用電壓 (V)
+    private double achievableMps = DriveConstants.kMaxAchievableSpeedMps;     // normalize 用的可達速度
     private ChassisSpeeds actualRobotSpeeds = new ChassisSpeeds();
     private double actualFieldVx, actualFieldVy;
     private final double[] slipMps = new double[4];     // 各實體位置的輪子打滑速度
     private double loopDtMs;
 
+    // 3-7 v-t 圖紀錄（每圈一筆，網頁用 /vt?since= 抓新的）
+    // * 每筆：[模擬時間 s, 再每顆模組 4 個值：驅動目標 m/s、驅動實際 m/s、伺服指令 deg/s、伺服實際 deg/s]
+    // * 放在模擬器這邊記錄，網頁更新比 loop 慢也不會漏點
+    private static final int kVtCapacity = 4000;        // 約 60 s（loop 15 ms）
+    private static final int kVtWidth = 1 + 4 * 4;
+    private final double[][] vtBuf = new double[kVtCapacity][kVtWidth];
+    private int vtHead = 0;                             // 下一筆要寫的位置
+    private int vtCount = 0;
+    private double simTimeSec = 0.0;                    // 單位 s：模擬時間（只增不減，網頁用它判斷哪些是新紀錄）
+
     private final Random random = new Random();
     private volatile String latestJson = "{}";
 
     // =====================================================================
-    // 4. 主程式 / HTTP
+    // 4. 欄位：AUTO 模式
+    // =====================================================================
+
+    private enum AutoState {
+        IDLE,       // 已選路徑，車子放在起點，等 Start
+        RUNNING,    // 正在跑某一段
+        ACTION,     // 到點，停車做動作（假等待 kFakeActionSec）
+        DONE,       // 全部跑完
+        STOPPED,    // 使用者按 Stop
+        ABORTED     // Pinpoint 掉線，Auto 結束（規則 C）
+    }
+
+    // 4-1 模式與狀態
+    private boolean autoMode = false;                   // false = TeleOp（搖桿）、true = AUTO
+    private AutoState autoState = AutoState.IDLE;
+    private String autoMessage = "";
+
+    // 4-2 控制器（真實類別）；網頁改的是同一個 AutoGains，控制器即時生效
+    // ! BezierCurve 的速度表在建立時就算好，改 maxDecel / maxLateralAccel 要重建路徑才會生效
+    private final AutoGains autoGains = AutoGains.defaults();
+    private DriveToPoseController driveToPose = new DriveToPoseController(autoGains);
+    private CurveFollower curveFollower = new CurveFollower(autoGains);
+    // * 對應 Swerve_PoseAuto 的 autoWatchdog：整場 Auto 共用一個，只在 Start 時 reset
+    private final PinpointWatchdog watchdog = new PinpointWatchdog(AutoConstants.kPinpointFaultSamples);
+
+    // 4-3 路徑
+    private int demoIndex = 0;
+    private Pose2d autoStartPose = new Pose2d(0.0, 0.0, 0.0);
+    private List<PathSegment> segments = Collections.emptyList();
+    private int pathVersion = 0;
+    private volatile String pathJson = "{}";
+
+    // 4-4 執行狀態
+    private int segIndex = 0;
+    private double actionTimerSec = 0.0;
+    private int actionsRun = 0;
+    private double autoElapsedSec = 0.0;
+    private double segElapsedSec = 0.0;
+    private FieldSpeeds lastAutoSpeeds = FieldSpeeds.zero();
+    private double segMaxActualSpeedMps = 0.0;          // 這段實際最快速度（物理模擬）
+    private double segMaxCmdSpeedMps = 0.0;             // 這段控制器輸出的最大平移速度
+
+    // =====================================================================
+    // 5. 主程式 / HTTP
     // =====================================================================
 
     public static void main(String[] args) throws Exception {
         Path webDir = Paths.get(args.length > 0 ? args[0] : "web").toAbsolutePath();
         SwerveDesktopSim sim = new SwerveDesktopSim();
         sim.reset();
+        sim.rebuildPath();
 
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", kPort), 0);
+        // * 第 2 個參數可以指定 port（預設 kPort），同時開兩個模擬器比較用
+        int port = args.length > 1 ? Integer.parseInt(args[1]) : kPort;
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
 
-        // 4-1 網頁
+        // 5-1 網頁
         server.createContext("/", ex -> {
             byte[] html = Files.readAllBytes(webDir.resolve("index.html"));
             send(ex, 200, "text/html; charset=utf-8", html);
         });
 
-        // 4-2 瀏覽器送搖桿：body = "lx,ly,rx,a,lb"，回傳最新狀態 JSON
+        // 5-2 瀏覽器送搖桿：body = "lx,ly,rx,a,lb"，回傳最新狀態 JSON
         server.createContext("/input", ex -> {
             String body = readBody(ex);
             sim.setInput(body);
             send(ex, 200, "application/json", sim.latestJson.getBytes(StandardCharsets.UTF_8));
         });
 
-        // 4-3 重設位置（故障設定保留）
+        // 5-2-1 v-t 圖資料：/vt?since=上次最後一筆的時間，回傳之後的紀錄
+        server.createContext("/vt", ex -> {
+            Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
+            double since = -1.0;
+            try { since = Double.parseDouble(q.getOrDefault("since", "-1")); } catch (NumberFormatException ignored) { }
+            String json;
+            synchronized (sim) { json = sim.buildVtJson(since); }
+            send(ex, 200, "application/json", json.getBytes(StandardCharsets.UTF_8));
+        });
+
+        // 5-3 重設位置（故障設定保留；AUTO 模式時放回路徑起點）
         server.createContext("/reset", ex -> {
-            synchronized (sim) { sim.reset(); }
+            synchronized (sim) {
+                sim.reset();
+                if (sim.autoMode) sim.resetAuto();
+            }
             send(ex, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
         });
 
-        // 4-4 設定：/set?m=0&k=driveReversed&v=1（m = -1 代表全車設定）
+        // 5-4 設定：/set?m=0&k=driveReversed&v=1（m = -1 全車設定、m = -2 Auto 調參值）
         server.createContext("/set", ex -> {
             Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
             synchronized (sim) { sim.applySetting(q.get("m"), q.get("k"), q.get("v")); }
             send(ex, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
         });
 
-        // 4-5 清除所有故障
+        // 5-5 清除所有故障
         server.createContext("/clear", ex -> {
             synchronized (sim) { sim.clearFaults(); }
             send(ex, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
         });
 
-        server.start();
-        System.out.println("Swerve simulator: http://localhost:" + kPort);
+        // 5-6 AUTO 指令：/auto?cmd=mode|demo|start|stop|reset|push&v=...
+        server.createContext("/auto", ex -> {
+            Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
+            synchronized (sim) { sim.autoCommand(q.get("cmd"), q.get("v")); }
+            send(ex, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
+        });
 
-        // 4-6 主迴圈
+        // 5-7 路徑幾何（取樣點、速度表）：只在 pathVersion 改變時由網頁抓一次
+        server.createContext("/path", ex ->
+                send(ex, 200, "application/json", sim.pathJson.getBytes(StandardCharsets.UTF_8)));
+
+        server.start();
+        System.out.println("Swerve simulator: http://localhost:" + port);
+
+        // 5-8 主迴圈
         long last = System.nanoTime();
         while (true) {
             long now = System.nanoTime();
@@ -181,6 +313,7 @@ public class SwerveDesktopSim {
             long period;
             synchronized (sim) {
                 sim.loop(dt);
+                sim.recordVt();
                 sim.latestJson = sim.buildJson();
                 period = sim.loopPeriodMs;
             }
@@ -201,9 +334,11 @@ public class SwerveDesktopSim {
 
     private void reset() {
         poseX = 0; poseY = 0; trueHeadingRad = 0;
-        gyroRawRad = 0; gyroZeroRad = 0; trueHeadingAtZeroRad = 0;
+        gyroRawRad = 0; gyroZeroRad = 0; trueMinusGyroAtResetRad = 0;
+        odomX = 0; odomY = 0; odomHeadingRad = 0;
         PodConfig[] pods = DriveConstants.kAllPods;
         for (int i = 0; i < 4; i++) modules[i] = new SimModule(pods[i], faults[i]);
+        actualRobotSpeeds = new ChassisSpeeds();
         createLimiters();
     }
 
@@ -212,10 +347,12 @@ public class SwerveDesktopSim {
         gyroReversed = false;
         gyroDriftDegPerSec = 0;
         gyroMissing = false;
+        setPinpointDropout(false);
         swapMode = 0;
         updateSwap();
         loopPeriodMs = 15;
         servoMaxRadPerSec = 8.0;
+        simBatteryVolts = DriveConstants.kNominalVoltageVolts;
     }
 
     /** 套用網頁傳來的一個設定值 */
@@ -229,23 +366,32 @@ public class SwerveDesktopSim {
         } catch (NumberFormatException e) {
             return;
         }
+        if (Double.isNaN(val) || Double.isInfinite(val)) return;
         boolean on = val != 0;
 
-        // 4-7 全車設定
+        // 5-9 Auto 調參值（同一個 AutoGains，控制器下一圈就用新值）
+        if (idx == -2) {
+            applyAutoGain(k, val);
+            return;
+        }
+
+        // 5-10 全車設定
         if (idx < 0) {
             switch (k) {
                 case "gyroReversed": gyroReversed = on; break;
                 case "gyroDrift": gyroDriftDegPerSec = val; break;
                 case "gyroMissing": gyroMissing = on; break;
+                case "pinpointDropout": setPinpointDropout(on); break;
                 case "swap": swapMode = (int) val; updateSwap(); break;
                 case "loopMs": loopPeriodMs = (long) MathUtils.clamp(val, 5, 200); break;
                 case "servoSpeed": servoMaxRadPerSec = MathUtils.clamp(val, 0.5, 30); break;
+                case "batteryVolts": simBatteryVolts = MathUtils.clamp(val, 6.0, 14.5); break;
                 default: break;
             }
             return;
         }
 
-        // 4-8 單顆模組故障
+        // 5-11 單顆模組故障
         if (idx > 3) return;
         Fault f = faults[idx];
         switch (k) {
@@ -261,6 +407,41 @@ public class SwerveDesktopSim {
             case "encoderDead": f.encoderDead = on; break;
             default: break;
         }
+    }
+
+    /** Auto 調參值（網頁 m = -2） */
+    private void applyAutoGain(String k, double val) {
+        boolean curveTableChanged = false;
+        switch (k) {
+            case "kPTranslation": autoGains.kPTranslation = clamp(val, 0.0, 50.0); break;
+            case "kPTheta": autoGains.kPTheta = clamp(val, 0.0, 30.0); break;
+            case "kFThetaRadPerSec": autoGains.kFThetaRadPerSec = clamp(val, 0.0, 1.0); break;
+            case "pathEndTimeoutSec": autoGains.pathEndTimeoutSec = clamp(val, 0.1, 3.0); break;
+            case "maxDecelMps2":
+                autoGains.maxDecelMps2 = clamp(val, 0.05, 10.0);
+                curveTableChanged = true;
+                break;
+            case "kPCrossTrack": autoGains.kPCrossTrack = clamp(val, 0.0, 20.0); break;
+            case "maxLateralAccelMps2":
+                autoGains.maxLateralAccelMps2 = clamp(val, 0.05, 10.0);
+                curveTableChanged = true;
+                break;
+            default: return;
+        }
+        // * 曲線速度表在 BezierCurve 建立時算好：沒在跑就立刻重建，跑到一半則下次 Start 才生效
+        if (curveTableChanged) {
+            if (isAutoRunning()) {
+                autoMessage = "曲線速度表（maxDecel / maxLateralAccel）下次 Start 才重建";
+            } else {
+                rebuildPath();
+            }
+        }
+    }
+
+    /** Pinpoint 掉線開關；恢復時朝向跟陀螺儀重新同步 */
+    private void setPinpointDropout(boolean on) {
+        pinpointDropout = on;
+        if (!on) odomHeadingRad = getGyroHeadingRad();
     }
 
     /** 硬體名稱對調：程式的第 i 顆模組實際控制的是哪個位置的硬體 */
@@ -279,58 +460,88 @@ public class SwerveDesktopSim {
     }
 
     // =====================================================================
-    // 5. 主迴圈（對應 Swerve_TeleOp.runOpMode 的 while 迴圈）
+    // 6. 主迴圈（對應 Swerve_TeleOp / Swerve_PoseAuto 的 while 迴圈）
     // =====================================================================
 
     private void loop(double dt) {
         loopDtMs = dt * 1000;
+        simTimeSec += dt;
 
-        // 5-1 搖桿超過 0.5 秒沒更新（網頁關掉 / 搖桿斷線）→ 當作放開
+        // 6-1 搖桿超過 0.5 秒沒更新（網頁關掉 / 搖桿斷線）→ 當作放開
         if (System.currentTimeMillis() - lastInputMs > 500) {
             inLx = inLy = inRx = 0; inA = inLb = false;
         }
 
-        // 5-2 先讓假機器人依「目前實際輪子狀態」移動一步（相當於真實世界）
+        // 6-2 先讓假機器人依「目前實際輪子狀態」移動一步（相當於真實世界 + swerve.periodic() 讀感測器）
         stepPhysics(dt);
 
-        // 5-3 handleButtons()：A 重設陀螺儀、LB 切換模式（按下瞬間觸發）
-        if (inA && !prevA) {
-            gyroZeroRad = gyroRawRad;
-            trueHeadingAtZeroRad = trueHeadingRad;
+        // 6-3 AUTO 模式：搖桿不用，改跑路徑
+        if (autoMode) {
+            prevA = inA; prevLb = inLb;
+            autoLoop(dt);
+            return;
         }
+
+        // 6-4 handleButtons()：A 重設駕駛視角（resetDriverForward）、LB 切換模式（按下瞬間觸發）
+        if (inA && !prevA) resetDriverForward();
         if (inLb && !prevLb) fieldRelative = !fieldRelative;
         prevA = inA; prevLb = inLb;
 
-        // 5-4 joystickCmd.execute()，搖桿符號跟 Swerve_TeleOp 一樣全部加負號
-        execute(-inLy, -inLx, -inRx, fieldRelative);
+        // 6-5 joystickCmd.execute()，搖桿符號跟 Swerve_TeleOp 一樣全部加負號
+        execute(-inLy, -inLx, -inRx, fieldRelative, dt);
     }
 
-    /** 對應 SwerveSubsystem.readGyroHeading()：陀螺儀讀到的朝向 (rad, -π ~ π) */
+    /** 對應 SwerveSubsystem.resetDriverForward()：朝向設成駕駛視角（預設 0° = 舊的 zeroHeading） */
+    private void resetDriverForward() {
+        gyroZeroRad = gyroRawRad - kDriverForwardHeadingRad;
+        trueMinusGyroAtResetRad = trueHeadingRad - kDriverForwardHeadingRad;
+        if (!pinpointDropout) odomHeadingRad = getGyroHeadingRad();
+    }
+
+    /** 陀螺儀讀到的朝向 (rad, -π ~ π)，含反向 / 漂移故障 */
     private double getGyroHeadingRad() {
         if (gyroMissing) return 0.0;
         return angleWrap(gyroRawRad - gyroZeroRad);
     }
 
+    /** 對應 SwerveSubsystem.getHeading()：里程計朝向（Pinpoint 掉線時凍結） */
+    private double getRobotHeadingRad() {
+        return odomHeadingRad;
+    }
+
     // =====================================================================
-    // 6. 搖桿駕駛（照抄 SwerveJoystickCmd.execute）
+    // 7. 搖桿駕駛（照抄 SwerveJoystickCmd.execute）
     // =====================================================================
 
-    private void execute(double xIn, double yIn, double turnIn, boolean fieldOriented) {
-        // 6-1 死區
+    private void execute(double xIn, double yIn, double turnIn, boolean fieldOriented, double dtSec) {
+        // 7-1 死區
         dbX = applyDeadband(xIn);
         dbY = applyDeadband(yIn);
         dbT = applyDeadband(turnIn);
 
-        // 6-2 SlewRateLimiter（真實類別），再乘上速度上限
-        slX = xLimiter.calculate(dbX);
-        slY = yLimiter.calculate(dbY);
+        // 7-1-1 平移向量長度限制在 1
+        double[] clamped = VectorSlewRateLimiter.clampToUnitCircle(dbX, dbY);
+
+        // 7-2 加速度限制（真實類別：平移 2D 向量、旋轉 SolversLib），再乘上速度上限
+        translationLimiter.calculate(clamped[0], clamped[1], dtSec);
+        slX = translationLimiter.getX();
+        slY = translationLimiter.getY();
         slT = turningLimiter.calculate(dbT);
         cmdVx = slX * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
         cmdVy = slY * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
         cmdOmega = slT * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
 
-        // 6-3 輸出到底盤
-        drive(cmdVx, cmdVy, cmdOmega, fieldOriented);
+        // 7-3 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標（robot-centric 不轉）
+        // * kDriverForwardHeadingDeg = 0 時 cos = 1、sin = 0，跟舊版完全相同
+        double vx = cmdVx;
+        double vy = cmdVy;
+        if (fieldOriented) {
+            vx = cmdVx * kDriverForwardCos - cmdVy * kDriverForwardSin;
+            vy = cmdVx * kDriverForwardSin + cmdVy * kDriverForwardCos;
+        }
+
+        // 7-4 輸出到底盤（SwerveJoystickCmd 傳 clamp 過的 dt，做邊轉邊走補償）
+        drive(vx, vy, cmdOmega, fieldOriented, AutoMath.clampDtSec(dtSec));
     }
 
     private static double applyDeadband(double value) {
@@ -338,31 +549,394 @@ public class SwerveDesktopSim {
     }
 
     private void createLimiters() {
-        xLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
-        yLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+        translationLimiter.reset();
         turningLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
     }
 
     // =====================================================================
-    // 7. 底盤輸出（照抄 SwerveSubsystem.drive / setModuleStates）
+    // 8. AUTO 模式（對應 Swerve_PoseAuto 每圈流程，計畫 1-5 / 2-2）
     // =====================================================================
 
-    private void drive(double vx, double vy, double omega, boolean fieldRel) {
-        // 7-1 field-centric 轉機器人座標（真實 ChassisSpeeds）
-        robotSpeeds = fieldRel
-                ? ChassisSpeeds.fromFieldRelativeSpeeds(vx, vy, omega, new Rotation2d(getGyroHeadingRad()))
-                : new ChassisSpeeds(vx, vy, omega);
+    /** 網頁的 AUTO 指令 */
+    private void autoCommand(String cmd, String v) {
+        if (cmd == null) return;
+        double val = 0.0;
+        if (v != null) {
+            try {
+                val = Double.parseDouble(v);
+            } catch (NumberFormatException e) {
+                val = 0.0;
+            }
+        }
+        switch (cmd) {
+            case "mode": setAutoMode(val != 0); break;
+            case "demo":
+                demoIndex = (int) clamp(Math.round(val), 0, kDemoNames.length - 1);
+                resetAuto();
+                break;
+            case "start": startAuto(); break;
+            case "stop":
+                if (isAutoRunning()) {
+                    autoState = AutoState.STOPPED;
+                    autoMessage = "使用者按 Stop";
+                }
+                stopAllModules();
+                break;
+            case "reset": resetAuto(); break;
+            case "push": pushRobot(val >= 0 ? 1.0 : -1.0); break;
+            default: break;
+        }
+    }
 
-        // 7-2 逆運動學（真實 kDriveKinematics）
+    private void setAutoMode(boolean on) {
+        if (on == autoMode) return;
+        autoMode = on;
+        stopAllModules();
+        if (on) {
+            resetAuto();
+        } else {
+            autoState = AutoState.IDLE;
+            autoMessage = "";
+            createLimiters();
+        }
+    }
+
+    private boolean isAutoRunning() {
+        return autoState == AutoState.RUNNING || autoState == AutoState.ACTION;
+    }
+
+    /** Reset：重建路徑、車子放回起點，等 Start */
+    private void resetAuto() {
+        rebuildPath();
+        placeRobotAtStart();
+        stopAllModules();
+        autoState = AutoState.IDLE;
+        segIndex = 0;
+        actionsRun = 0;
+        autoElapsedSec = 0.0;
+        segElapsedSec = 0.0;
+        resetSegmentStats();
+        // * 路徑建立失敗時保留 rebuildPath() 寫的錯誤訊息
+        if (!segments.isEmpty()) autoMessage = "已放回起點，按 Start 開始";
+    }
+
+    /** Start：一律從第一段重新開始（對應 init 建路徑 + start 後 resetOdometry(起點)） */
+    private void startAuto() {
+        // 8-1 用目前調參值重建路徑（曲線速度表），車子放回起點
+        rebuildPath();
+        if (segments.isEmpty()) {
+            autoState = AutoState.ABORTED;
+            return;
+        }
+        placeRobotAtStart();
+
+        // 8-2 控制器重新建立：上一次跑到一半留下的「上次速度」不帶進新的一次
+        driveToPose = new DriveToPoseController(autoGains);
+        curveFollower = new CurveFollower(autoGains);
+        watchdog.reset();
+
+        segIndex = 0;
+        actionsRun = 0;
+        autoElapsedSec = 0.0;
+        autoMessage = "";
+        beginSegment();
+        autoState = AutoState.RUNNING;
+    }
+
+    /**
+     * 對應 resetOdometry(起點)：把「真的車子」搬到起點，陀螺儀與 Pinpoint 位置一起設成起點
+     * * 輪子轉向狀態一起重設（實車開場時輪子方向不一定，這裡固定從 0° 開始，結果才可重現）
+     */
+    private void placeRobotAtStart() {
+        poseX = autoStartPose.getX();
+        poseY = autoStartPose.getY();
+        trueHeadingRad = angleWrap(autoStartPose.getHeading());
+        gyroZeroRad = gyroRawRad - trueHeadingRad;
+        trueMinusGyroAtResetRad = trueHeadingRad - getGyroHeadingRad();
+        odomX = poseX;
+        odomY = poseY;
+        odomHeadingRad = getGyroHeadingRad();
+        PodConfig[] pods = DriveConstants.kAllPods;
+        for (int i = 0; i < 4; i++) modules[i] = new SimModule(pods[i], faults[i]);
+        actualRobotSpeeds = new ChassisSpeeds();
+        actualFieldVx = 0.0;
+        actualFieldVy = 0.0;
+    }
+
+    /** 換到 segIndex 這一段：設目標 */
+    private void beginSegment() {
+        PathSegment seg = segments.get(segIndex);
+        if (seg.isCurve()) {
+            curveFollower.setPath(seg.curve, seg.targetPose.getHeading(), seg.maxSpeedMps);
+        } else {
+            driveToPose.setTarget(seg.targetPose, seg.maxSpeedMps, false);
+        }
+        segElapsedSec = 0.0;
+        resetSegmentStats();
+    }
+
+    private void resetSegmentStats() {
+        segMaxActualSpeedMps = 0.0;
+        segMaxCmdSpeedMps = 0.0;
+        lastAutoSpeeds = FieldSpeeds.zero();
+    }
+
+    /** 每圈：規則 C 檢查 → 算速度 → drive() → 到點換段 */
+    private void autoLoop(double dt) {
+        // 8-3 規則 C：Pinpoint 連續 N 圈不是 READY → 停車、Auto 結束
+        // * 跑路徑與動作等待時都檢查、整場不 reset（對應 Swerve_PoseAuto.checkPinpoint()）
+        if (isAutoRunning()) {
+            autoElapsedSec += dt;
+            if (watchdog.update(isPinpointReady())) {
+                autoState = AutoState.ABORTED;
+                autoMessage = "Pinpoint 掉線：狀態 = " + getPinpointStatus() + "，Auto 已停止";
+            }
+        }
+
+        switch (autoState) {
+            case RUNNING:
+                runSegment(dt);
+                break;
+            case ACTION:
+                // 8-4 做動作：停車等 kFakeActionSec，再換下一段
+                stopAllModules();
+                actionTimerSec += dt;
+                if (actionTimerSec >= kFakeActionSec) {
+                    segIndex++;
+                    if (segIndex >= segments.size()) {
+                        segIndex = segments.size() - 1;
+                        autoState = AutoState.DONE;
+                        autoMessage = String.format(Locale.US, "全部 %d 段完成（%.1f s）",
+                                segments.size(), autoElapsedSec);
+                    } else {
+                        beginSegment();
+                        autoState = AutoState.RUNNING;
+                    }
+                }
+                break;
+            default:
+                // 8-5 IDLE / DONE / STOPPED / ABORTED：stopModules()
+                stopAllModules();
+                break;
+        }
+    }
+
+    /** 跑目前這段一圈 */
+    private void runSegment(double dt) {
+        PathSegment seg = segments.get(segIndex);
+        segElapsedSec += dt;
+
+        // 8-6 控制器算場地速度（位置 / 朝向用假 Pinpoint 讀值）
+        // * dt 先 clamp 到 [0, kMaxControlDtSec]，對應 Command execute() 3-5：
+        // * 控制器與 drive() 的邊轉邊走補償用同一個值；段計時與物理模擬仍用原始 dt
+        double dtSec = AutoMath.clampDtSec(dt);
+        Pose2d pose = getOdometryPose();
+        FieldSpeeds speeds = seg.isCurve()
+                ? curveFollower.calculate(pose, dtSec)
+                : driveToPose.calculate(pose, dtSec);
+        lastAutoSpeeds = speeds;
+
+        // 8-7 規則 B：swerve.drive(vx, vy, omega, true, dtSec)
+        drive(speeds.vxMps, speeds.vyMps, speeds.omegaRadPerSec, true, dtSec);
+
+        // 8-8 統計：這段最快速度（控制器輸出 / 物理模擬實際）
+        segMaxCmdSpeedMps = Math.max(segMaxCmdSpeedMps, speeds.getSpeedMps());
+        segMaxActualSpeedMps = Math.max(segMaxActualSpeedMps, Math.hypot(actualFieldVx, actualFieldVy));
+
+        // 8-9 到點 → stopModules() → 做動作（PathBuilder.then 掛的 Runnable）
+        boolean arrived = seg.isCurve() ? curveFollower.atTarget() : driveToPose.atTarget();
+        if (arrived) {
+            stopAllModules();
+            if (seg.action != null) seg.action.run();
+            actionTimerSec = 0.0;
+            autoState = AutoState.ACTION;
+        }
+    }
+
+    /** 對應 SwerveSubsystem.stopModules()（另外清掉畫面用的中間值） */
+    private void stopAllModules() {
+        for (int i = 0; i < 4; i++) {
+            SimModule m = modules[i];
+            if (m == null) continue;
+            m.stop();
+            m.active = false;
+            m.cosFactor = 0.0;
+            m.preClampPower = 0.0;
+            rawStates[i] = new SwerveModuleState(0.0, new Rotation2d(m.measuredRad));
+            normStates[i] = rawStates[i];
+        }
+        robotSpeeds = new ChassisSpeeds();
+        normalizeScale = 1.0;
+        driveVx = driveVy = driveOmega = 0.0;
+        cmdVx = cmdVy = cmdOmega = 0.0;
+        driveDtSec = 0.0;
+        lastAutoSpeeds = FieldSpeeds.zero();
+    }
+
+    /** 往機器人左方（dir = +1）或右方（dir = −1）推 kPushMeters */
+    private void pushRobot(double dir) {
+        // 8-10 真的車子：機器人座標 (0, ±d) 轉真實朝向
+        double d = kPushMeters * dir;
+        poseX += -Math.sin(trueHeadingRad) * d;
+        poseY += Math.cos(trueHeadingRad) * d;
+        // 8-11 Pinpoint 的 pod 會量到這段位移（用它自己的朝向轉場地座標）；掉線時量不到
+        if (!pinpointDropout) {
+            odomX += -Math.sin(odomHeadingRad) * d;
+            odomY += Math.cos(odomHeadingRad) * d;
+        }
+        autoMessage = String.format(Locale.US, "車子被往%s推 %.0f cm", dir > 0 ? "左" : "右", kPushMeters * 100);
+    }
+
+    /** 對應 SwerveSubsystem.isPinpointReady() */
+    private boolean isPinpointReady() {
+        return !gyroMissing && !pinpointDropout;
+    }
+
+    /** 對應 SwerveSubsystem.getPinpointStatus() */
+    private String getPinpointStatus() {
+        if (gyroMissing) return "NOT_USED(NONE)";
+        if (pinpointDropout) return "FAULT_NO_PODS_DETECTED";
+        return "READY";
+    }
+
+    /** 對應 SwerveSubsystem.getPose()：假 Pinpoint 位置 (m) + 朝向 (rad) */
+    private Pose2d getOdometryPose() {
+        return new Pose2d(odomX, odomY, odomHeadingRad);
+    }
+
+    /** 目前這段實際在用的 DriveToPoseController（曲線段 = CurveFollower 內含的那個） */
+    private DriveToPoseController activeDriveToPose() {
+        PathSegment seg = currentSegment();
+        return (seg != null && seg.isCurve()) ? curveFollower.getDriveToPose() : driveToPose;
+    }
+
+    private PathSegment currentSegment() {
+        if (segments.isEmpty()) return null;
+        return segments.get((int) clamp(segIndex, 0, segments.size() - 1));
+    }
+
+    // =====================================================================
+    // 9. 示範路徑（PathBuilder，Pedro 座標：英寸 / deg，逆時針為正，heading 0 = +x）
+    // =====================================================================
+
+    // * 1 m = 39.3701 in：示範路徑用公尺好讀，寫成英寸只是因為 PathBuilder 吃 Pedro 單位
+    private static final double kOneMeterInches = 39.3701;
+
+    private static final String[] kDemoNames = {
+            "A. 驗證 5：前 1 m → 左 1 m → 原地轉 90° → 邊走邊轉 → 180° → −170° → 正方形回原點",
+            "B. 朝向跨 ±180°：170° → −170°、0° → 179°、179° → −179°",
+            "C. S 形曲線（2 個控制點）+ 3 個控制點的曲線回原點",
+            "D. 速度上限：0.3 m/s vs 0.8 m/s",
+            "E. 驗證 5 路線，速度用 AutoConstants 預設值（看最快能多快）",
+    };
+
+    /** 依 demoIndex 重建路徑（用目前的 AutoGains 算曲線速度表） */
+    private void rebuildPath() {
+        try {
+            PathBuilder b = buildDemo(demoIndex);
+            autoStartPose = b.getStartPose();
+            segments = b.build();
+            // * 每段到點後的假動作：計數，示範 PathBuilder.then() 的 Runnable 會被呼叫
+            for (PathSegment seg : segments) {
+                if (seg.action == null) seg.action = this::fakeAction;
+            }
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            segments = Collections.emptyList();
+            autoMessage = "路徑建立失敗：" + e.getMessage();
+        }
+        pathVersion++;
+        pathJson = buildPathJson();
+    }
+
+    private void fakeAction() {
+        actionsRun++;
+    }
+
+    private PathBuilder buildDemo(int idx) {
+        double m = kOneMeterInches;
+        switch (idx) {
+            case 1:
+                // 9-1 朝向跨 ±180°（位置不動，只看朝向）
+                return new PathBuilder(0, 0, 0, autoGains)
+                        .line(0, 0, 170, 0.5)            // 原地轉到 170°
+                        .line(0, 0, -170, 0.5)           // 170° → −170°：要走 20° 短邊
+                        .line(0, 0, 0, 0.5)              // 回 0°
+                        .line(0, 0, 179, 0.5)            // 0° → 179°：不可半路反轉
+                        .line(0, 0, -179, 0.5);          // 179° → −179°：跨 ±180° 只轉 2°
+            case 2:
+                // 9-2 曲線：S 形（2 個控制點）→ 3 個控制點繞回原點
+                return new PathBuilder(0, 0, 0, autoGains)
+                        .curve(new double[][]{{1.2 * m, 0}, {0, 1.0 * m}}, 1.2 * m, 1.0 * m, 90, 0.8)
+                        .curve(new double[][]{{1.8 * m, 1.0 * m}, {1.8 * m, -0.4 * m}, {0.4 * m, -0.5 * m}},
+                                0, 0, 0, 0.6);
+            case 3:
+                // 9-3 速度上限：同一段距離，0.3 / 0.8 m/s 交替
+                return new PathBuilder(0, 0, 0, autoGains)
+                        .line(1.2 * m, 0, 0, 0.3)
+                        .line(0, 0, 0, 0.8)
+                        .line(1.2 * m, 0, 0, 0.8)
+                        .line(0, 0, 0, 0.3);
+            case 4:
+                // 9-5 跟 A 同一條路線，但 line() 不帶速度 = kDefaultSegmentSpeedMps
+                return new PathBuilder(0, 0, 0, autoGains)
+                        .line(m, 0, 0)
+                        .line(m, m, 0)
+                        .line(m, m, 90)
+                        .line(0, m, 0)
+                        .line(0, m, 180)
+                        .line(0, m, -170)
+                        .line(0, 0, 0);
+            case 0:
+            default:
+                // 9-4 計畫驗證 5：實車點對點的同一條路線
+                return new PathBuilder(0, 0, 0, autoGains)
+                        .line(m, 0, 0, 0.8)              // 往前 1 m
+                        .line(m, m, 0, 0.8)              // 往左 1 m
+                        .line(m, m, 90, 0.8)             // 原地轉 90°
+                        .line(0, m, 0, 0.6)              // 邊走邊轉：往後 1 m，車頭 90° → 0°
+                        .line(0, m, 180, 0.8)            // 原地轉到 180°
+                        .line(0, m, -170, 0.8)           // 180° → −170°（跨 ±180° 短邊 10°）
+                        .line(0, 0, 0, 0.6);             // 正方形最後一邊回原點，車頭轉回 0°
+        }
+    }
+
+    // =====================================================================
+    // 10. 底盤輸出（照抄 SwerveSubsystem.drive / setModuleStates）
+    // =====================================================================
+
+    private void drive(double vxMps, double vyMps, double omegaRadPerSec, boolean fieldRel, double dtSec) {
+        driveVx = vxMps;
+        driveVy = vyMps;
+        driveOmega = omegaRadPerSec;
+        driveDtSec = dtSec;
+
+        // 10-1 field-centric 轉機器人座標（真實 ChassisSpeeds）
+        // * 用「這圈中間的朝向」heading + ω × dt / 2（dt = 0 時就是目前朝向，TeleOp 跟舊版相同）
+        if (fieldRel) {
+            double midHeadingRad = getRobotHeadingRad() + omegaRadPerSec * dtSec / 2.0;
+            robotSpeeds = ChassisSpeeds.fromFieldRelativeSpeeds(
+                    vxMps, vyMps, omegaRadPerSec, new Rotation2d(midHeadingRad));
+        } else {
+            robotSpeeds = new ChassisSpeeds(vxMps, vyMps, omegaRadPerSec);
+        }
+
+        // 10-2 逆運動學（真實 kDriveKinematics）
         SwerveModuleState[] states = DriveConstants.kDriveKinematics.toSwerveModuleStates(robotSpeeds);
+        setModuleStates(states);
+    }
+
+    private void setModuleStates(SwerveModuleState[] states) {
         double maxBefore = 0;
         for (int i = 0; i < 4; i++) {
             rawStates[i] = copy(states[i]);
             maxBefore = Math.max(maxBefore, Math.abs(states[i].speedMetersPerSecond));
         }
 
-        // 7-3 normalize（真實 SwerveDriveKinematics.normalizeWheelSpeeds）
-        SwerveDriveKinematics.normalizeWheelSpeeds(states, DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
+        // 10-3 用「目前電壓下的可達速度」normalize（真實 SwerveDriveKinematics.normalizeWheelSpeeds）
+        // ! 先縮再補償：之後每輪功率一定 ≤ 1，不會單輪被 clamp 讓合力方向歪掉
+        compVolts = isVoltageCompensationEnabled() ? simBatteryVolts : DriveConstants.kNominalVoltageVolts;
+        achievableMps = computeAchievableSpeedMps(compVolts);
+        SwerveDriveKinematics.normalizeWheelSpeeds(states, achievableMps);
         double maxAfter = 0;
         for (int i = 0; i < 4; i++) {
             normStates[i] = copy(states[i]);
@@ -370,32 +944,51 @@ public class SwerveDesktopSim {
         }
         normalizeScale = maxBefore > 1e-9 ? maxAfter / maxBefore : 1.0;
 
-        // 7-4 每顆模組 setDesiredState（讀角度用「假編碼器」，含故障）
+        // 10-4 每顆模組 setDesiredState(state, 補償電壓)（讀角度用「假編碼器」，含故障）
         for (int i = 0; i < 4; i++) {
             modules[i].measuredRad = modules[i].readEncoder(random);
-            modules[i].setDesiredState(states[i]);
+            modules[i].setDesiredState(states[i], compVolts);
         }
     }
 
+    /**
+     * 對應 SwerveSubsystem.computeAchievableSpeedMps：功率 1.0 時 kS + kV × v = 電壓 / 標稱電壓 → 解 v
+     * ! 電壓極低時可能 ≤ 0，至少當成 kMinAchievableSpeedMps
+     */
+    private static double computeAchievableSpeedMps(double volts) {
+        double mps = (volts / DriveConstants.kNominalVoltageVolts - DriveConstants.kDriveKsPower)
+                / DriveConstants.kDriveKvPowerPerMps;
+        if (!(mps > DriveConstants.kMinAchievableSpeedMps)) {
+            return DriveConstants.kMinAchievableSpeedMps;
+        }
+        return mps;
+    }
+
+    /** 對應 Swerve_TeleOp / Swerve_PoseAuto 各自的電壓補償設定：AUTO 模式用 Auto 的值，搖桿模式用 TeleOp 的值 */
+    private boolean isVoltageCompensationEnabled() {
+        return autoMode ? DriveConstants.kAutoVoltageCompensation : DriveConstants.kTeleOpVoltageCompensation;
+    }
+
     // =====================================================================
-    // 8. 物理模擬（假的機器人）
+    // 11. 物理模擬（假的機器人 + 假 Pinpoint）
     // =====================================================================
 
     private void stepPhysics(double dt) {
-        // 8-1 每顆模組的硬體動作（含故障），放到它「實際安裝的位置」
+        // 11-1 每顆模組的硬體動作（含故障），放到它「實際安裝的位置」
         SwerveModuleState[] actual = new SwerveModuleState[4];
         for (int i = 0; i < 4; i++) {
             SimModule m = modules[i];
-            m.stepHardware(dt, servoMaxRadPerSec);
+            m.stepHardware(dt, servoMaxRadPerSec, simBatteryVolts);
+            m.cmdServoOmegaRadPerSec = m.lastTurnPower * servoMaxRadPerSec;
             actual[physicalIndex[i]] = new SwerveModuleState(
                     m.wheelSpeedMps, new Rotation2d(m.trueAngleRad));
         }
 
-        // 8-2 正運動學（最小平方）算出機器人實際速度
+        // 11-2 正運動學（最小平方）算出機器人實際速度
         // * 四輪方向互相矛盾時，算出來的是「平均」結果，矛盾的部分就是打滑
         actualRobotSpeeds = DriveConstants.kDriveKinematics.toChassisSpeeds(actual);
 
-        // 8-3 打滑量：實際輪速向量 − 剛體運動應有的輪速向量
+        // 11-3 打滑量：實際輪速向量 − 剛體運動應有的輪速向量
         SwerveModuleState[] rigid = DriveConstants.kDriveKinematics.toSwerveModuleStates(actualRobotSpeeds);
         for (int p = 0; p < 4; p++) {
             double ax = actual[p].speedMetersPerSecond * actual[p].angle.getCos();
@@ -405,27 +998,37 @@ public class SwerveDesktopSim {
             slipMps[p] = Math.hypot(ax - rx, ay - ry);
         }
 
-        // 8-4 積分位置與朝向
+        // 11-4 積分位置與朝向
         double omega = actualRobotSpeeds.omegaRadiansPerSecond;
+        double avx = actualRobotSpeeds.vxMetersPerSecond;
+        double avy = actualRobotSpeeds.vyMetersPerSecond;
         double mid = trueHeadingRad + omega * dt / 2;
-        actualFieldVx = actualRobotSpeeds.vxMetersPerSecond * Math.cos(mid)
-                - actualRobotSpeeds.vyMetersPerSecond * Math.sin(mid);
-        actualFieldVy = actualRobotSpeeds.vxMetersPerSecond * Math.sin(mid)
-                + actualRobotSpeeds.vyMetersPerSecond * Math.cos(mid);
+        actualFieldVx = avx * Math.cos(mid) - avy * Math.sin(mid);
+        actualFieldVy = avx * Math.sin(mid) + avy * Math.cos(mid);
         poseX += actualFieldVx * dt;
         poseY += actualFieldVy * dt;
         trueHeadingRad = angleWrap(trueHeadingRad + omega * dt);
 
-        // 8-5 陀螺儀（可能反向 / 漂移）
+        // 11-5 陀螺儀（可能反向 / 漂移）
         gyroRawRad = angleWrap(gyroRawRad + (gyroReversed ? -omega : omega) * dt
                 + Math.toRadians(gyroDriftDegPerSec) * dt);
+
+        // 11-6 假 Pinpoint：pod 量到的機器人座標位移 × 程式讀到的朝向（中間值）積分
+        // ! 掉線時位置 / 朝向凍結（實車讀到的是舊值）
+        if (!pinpointDropout) {
+            double gyroAfterRad = getGyroHeadingRad();
+            double odomMidRad = odomHeadingRad + angleWrap(gyroAfterRad - odomHeadingRad) / 2;
+            odomX += (avx * Math.cos(odomMidRad) - avy * Math.sin(odomMidRad)) * dt;
+            odomY += (avx * Math.sin(odomMidRad) + avy * Math.cos(odomMidRad)) * dt;
+            odomHeadingRad = gyroAfterRad;
+        }
     }
 
     // =====================================================================
-    // 9. 自動檢查
+    // 12. 自動檢查
     // =====================================================================
 
-    /** 9-1 正運動學驗算：目標輪子狀態推回去，要等於 normalize 縮放後的指令速度 */
+    /** 12-1 正運動學驗算：目標輪子狀態推回去，要等於 normalize 縮放後的指令速度 */
     private double fkErrorMps() {
         ChassisSpeeds back = DriveConstants.kDriveKinematics.toChassisSpeeds(normStates);
         double ex = back.vxMetersPerSecond - robotSpeeds.vxMetersPerSecond * normalizeScale;
@@ -435,17 +1038,27 @@ public class SwerveDesktopSim {
         return Math.sqrt(ex * ex + ey * ey + ew * ew);
     }
 
-    /** 9-2 輪子沒超過物理上限 */
+    /** 12-2 輪子沒超過「目前電壓下的可達速度」（normalize 的上限） */
     private boolean speedsWithinLimit() {
         for (SwerveModuleState s : normStates) {
-            if (s != null && Math.abs(s.speedMetersPerSecond) > DriveConstants.kPhysicalMaxSpeedMetersPerSecond + 1e-6) {
+            if (s != null && Math.abs(s.speedMetersPerSecond) > achievableMps + 1e-6) {
                 return false;
             }
         }
         return true;
     }
 
-    /** 9-3 optimize 後的目標角跟目前讀值差 ≤ 90° */
+    /** 12-3 前饋 + 電壓補償後，每輪功率（clamp 前）≤ 1：不會單輪被 clamp 讓方向歪掉（L1） */
+    private boolean powersWithinOne() {
+        for (SimModule m : modules) {
+            if (m.active && Math.abs(m.preClampPower) > 1.0 + 1e-6) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 12-4 optimize 後的目標角跟目前讀值差 ≤ 90° */
     private boolean optimizeWithin90() {
         for (SimModule m : modules) {
             if (m.active && Math.abs(angleWrap(m.optAngleRad - m.measuredRad)) > Math.toRadians(90.5)) {
@@ -455,36 +1068,41 @@ public class SwerveDesktopSim {
         return true;
     }
 
-    /** 9-4 實際移動方向 vs 駕駛想要的方向（場地座標，deg）；沒在平移時回傳 NaN */
+    /** 12-5 實際移動方向 vs 想要的方向（真實場地座標，deg）；沒在平移時回傳 NaN */
     private double directionErrorDeg() {
-        double cmdSpeed = Math.hypot(cmdVx, cmdVy);
+        double cmdSpeed = Math.hypot(driveVx, driveVy);
         double actSpeed = Math.hypot(actualFieldVx, actualFieldVy);
         if (cmdSpeed < 0.05 || actSpeed < 0.02) return Double.NaN;
         return Math.toDegrees(angleWrap(Math.atan2(actualFieldVy, actualFieldVx) - intendedDirRad()));
     }
 
-    /** 駕駛想要的場地方向：field-centric = 按 A 時車頭方向為前；robot-centric = 目前車頭為前 */
+    /**
+     * 想要的真實場地方向：
+     *   field-centric / AUTO = 送進 drive() 的場地方向 + 重設朝向時的「真實 − 程式」差
+     *   robot-centric = 目前真實車頭為前
+     */
     private double intendedDirRad() {
-        double base = fieldRelative ? trueHeadingAtZeroRad : trueHeadingRad;
-        return Math.atan2(cmdVy, cmdVx) + base;
+        double base = (autoMode || fieldRelative) ? trueMinusGyroAtResetRad : trueHeadingRad;
+        return Math.atan2(driveVy, driveVx) + base;
     }
 
-    /** 9-5 實際旋轉方向是否跟指令同向（沒在轉時回傳 0） */
+    /** 12-6 實際旋轉方向是否跟指令同向（沒在轉時回傳 0） */
     private int rotationCheck() {
-        if (Math.abs(cmdOmega) < 0.3) return 0;
+        if (Math.abs(driveOmega) < 0.3) return 0;
         double a = actualRobotSpeeds.omegaRadiansPerSecond;
         if (Math.abs(a) < 0.1) return 2;                  // 幾乎沒轉
-        return Math.signum(a) == Math.signum(cmdOmega) ? 1 : -1;
+        return Math.signum(a) == Math.signum(driveOmega) ? 1 : -1;
     }
 
     // =====================================================================
-    // 10. JSON 輸出
+    // 13. JSON 輸出
     // =====================================================================
 
     private String buildJson() {
-        StringBuilder sb = new StringBuilder(6000);
+        StringBuilder sb = new StringBuilder(9000);
         sb.append('{');
         kv(sb, "connected", System.currentTimeMillis() - lastInputMs < 500);
+        kv(sb, "simTime", simTimeSec);
         kv(sb, "loopMs", loopDtMs);
         kv(sb, "fieldRelative", fieldRelative);
         sb.append("\"input\":{");
@@ -495,15 +1113,22 @@ public class SwerveDesktopSim {
         kv(sb, "dbX", dbX); kv(sb, "dbY", dbY); kv(sb, "dbT", dbT);
         kv(sb, "slX", slX); kv(sb, "slY", slY); kv(sb, "slT", slT);
         kv(sb, "vx", cmdVx); kv(sb, "vy", cmdVy); kv(sb, "omega", cmdOmega);
+        kv(sb, "fx", driveVx); kv(sb, "fy", driveVy); kv(sb, "fomega", driveOmega);
+        kv(sb, "dt", driveDtSec);
         kv(sb, "rvx", robotSpeeds.vxMetersPerSecond);
         kv(sb, "rvy", robotSpeeds.vyMetersPerSecond);
         kv(sb, "romega", robotSpeeds.omegaRadiansPerSecond);
+        kv(sb, "compVolts", compVolts);
+        kv(sb, "achievable", achievableMps);
         kvLast(sb, "normScale", normalizeScale);
         sb.append("},\"robot\":{");
         kv(sb, "x", poseX); kv(sb, "y", poseY);
         kv(sb, "headingDeg", Math.toDegrees(trueHeadingRad));
         kv(sb, "gyroDeg", Math.toDegrees(getGyroHeadingRad()));
+        kv(sb, "odomX", odomX); kv(sb, "odomY", odomY);
+        kv(sb, "odomDeg", Math.toDegrees(odomHeadingRad));
         kv(sb, "intendedDeg", Math.toDegrees(intendedDirRad()));
+        kv(sb, "cmdSpeed", Math.hypot(driveVx, driveVy));
         kv(sb, "avx", actualRobotSpeeds.vxMetersPerSecond);
         kv(sb, "avy", actualRobotSpeeds.vyMetersPerSecond);
         kv(sb, "aomega", actualRobotSpeeds.omegaRadiansPerSecond);
@@ -515,21 +1140,30 @@ public class SwerveDesktopSim {
         kv(sb, "teleOmega", DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond);
         kv(sb, "track", DriveConstants.kTrackWidthMeters);
         kv(sb, "base", DriveConstants.kWheelBaseMeters);
+        kv(sb, "ks", DriveConstants.kDriveKsPower);
+        kv(sb, "kv", DriveConstants.kDriveKvPowerPerMps);
+        kv(sb, "voltComp", isVoltageCompensationEnabled());
+        kv(sb, "driverForwardDeg", TeleOpStartConstants.kDriverForwardHeadingDeg);
         kvLast(sb, "deadband", OIConstants.kDeadband);
         sb.append("},\"global\":{");
         kv(sb, "gyroReversed", gyroReversed);
         kv(sb, "gyroDrift", gyroDriftDegPerSec);
         kv(sb, "gyroMissing", gyroMissing);
+        kv(sb, "pinpointDropout", pinpointDropout);
         kv(sb, "swap", swapMode);
         kv(sb, "loopMs", loopPeriodMs);
+        kv(sb, "batteryVolts", simBatteryVolts);
         kvLast(sb, "servoSpeed", servoMaxRadPerSec);
         sb.append("},\"checks\":{");
         kv(sb, "fkErr", fkErrorMps());
         kv(sb, "speedOk", speedsWithinLimit());
+        kv(sb, "powerOk", powersWithinOne());
         kv(sb, "optOk", optimizeWithin90());
         kv(sb, "rot", rotationCheck());
         kvLast(sb, "dirErrDeg", directionErrorDeg());
-        sb.append("},\"modules\":[");
+        sb.append("},");
+        appendAutoJson(sb);
+        sb.append(",\"modules\":[");
         for (int i = 0; i < 4; i++) {
             SimModule m = modules[i];
             Fault f = faults[i];
@@ -549,6 +1183,9 @@ public class SwerveDesktopSim {
             kv(sb, "drive", m.lastDrivePower);
             kv(sb, "turn", m.lastTurnPower);
             kv(sb, "wheelSpeed", m.wheelSpeedMps);
+            kv(sb, "targetMps", m.targetMps);
+            kv(sb, "servoOmegaDeg", Math.toDegrees(m.servoOmegaRadPerSec));
+            kv(sb, "servoCmdOmegaDeg", Math.toDegrees(m.cmdServoOmegaRadPerSec));
             kv(sb, "slip", slipMps[physicalIndex[i]]);
             kv(sb, "active", m.active);
             // 故障設定（網頁同步顯示用）
@@ -568,14 +1205,206 @@ public class SwerveDesktopSim {
         return sb.toString();
     }
 
+    // ---------------------------------------------------------------------
+    // 13-1 v-t 圖紀錄
+    // ---------------------------------------------------------------------
+
+    /** 記一筆 v-t（每圈 loop 結束時呼叫，順序 = 程式裡的 FL, FR, BL, BR） */
+    private void recordVt() {
+        double[] r = vtBuf[vtHead];
+        r[0] = simTimeSec;
+        for (int i = 0; i < 4; i++) {
+            SimModule m = modules[i];
+            r[1 + i * 4] = m.targetMps;
+            r[2 + i * 4] = m.wheelSpeedMps;
+            r[3 + i * 4] = Math.toDegrees(m.cmdServoOmegaRadPerSec);
+            r[4 + i * 4] = Math.toDegrees(m.servoOmegaRadPerSec);
+        }
+        vtHead = (vtHead + 1) % kVtCapacity;
+        vtCount = Math.min(vtCount + 1, kVtCapacity);
+    }
+
+    /** 回傳時間 > since 的紀錄：{"t":現在時間,"rows":[[...],...]} */
+    private String buildVtJson(double since) {
+        StringBuilder sb = new StringBuilder(4096);
+        sb.append("{\"t\":").append(fmt(simTimeSec)).append(",\"rows\":[");
+        boolean first = true;
+        int start = (vtHead - vtCount + kVtCapacity) % kVtCapacity;
+        for (int k = 0; k < vtCount; k++) {
+            double[] r = vtBuf[(start + k) % kVtCapacity];
+            if (r[0] <= since) continue;
+            if (!first) sb.append(',');
+            first = false;
+            sb.append('[');
+            for (int j = 0; j < kVtWidth; j++) {
+                if (j > 0) sb.append(',');
+                sb.append(fmt(r[j]));
+            }
+            sb.append(']');
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    /** 數字轉字串（4 位小數，NaN / 無限大寫成 0，JSON 才合法） */
+    private static String fmt(double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v)) return "0";
+        return String.format(java.util.Locale.ROOT, "%.4f", v);
+    }
+
+    /** AUTO 面板資料（每圈） */
+    private void appendAutoJson(StringBuilder sb) {
+        sb.append("\"auto\":{");
+        kv(sb, "mode", autoMode);
+        kvStr(sb, "state", autoState.name());
+        kvStr(sb, "message", autoMessage);
+        kv(sb, "demo", demoIndex);
+        sb.append("\"demos\":[");
+        for (int i = 0; i < kDemoNames.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append('"').append(jsonEscape(kDemoNames[i])).append('"');
+        }
+        sb.append("],");
+        kv(sb, "pathVersion", pathVersion);
+        kv(sb, "segIndex", segIndex);
+        kv(sb, "segCount", segments.size());
+        kv(sb, "actionsRun", actionsRun);
+        kv(sb, "actionTimer", actionTimerSec);
+        kv(sb, "elapsed", autoElapsedSec);
+        kv(sb, "segElapsed", segElapsedSec);
+
+        // 13-1 目前這段
+        PathSegment seg = currentSegment();
+        DriveToPoseController dtp = activeDriveToPose();
+        HeadingController hc = dtp.getHeadingController();
+        if (seg != null) {
+            kvStr(sb, "segLabel", seg.label);
+            kvStr(sb, "segType", seg.type.name());
+            kv(sb, "segLimit", seg.maxSpeedMps);
+            kv(sb, "tx", seg.targetPose.getX());
+            kv(sb, "ty", seg.targetPose.getY());
+            kv(sb, "tDeg", Math.toDegrees(seg.targetPose.getHeading()));
+            kv(sb, "distErrCm", Math.hypot(seg.targetPose.getX() - odomX, seg.targetPose.getY() - odomY) * 100);
+        }
+        boolean hcOn = hc.isStarted();
+        kv(sb, "headingErrDeg", hcOn ? Math.toDegrees(hc.getErrorRad()) : Double.NaN);
+        kv(sb, "setpointLagDeg", hcOn ? Math.toDegrees(hc.getSetpointRad() - hc.getContinuousHeadingRad()) : Double.NaN);
+        kv(sb, "setpointVelDeg", hcOn ? Math.toDegrees(hc.getSetpointVelocityRadPerSec()) : Double.NaN);
+        kv(sb, "settleSec", dtp.getSettleSec());
+        kv(sb, "endSec", dtp.getEndSec());
+        kv(sb, "endTimedOut", !dtp.isSettled() && dtp.isEndTimedOut());
+        kv(sb, "cmdSpeed", lastAutoSpeeds.getSpeedMps());
+        kv(sb, "cmdOmegaDeg", Math.toDegrees(lastAutoSpeeds.omegaRadPerSec));
+        kv(sb, "actualSpeed", Math.hypot(actualFieldVx, actualFieldVy));
+        kv(sb, "segMaxActual", segMaxActualSpeedMps);
+        kv(sb, "segMaxCmd", segMaxCmdSpeedMps);
+
+        // 13-2 曲線段：進度、偏離、最近點
+        boolean curve = seg != null && seg.isCurve() && curveFollower.getCurve() == seg.curve;
+        kv(sb, "isCurve", curve);
+        if (curve) {
+            BezierCurve c = seg.curve;
+            double sMeters = curveFollower.getProgressMeters();
+            double[] p = c.getPointMeters(sMeters);
+            kv(sb, "curveS", sMeters);
+            kv(sb, "curveLen", c.getLengthMeters());
+            kv(sb, "curveVmax", c.getMaxSpeedMps(sMeters));
+            kv(sb, "crossTrackCm", curveFollower.getCrossTrackErrorMeters() * 100);
+            kv(sb, "handedOff", curveFollower.isHandedOff());
+            kv(sb, "cx", p[0]);
+            kv(sb, "cy", p[1]);
+        }
+
+        // 13-3 Pinpoint 健康檢查（規則 C）
+        kv(sb, "pinReady", isPinpointReady());
+        kvStr(sb, "pinStatus", getPinpointStatus());
+        kv(sb, "wdBad", watchdog.getBadCount());
+        kv(sb, "wdFaulted", watchdog.isFaulted());
+        kv(sb, "wdSamples", AutoConstants.kPinpointFaultSamples);
+
+        // 13-4 調參值
+        sb.append("\"gains\":{");
+        kv(sb, "kPTranslation", autoGains.kPTranslation);
+        kv(sb, "kPTheta", autoGains.kPTheta);
+        kv(sb, "kFThetaRadPerSec", autoGains.kFThetaRadPerSec);
+        kv(sb, "pathEndTimeoutSec", autoGains.pathEndTimeoutSec);
+        kv(sb, "maxDecelMps2", autoGains.maxDecelMps2);
+        kv(sb, "kPCrossTrack", autoGains.kPCrossTrack);
+        kv(sb, "maxLateralAccelMps2", autoGains.maxLateralAccelMps2);
+        kv(sb, "maxAccelMps2", autoGains.maxAccelMps2);
+        kv(sb, "posTolCm", autoGains.positionToleranceMeters * 100);
+        kv(sb, "headTolDeg", Math.toDegrees(autoGains.headingToleranceRad));
+        kv(sb, "posDeadbandCm", autoGains.positionDeadbandMeters * 100);
+        kv(sb, "headDeadbandDeg", Math.toDegrees(autoGains.headingDeadbandRad));
+        kvLast(sb, "settleTimeSec", autoGains.settleTimeSec);
+        sb.append('}');
+        sb.append('}');
+    }
+
+    /** 路徑幾何（只在重建時算一次）：起點、每段終點、曲線取樣點與速度表 */
+    private String buildPathJson() {
+        StringBuilder sb = new StringBuilder(20000);
+        sb.append('{');
+        kv(sb, "version", pathVersion);
+        kv(sb, "demo", demoIndex);
+        sb.append("\"start\":{");
+        kv(sb, "x", autoStartPose.getX());
+        kv(sb, "y", autoStartPose.getY());
+        kvLast(sb, "deg", Math.toDegrees(autoStartPose.getHeading()));
+        sb.append("},\"segs\":[");
+        for (int i = 0; i < segments.size(); i++) {
+            PathSegment seg = segments.get(i);
+            if (i > 0) sb.append(',');
+            sb.append('{');
+            kvStr(sb, "type", seg.type.name());
+            kvStr(sb, "label", seg.label);
+            kv(sb, "x", seg.targetPose.getX());
+            kv(sb, "y", seg.targetPose.getY());
+            kv(sb, "deg", Math.toDegrees(seg.targetPose.getHeading()));
+            if (seg.isCurve()) {
+                BezierCurve c = seg.curve;
+                kv(sb, "length", c.getLengthMeters());
+                appendArray(sb, "sx", c.getSampleXMeters());
+                appendArray(sb, "sy", c.getSampleYMeters());
+                appendArray(sb, "sv", c.getSampleMaxSpeedMps());
+                sb.append("\"cp\":[");
+                double[][] cp = c.getControlPointsMeters();
+                for (int j = 0; j < cp.length; j++) {
+                    if (j > 0) sb.append(',');
+                    sb.append('[').append(num(cp[j][0])).append(',').append(num(cp[j][1])).append(']');
+                }
+                sb.append("],");
+            }
+            kvLast(sb, "max", seg.maxSpeedMps);
+            sb.append('}');
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    private static void appendArray(StringBuilder sb, String k, double[] values) {
+        sb.append('"').append(k).append("\":[");
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(num(values[i]));
+        }
+        sb.append("],");
+    }
+
+    private static String num(double v) {
+        return Double.isNaN(v) || Double.isInfinite(v) ? "null" : String.format(Locale.US, "%.5f", v);
+    }
+
     private static void kv(StringBuilder sb, String k, double v) {
-        sb.append('"').append(k).append("\":")
-                .append(Double.isNaN(v) || Double.isInfinite(v) ? "null" : String.format(Locale.US, "%.5f", v))
-                .append(',');
+        sb.append('"').append(k).append("\":").append(num(v)).append(',');
     }
 
     private static void kv(StringBuilder sb, String k, boolean v) {
         sb.append('"').append(k).append("\":").append(v).append(',');
+    }
+
+    private static void kvStr(StringBuilder sb, String k, String v) {
+        sb.append('"').append(k).append("\":\"").append(jsonEscape(v)).append("\",");
     }
 
     private static void kvLast(StringBuilder sb, String k, double v) {
@@ -588,8 +1417,24 @@ public class SwerveDesktopSim {
         sb.setLength(sb.length() - 1);
     }
 
+    private static String jsonEscape(String s) {
+        if (s == null) return "";
+        StringBuilder out = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') {
+                out.append('\\').append(c);
+            } else if (c < 0x20) {
+                out.append(' ');
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
     // =====================================================================
-    // 11. 工具方法
+    // 14. 工具方法
     // =====================================================================
 
     /** 對應 SwerveModule.angleWrap（真實 MathUtils），包到 -π ~ π */
@@ -645,7 +1490,7 @@ public class SwerveDesktopSim {
     }
 
     // =====================================================================
-    // 12. 內部類別：Fault（單顆模組的故障）
+    // 15. 內部類別：Fault（單顆模組的故障）
     // =====================================================================
 
     static class Fault {
@@ -668,29 +1513,37 @@ public class SwerveDesktopSim {
     }
 
     // =====================================================================
-    // 13. 內部類別：SimModule（照抄 SwerveModule 的控制邏輯 + 假硬體）
+    // 16. 內部類別：SimModule（照抄 SwerveModule 的控制邏輯 + 假硬體）
     // =====================================================================
 
     static class SimModule {
+        // 16-1 驅動前饋（對應 SwerveModule.kDriveFeedforward，真實類別）
+        private static final SimpleMotorFeedforward kDriveFeedforward =
+                new SimpleMotorFeedforward(DriveConstants.kDriveKsPower, DriveConstants.kDriveKvPowerPerMps);
+
         final String name;
         final PidfGains turnPidf;
         final PIDController turningPidController;
         final Fault fault;
 
-        // 13-1 假硬體狀態
+        // 16-2 假硬體狀態
         double trueAngleRad = 0.0;      // 輪子「真正」朝向 (rad)
         double measuredRad = 0.0;       // 程式讀到的角度（getTurningPosition）
         double wheelSpeedMps = 0.0;     // 輪子實際線速度 (m/s)
+        double servoOmegaRadPerSec = 0.0;    // 伺服實際角速度 (rad/s，含方向反 / 靜摩擦 / 倍率)
+        double cmdServoOmegaRadPerSec = 0.0; // 程式以為的伺服角速度 = 轉向功率 × 最高轉速 (rad/s)
+        double targetMps = 0.0;         // 驅動目標輪速 (m/s，optimize 後、× cos 前；停止 = 0)
 
-        // 13-2 對應 SwerveModule 的硬體快取
+        // 16-3 對應 SwerveModule 的硬體快取
         double lastDrivePower = 0.0;
         double lastTurnPower = 0.0;
 
-        // 13-3 顯示用
+        // 16-4 顯示用
         boolean active = false;
         double optAngleRad = 0.0;
         double optPower = 0.0;
         double cosFactor = 1.0;
+        double preClampPower = 0.0;     // × cos 之後、clamp 之前的驅動功率（檢查 ≤ 1 用）
 
         // * 假的零點電壓位置：輪子朝前時編碼器的原始角度，每顆不同（像實車一樣不會剛好在 0°）
         private static final double[] kBaseOffsetsDeg = {37, 143, 251, 312};
@@ -710,49 +1563,66 @@ public class SwerveDesktopSim {
          *   假設 offset 已正確校正（零點 = 真正 0°），故障會讓讀值偏掉
          */
         double readEncoder(Random random) {
-            // 13-4 真正角度 → 編碼器原始角度 0 ~ 2π
+            // 16-5 真正角度 → 編碼器原始角度 0 ~ 2π
             //      encoderReversed = 編碼器實際方向反了，但程式的 absoluteEncoderReversed 沒跟著改
             //      → 程式讀到的角度變成「−真正角度」
             double dir = fault.encoderReversed ? -1.0 : 1.0;
             double raw = angleWrapPositive(dir * trueAngleRad + baseOffsetRad);
 
-            // 13-5 電壓換算：實際最高電壓跟 analogMaxVolts 差 voltsErrPct %
+            // 16-6 電壓換算：實際最高電壓跟 analogMaxVolts 差 voltsErrPct %
             //      fraction = 電壓 / 設定範圍，超出就被夾住（對應 getRawAngleRad 的 clamp）
             double fraction = raw / (2 * Math.PI) * (1.0 + fault.voltsErrPct / 100.0);
             if (fault.encoderDead) fraction = 0.0;
             fraction = clamp(fraction, 0.0, 1.0);
 
-            // 13-6 扣掉 offset（對應 getAbsoluteEncoderRad），offset 偏差 = 存的 offset 跟真正零點差多少
+            // 16-7 扣掉 offset（對應 getAbsoluteEncoderRad），offset 偏差 = 存的 offset 跟真正零點差多少
             double angle = fraction * 2 * Math.PI - baseOffsetRad - Math.toRadians(fault.offsetErrDeg);
 
-            // 13-7 雜訊
+            // 16-8 雜訊
             if (fault.noiseDeg > 0) angle += Math.toRadians(fault.noiseDeg) * random.nextGaussian();
             return angleWrap(angle);
         }
 
         /** 假硬體動一步：伺服轉動、輪子轉速 */
-        void stepHardware(double dt, double servoMaxRadPerSec) {
-            // 13-8 伺服：方向反 / 靜摩擦 / 速度倍率
+        void stepHardware(double dt, double servoMaxRadPerSec, double batteryVolts) {
+            // 16-9 伺服：方向反 / 靜摩擦 / 速度倍率
             double p = fault.servoReversed ? -lastTurnPower : lastTurnPower;
             if (Math.abs(p) < fault.stiction) p = 0;
-            trueAngleRad = angleWrap(trueAngleRad + p * servoMaxRadPerSec * fault.servoScale * dt);
+            servoOmegaRadPerSec = p * servoMaxRadPerSec * fault.servoScale;
+            trueAngleRad = angleWrap(trueAngleRad + servoOmegaRadPerSec * dt);
 
-            // 13-9 驅動：方向反 / 力量倍率（忽略慣性）
+            // 16-10 驅動：方向反 / 力量倍率（忽略慣性）
+            // * 功率 × 電池電壓 → 等效 12 V 功率，扣掉靜摩擦 kS 後除以 kV（假設前饋常數量得準）
+            // * kS = 0、kV = 1 / kPhysicalMax、12 V 時 = 功率 × kPhysicalMax，跟舊版模型相同
             double d = fault.driveReversed ? -lastDrivePower : lastDrivePower;
-            wheelSpeedMps = d * fault.driveScale * DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
+            double power12 = d * batteryVolts / DriveConstants.kNominalVoltageVolts;
+            double magnitudeMps = Math.max(0.0, Math.abs(power12) - DriveConstants.kDriveKsPower)
+                    / DriveConstants.kDriveKvPowerPerMps;
+            wheelSpeedMps = Math.signum(power12) * magnitudeMps * fault.driveScale;
         }
 
-        /** 對應 SwerveModule.setDesiredState */
-        void setDesiredState(SwerveModuleState state) {
+        /** 對應 SwerveModule.setDesiredState(state, batteryVolts) */
+        void setDesiredState(SwerveModuleState state, double batteryVolts) {
+            // 16-11 速度太小就停止
             if (Math.abs(state.speedMetersPerSecond) < 0.001) {
                 active = false;
                 cosFactor = 0;
+                preClampPower = 0;
                 stop();
                 return;
             }
             active = true;
-            applyState(state.speedMetersPerSecond / DriveConstants.kPhysicalMaxSpeedMetersPerSecond,
-                    state.angle.getRadians());
+
+            // 16-12 速度 (m/s) → 12 V 下的功率（前饋）→ 電壓補償
+            // ! 電壓讀不到（≤ 0 或 NaN）時當成標稱電壓，避免除以 0
+            double volts = (batteryVolts > 0.0 && !Double.isInfinite(batteryVolts) && !Double.isNaN(batteryVolts))
+                    ? batteryVolts : DriveConstants.kNominalVoltageVolts;
+            double power12 = kDriveFeedforward.calculate(state.speedMetersPerSecond);
+            double power = power12 * (DriveConstants.kNominalVoltageVolts / volts);
+            applyState(power, state.angle.getRadians());
+            // * optimize 只會翻正負號：功率被翻了，目標輪速也跟著翻
+            targetMps = (Math.signum(optPower) == Math.signum(power))
+                    ? state.speedMetersPerSecond : -state.speedMetersPerSecond;
         }
 
         /** 對應 SwerveModule.applyState（cosScaling = true、ignoreAngle = false） */
@@ -767,6 +1637,7 @@ public class SwerveDesktopSim {
             double angleError = angleWrap(state.angle.getRadians() - current);
             cosFactor = Math.cos(angleError);
             drivePower *= cosFactor;
+            preClampPower = drivePower;
             setDrivePower(clamp(drivePower, -1.0, 1.0));
 
             setTurnPower(calculateTurn(current, state.angle.getRadians()));
@@ -786,6 +1657,7 @@ public class SwerveDesktopSim {
 
         /** 對應 SwerveModule.stop */
         void stop() {
+            targetMps = 0.0;
             setDrivePower(0);
             setTurnPower(0);
             turningPidController.reset();
