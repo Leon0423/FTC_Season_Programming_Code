@@ -1,0 +1,120 @@
+{
+ "version": 6,
+ "rounds": 1000,
+ "trial": {
+  "angleSetDeg": [
+   5,
+   10,
+   15,
+   20,
+   30,
+   45,
+   60,
+   90,
+   120,
+   135,
+   150,
+   170
+  ],
+  "stepsPerTrial": 12,
+  "holdSec": 0.9,
+  "settleSec": 0.8
+ },
+ "tune": {
+  "params": {
+   "kP": true,
+   "kI": true,
+   "kD": true,
+   "kF": true
+  },
+  "bounds": {
+   "kP": [
+    0.02,
+    3.0
+   ],
+   "kI": [
+    0.0,
+    1.0
+   ],
+   "kD": [
+    0.0,
+    0.2
+   ],
+   "kF": [
+    0.0,
+    0.8
+   ]
+  },
+  "initialSigma": 0.35,
+  "retestEvery": 5,
+  "acceptMarginPct": 3,
+  "ruleProbability": 0.5,
+  "convergeSigma": 0.08,
+  "convergeMinRounds": 60
+ },
+ "heading": {
+  "rounds": 40,
+  "kPBounds": [
+   0.5,
+   10
+  ],
+  "initialSigma": 0.35,
+  "retestEvery": 4,
+  "acceptMarginPct": 3,
+  "ruleProbability": 0.4,
+  "settleSec": 0.8,
+  "stepsDeg": [
+   10,
+   20,
+   30,
+   45,
+   60,
+   90
+  ],
+  "holdSec": 1.6,
+  "releases": 2,
+  "releaseStick": 0.6,
+  "releaseTurnSec": 0.6,
+  "releaseHoldSec": 1.8,
+  "releaseWeight": 0.5,
+  "settleBandDeg": 2,
+  "weights": {
+   "settleSec": 1,
+   "overshootPct": 0.01,
+   "sseDeg": 0.15,
+   "oscCount": 0.05,
+   "chatterHz": 0.01,
+   "unsettled": 0.5,
+   "driftDeg": 0.05
+  },
+  "enabled": true
+ },
+ "pods": {
+  "FL": {
+   "lock": false
+  },
+  "FR": {
+   "lock": false
+  },
+  "BL": {
+   "lock": false
+  },
+  "BR": {
+   "lock": false
+  }
+ },
+ "weights": {
+  "settleSec": 1,
+  "overshootPct": 0.01,
+  "sseDeg": 0.15,
+  "oscCount": 0.05,
+  "chatterHz": 0.01,
+  "unsettled": 0.5
+ },
+ "safety": {
+  "minVoltage": 11.5
+ },
+ "analysis": {
+  "settleBandDeg": 2
+ }
+}

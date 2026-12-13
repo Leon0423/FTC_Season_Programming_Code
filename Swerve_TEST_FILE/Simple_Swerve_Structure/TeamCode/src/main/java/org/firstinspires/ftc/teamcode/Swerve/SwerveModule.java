@@ -500,6 +500,22 @@ public class SwerveModule {
         resetTurnPID();
     }
 
+    /**
+     * 轉向伺服直接給功率、不跑 PID（分階段調參的斜坡 / 繼電器測試用）
+     *
+     * @param power 轉向功率 (-1 ~ 1)，正值 = 角度變大的方向
+     */
+    public void runTurnOpenLoop(double power) {
+        // ! 編碼器 FAULT 時角度不可信，測試也沒意義，不出力
+        if (!isEncoderHealthy()) {
+            stop();
+            return;
+        }
+        setDrivePower(0);
+        setTurnPower(clamp(power, -1.0, 1.0));
+        resetTurnPID();
+    }
+
     /** 即時更換轉向 PIDF（調參用），並清掉 PID 累積值 */
     public void setTurnPidf(PidfGains gains) {
         turnPidf = gains;

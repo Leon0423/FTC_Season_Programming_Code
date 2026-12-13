@@ -12,6 +12,7 @@ PIDF 調參共用核心：機器 API、隨機測試角度、步階分析、評�
     5. 分析：單一步階
     6. 分析：整次測試與評分
     7. 規則建議
+    7-1 分階段調參：起動功率、繼電器、公式
     8. 檔案工具
 """
 
@@ -46,20 +47,35 @@ DEFAULT_CONFIG = {
     },
     "tune": {
         "params": {"kP": True, "kI": False, "kD": True, "kF": True},   # 要自動調的參數
-        "bounds": {"kP": [0.05, 8.0], "kI": [0.0, 2.0], "kD": [0.0, 0.5], "kF": [0.0, 0.25]},
+        # * 範圍照實機手調結果訂（P 約 0.2、D 0.01~0.02、F 約 0.5），上限留 10 倍左右的空間
+        "bounds": {"kP": [0.02, 3.0], "kI": [0.0, 1.0], "kD": [0.0, 0.2], "kF": [0.0, 0.8]},
         "initialSigma": 0.35,      # 擾動步長（對數空間）
         "retestEvery": 5,          # 每幾輪重測一次目前最佳
         "acceptMarginPct": 3.0,    # 新組合要比目前最佳好這麼多 % 才接受
         "ruleProbability": 0.5,    # 探索時採用規則建議的機率
         # 收斂判定：每顆沒鎖定的 pod 步長 σ 都 ≤ convergeSigma，且至少跑了 convergeMinRounds 輪
-        # * 收斂（或輪數用完）後，若 heading.enabled 就自動接著調 heading hold
+        # * 收斂（或輪數用完）後 PIDF 階段就停止；heading hold 要使用者另外按開始
         "convergeSigma": 0.08,
         "convergeMinRounds": 60,
     },
-    # Heading hold（TeleOp 放開旋轉搖桿後鎖車頭）的 P 自動調參，在 PIDF 之後跑
+    # 分階段調參（method = "staged"）：F 起動功率 → 繼電器量 Ku、Tu → 公式算 P、D → 小範圍微調
+    # method = "search" 則跳過前三段，直接用上面的隨機搜尋
+    "staged": {
+        "method": "staged",
+        "rampRatePerSec": 0.08,   # 斜坡：功率每秒加多少
+        "rampMaxPower": 0.7,      # 斜坡：最大功率（到這裡還不動就當作量不到）；實機起動約 0.5，要留空間
+        "rampMoveDeg": 1.5,       # 斜坡：轉超過幾度算「開始動」，單位 deg（太大會量偏高：轉得慢時要等一段才達到）
+        "kFScale": 1.0,           # kF = 起動功率（正反平均）× 這個比例
+        # ! 起動功率很高的伺服（實機約 0.5）kF 不能打折：低於靜摩擦時小誤差推不動，P 小的公式會全部失準
+        "relayAmplitude": 0.12,   # 繼電器：在 kF 之外再加的功率 d
+        "relayHysteresisDeg": 1.5,  # 繼電器：切換的遲滯，單位 deg
+        "relaySec": 3.0,          # 繼電器：振盪多久
+        "rule": "zn_no_overshoot",   # 公式（見 7-1 TUNING_RULES）；照實機擬合的模擬：不過衝 ≈ 少量過衝 > 經典 ≈ PD
+        "fineSigma": 0.15,        # 微調：擾動起始步長（比 initialSigma 小）
+    },
+    # Heading hold（TeleOp 放開旋轉搖桿後鎖車頭）的 P 自動調參，獨立的階段（儀表板 ② 按開始才跑）
     # ! 驅動馬達會出力、整台車原地轉：車子要放在地上
     "heading": {
-        "enabled": True,
         "rounds": 40,
         "kPBounds": [0.5, 10.0],       # 單位 (rad/s) / rad
         "initialSigma": 0.35,
@@ -130,6 +146,13 @@ def validate_config(cfg):
     need(0 <= float(tune["ruleProbability"]) <= 1, "規則機率要在 0 ~ 1")
     need(all(float(v) >= 0 for v in cfg["weights"].values()), "權重不能是負的")
     need(0 <= float(cfg["safety"]["minVoltage"]) <= 14, "最低電壓要在 0 ~ 14 V")
+    sg = cfg["staged"]
+    need(sg["method"] in ("staged", "search"), "調參方式要是 staged 或 search")
+    need(sg["rule"] in TUNING_RULES, "公式要是 " + " / ".join(TUNING_RULES))
+    need(0.01 <= float(sg["rampRatePerSec"]) <= 0.5, "斜坡速度要在 0.01 ~ 0.5 /s")
+    need(0.05 <= float(sg["rampMaxPower"]) <= 0.8, "斜坡最大功率要在 0.05 ~ 0.8")
+    need(0.02 <= float(sg["relayAmplitude"]) <= 0.5, "繼電器功率要在 0.02 ~ 0.5")
+    need(1.0 <= float(sg["relaySec"]) <= 10.0, "繼電器時間要在 1 ~ 10 s")
     need(0.5 <= float(cfg["analysis"]["settleBandDeg"]) <= 10, "到位範圍要在 0.5 ~ 10°")
     need(0.01 <= float(tune["convergeSigma"]) <= 1.0, "收斂步長要在 0.01 ~ 1")
     need(0 <= int(tune["convergeMinRounds"]) <= 5000, "收斂最少輪數要在 0 ~ 5000")
@@ -215,6 +238,11 @@ class Robot:
         resp = http_json(self.base + "/api/heading/gains", gains)
         if not resp.get("ok"):
             raise RobotError("設定 heading hold 失敗：" + str(resp.get("error")))
+
+    def run_podtest(self, body, on_progress=None, should_abort=None):
+        """開迴路測試（type = ramp / relay，格式見 PidfLiveTuner 檔頭），等到完成回傳結果"""
+        resp = http_json(self.base + "/api/podtest", body)
+        return self._wait_result(resp, on_progress, should_abort)
 
     def run_heading_trial(self, events, settle_sec, on_progress=None, should_abort=None):
         """開始 heading hold 測試並等到完成（事件格式見 PidfLiveTuner 檔頭）"""
@@ -474,9 +502,10 @@ def suggest(s, cfg):
             new["kP"] *= 0.8
             reasons.append("過衝/振盪 → 降 P")
     # 7-2 大步慢且功率沒飽和：加 P
+    # * 加 P 時 D 照比例一起加，維持 D/P 比例，才不會因為阻尼不夠而過衝
     elif (s["bigSettleSec"] or 0) > 0.4 and (s["bigSatFrac"] or 0) < 0.6 and tune["params"]["kP"]:
-        new["kP"] *= 1.5
-        reasons.append("大步慢 → 加 P")
+        _raise_p(new, 1.5, tune)
+        reasons.append("大步慢 → 加 P（D 照比例）")
 
     # 7-3 小步卡住（靜摩擦）：加 F，F 已偏大改加 P
     if (s["smallSseDeg"] or 0) > 1.5 and overshoot < 8:
@@ -484,8 +513,8 @@ def suggest(s, cfg):
             new["kF"] += 0.015
             reasons.append("小步卡住 → 加 F")
         elif tune["params"]["kP"]:
-            new["kP"] *= 1.3
-            reasons.append("小步卡住 → 加 P")
+            _raise_p(new, 1.3, tune)
+            reasons.append("小步卡住 → 加 P（D 照比例）")
 
     # 7-4 停住時抖動：降 D 或 F
     if (s["chatterHz"] or 0) > 15:
@@ -501,12 +530,94 @@ def suggest(s, cfg):
     return clip_gains(new, cfg), "；".join(reasons)
 
 
+# * 規則加 P 時 kD 至少是 kP 的這個比例：kD ≈ 0 時乘倍數還是 0，加 P 會變成沒有阻尼而過衝
+MIN_D_RATIO_ON_RAISE_P = 0.03
+
+
+def _raise_p(g, factor, tune):
+    """kP 乘 factor；kD 照同倍數加，且至少 MIN_D_RATIO_ON_RAISE_P × 新 kP"""
+    g["kP"] *= factor
+    if tune["params"]["kD"]:
+        g["kD"] = max(g["kD"] * factor, MIN_D_RATIO_ON_RAISE_P * g["kP"])
+
+
 def clip_gains(g, cfg):
     out = {}
     for p in PARAMS:
         lo, hi = cfg["tune"]["bounds"][p]
         out[p] = round(min(max(float(g[p]), lo), hi), 5)
     return out
+
+
+# =====================================================================
+# 7-1 分階段調參：起動功率、繼電器、公式
+# =====================================================================
+
+# * Ziegler–Nichols 臨界增益法的常用表（kP = a × Ku，Td = b × Tu，Ti = c × Tu）
+# *   轉向 pod 不希望過衝，預設用「少量過衝」；I 一律先不開（c 只是給人參考）
+TUNING_RULES = {
+    "zn_classic": {"label": "ZN 經典", "kP": 0.6, "Td": 1 / 8, "Ti": 1 / 2},
+    "zn_some_overshoot": {"label": "ZN 少量過衝", "kP": 0.33, "Td": 1 / 3, "Ti": 1 / 2},
+    "zn_no_overshoot": {"label": "ZN 不過衝", "kP": 0.2, "Td": 1 / 3, "Ti": 1 / 2},
+    "zn_pd": {"label": "ZN PD", "kP": 0.8, "Td": 1 / 8, "Ti": None},
+}
+
+
+def analyze_ramp(result, scale):
+    """斜坡測試 → 每顆 pod {pos, neg, kF}；kF = 起動功率（正反平均）× scale，量不到就是 None"""
+    out = {}
+    for pod in PODS:
+        b = (result.get("breakaway") or {}).get(pod) or {}
+        vals = [v for v in (b.get("pos"), b.get("neg")) if v is not None]
+        out[pod] = {"pos": b.get("pos"), "neg": b.get("neg"),
+                    "kF": round(sum(vals) / len(vals) * scale, 5) if len(vals) == 2 else None}
+    return out
+
+
+def analyze_relay(result, amplitude, hysteresis_deg, center_deg, skip_sec):
+    """
+    繼電器測試 → 每顆 pod {aDeg, TuSec, Ku, cycles}
+      Ku = 4d / (π √(a² − ε²))  （描述函數，含遲滯 ε；a、ε 用 rad → Ku 單位 power/rad）
+      Tu = 誤差往上穿過 0 的平均間隔
+    ! 前 skip_sec 秒（回中心 + 第一個週期）不算，振盪還沒穩定
+    """
+    cols = result["columns"]
+    rows = [r for r in result["rows"] if r[0] >= skip_sec]
+    eps = math.radians(hysteresis_deg)
+    out = {}
+    for pod in PODS:
+        ia = cols.index(pod + "_angleDeg")
+        t = [r[0] for r in rows]
+        e = [wrap_deg(center_deg - r[ia]) for r in rows]
+        ups = []
+        for i in range(1, len(e)):
+            if e[i - 1] < 0 <= e[i]:
+                # 線性內插穿越時間
+                f = -e[i - 1] / (e[i] - e[i - 1]) if e[i] != e[i - 1] else 0.0
+                ups.append(t[i - 1] + f * (t[i] - t[i - 1]))
+        if len(ups) < 3:
+            out[pod] = {"aDeg": None, "TuSec": None, "Ku": None, "cycles": max(0, len(ups) - 1)}
+            continue
+        if len(ups) >= 4:
+            ups = ups[1:]   # 第一個週期還在從起點靠過來，不算
+        periods = [b - a for a, b in zip(ups, ups[1:])]
+        amps = []
+        for a0, a1 in zip(ups, ups[1:]):
+            seg = [ei for ti, ei in zip(t, e) if a0 <= ti < a1]
+            if seg:
+                amps.append((max(seg) - min(seg)) / 2)
+        a_rad = math.radians(sum(amps) / len(amps))
+        ku = 4 * amplitude / (math.pi * math.sqrt(max(a_rad ** 2 - eps ** 2, (0.2 * a_rad) ** 2)))
+        out[pod] = {"aDeg": round(math.degrees(a_rad), 3), "TuSec": round(sum(periods) / len(periods), 4),
+                    "Ku": round(ku, 4), "cycles": len(periods)}
+    return out
+
+
+def gains_from_rule(ku, tu, rule, kf, cfg):
+    """公式算 kP、kD（kD = kP × Td，單位 power/(rad/s)）；I 先設 0"""
+    r = TUNING_RULES[rule]
+    kp = r["kP"] * ku
+    return clip_gains({"kP": kp, "kI": 0.0, "kD": kp * r["Td"] * tu, "kF": kf}, cfg)
 
 
 # =====================================================================

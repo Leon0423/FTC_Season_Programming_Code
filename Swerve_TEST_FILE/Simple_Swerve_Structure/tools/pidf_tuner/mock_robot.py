@@ -4,6 +4,10 @@
     模型：功率 → 伺服轉速一階追隨（時間常數 tau），含靜摩擦、感測雜訊、電池慢慢掉電。
     PIDF 算法與 SwerveModule.calculateTurn() 相同（死區 1°、F × sign(誤差)）。
 
+    開迴路測試（POST /api/podtest，分階段調參用）：
+      ramp  ：功率從 0 慢慢加大，pod 轉超過 moveDeg 就記下當下功率（起動功率 → kF），正反各一次
+      relay ：先用 PIDF 回到 centerDeg，再用 ±(偏置 + d) 的繼電器讓 pod 小幅振盪（量 Ku、Tu）
+
     Heading hold：底盤原地轉的簡化模型（指令延遲 + 一階追隨 + 低速靜摩擦），
     搖桿 / heading hold 邏輯照抄 SwerveJoystickCmd.execute() 4-2 ~ 4-4 與 7.。
 
@@ -27,6 +31,15 @@ from tuner_core import PODS, wrap_deg
 # 1. 單顆 pod 模型
 # =====================================================================
 
+# * 每顆 pod 的物理參數：(最高轉速 deg/s, 速度時間常數 s, 起動功率)
+# *   real ：照實機手調結果擬合（P 0.2 已偏快、F 約 0.5、D 0.01~0.02 稍好），預設用這組
+# *   light：早期的假設（摩擦很小、要很大的 P），只留著比較用
+# ! real 是用手感反推的，不是實測；上實機後以 A 斜坡 / B 繼電器量到的值為準
+POD_PROFILES = {
+    "real": {"FL": (1400, 0.08, 0.46), "FR": (1300, 0.085, 0.48), "BL": (1450, 0.075, 0.45), "BR": (1350, 0.08, 0.47)},
+    "light": {"FL": (520, 0.06, 0.05), "FR": (480, 0.07, 0.06), "BL": (540, 0.055, 0.045), "BR": (500, 0.065, 0.07)},
+}
+
 class MockPod:
     def __init__(self, name, max_speed_dps, tau, stiction):
         self.name = name
@@ -37,6 +50,7 @@ class MockPod:
         self.vel = 0.0
         self.gains = {"kP": 0.15, "kI": 0.0, "kD": 0.0, "kF": 0.0}
         self.power = 0.0
+        self.prev_angle = self.angle
         self.prev_err = None
         self.integral = 0.0
 
@@ -136,12 +150,11 @@ class MockChassis:
 # 2. 伺服器
 # =====================================================================
 
-def run_mock(port):
-    pods = [MockPod("FL", 520, 0.06, 0.05), MockPod("FR", 480, 0.07, 0.06),
-            MockPod("BL", 540, 0.055, 0.045), MockPod("BR", 500, 0.065, 0.07)]
+def run_mock(port, profile="real"):
+    pods = [MockPod(name, *POD_PROFILES[profile][name]) for name in PODS]
     chassis = MockChassis()
     lock = threading.Lock()
-    st = {"htrial": None, "mode": "IDLE", "target": 0.0, "trial": None, "last_id": 0, "last_json": None,
+    st = {"ptest": None, "htrial": None, "mode": "IDLE", "target": 0.0, "trial": None, "last_id": 0, "last_json": None,
           "gen": 0, "t0": time.time(), "voltage": 13.2}
 
     def loop():
@@ -160,15 +173,67 @@ def run_mock(port):
                         k = int((t - tr["settleSec"]) / tr["holdSec"]) if t >= tr["settleSec"] else -1
                         st["target"] = tr["startDeg"] if k < 0 else tr["stepsDeg"][min(k, len(tr["stepsDeg"]) - 1)]
                 enabled = st["mode"] in ("HOLD", "TRIAL")
+                pt = st["ptest"]
                 for p in pods:
-                    p.control(st["target"], dt, enabled)
+                    if pt is None:
+                        p.control(st["target"], dt, enabled)
+                    p.prev_angle = p.angle
                     p.physics(dt)
+                if pt is not None:
+                    podtest_step(pt)
                 heading_step(dt)
                 chassis.physics(dt)
                 tr = st["trial"]
                 if tr:
                     tr["rows"].append([round(time.time() - tr["start"], 4), st["target"]]
                                       + [round(p.angle, 3) for p in pods] + [round(p.power, 4) for p in pods])
+
+    def podtest_step(pt):
+        """開迴路測試的一圈：算下一圈的功率並記錄（對應 PidfLiveTuner 6-7）"""
+        t = time.time() - pt["start"]
+        for p, ps in zip(pods, pt["pods"]):
+            ps["travel"] += wrap_deg(p.angle - p.prev_angle)
+        if t >= pt["total"]:
+            st["last_json"] = podtest_json(pt)
+            st["last_id"], st["ptest"], st["mode"] = pt["id"], None, "IDLE"
+            for p in pods:
+                p.power = 0.0
+            return
+        if pt["type"] == "ramp":
+            seg = 0 if t < pt["rampSec"] else (1 if t < pt["rampSec"] + pt["gapSec"] else 2)
+            for p, ps in zip(pods, pt["pods"]):
+                if seg == 1:
+                    p.power, ps["travel"] = 0.0, 0.0
+                    continue
+                sign = 1.0 if seg == 0 else -1.0
+                key = "pos" if seg == 0 else "neg"
+                tt = t if seg == 0 else t - pt["rampSec"] - pt["gapSec"]
+                if ps[key] is None and abs(ps["travel"]) > pt["moveDeg"]:
+                    ps[key] = abs(p.power)
+                p.power = 0.0 if ps[key] is not None else sign * min(pt["maxPower"], pt["ratePerSec"] * tt)
+        else:
+            st["target"] = pt["centerDeg"]
+            for p, ps in zip(pods, pt["pods"]):
+                if t < pt["settleSec"]:
+                    p.control(pt["centerDeg"], 0.008, True)
+                    continue
+                err = wrap_deg(pt["centerDeg"] - p.angle)
+                if err > pt["hysteresisDeg"]:
+                    ps["sign"] = 1.0
+                elif err < -pt["hysteresisDeg"]:
+                    ps["sign"] = -1.0
+                p.power = ps["sign"] * min(1.0, ps["bias"] + pt["amplitude"])
+        pt["rows"].append([round(t, 4), st["target"]] + [round(p.angle, 3) for p in pods]
+                          + [round(p.power, 4) for p in pods])
+
+    def podtest_json(pt):
+        out = {"ok": True, "id": pt["id"], "done": True, "kind": "podtest", "type": pt["type"],
+               "params": pt["params"], "voltageStart": pt["v0"], "voltageEnd": st["voltage"], "pods": PODS,
+               "columns": ["tSec", "targetDeg"] + [p + "_angleDeg" for p in PODS] + [p + "_power" for p in PODS],
+               "rows": pt["rows"]}
+        if pt["type"] == "ramp":
+            out["breakaway"] = {p.name: {"pos": ps["pos"], "neg": ps["neg"]} for p, ps in zip(pods, pt["pods"])}
+        return out
 
     def heading_step(dt):
         """heading hold 測試（對應 PidfLiveTuner 6-5）"""
@@ -228,7 +293,7 @@ def run_mock(port):
 
         def do_GET(self):
             with lock:
-                tr = st["trial"] or st["htrial"]
+                tr = st["trial"] or st["htrial"] or st["ptest"]
                 prog = (time.time() - tr["start"]) / tr["total"] if tr else 0
                 if self.path.startswith("/api/state"):
                     return self._send(200, {
@@ -236,7 +301,9 @@ def run_mock(port):
                         "voltage": st["voltage"], "runtimeSec": time.time() - st["t0"],
                         "targetDeg": st["target"], "runningTrialId": tr["id"] if tr else 0,
                         "trialProgress": prog, "lastTrialId": st["last_id"],
-                        "gyro": "MOCK", "headingDeg": chassis.yaw, "headingHold": dict(chassis.gains),
+                        "gyro": "MOCK", "headingDeg": chassis.yaw,
+                        "headingTargetDeg": chassis.target if chassis.holding else None,
+                        "headingHold": dict(chassis.gains),
                         "pods": [{"name": p.name, "angleDeg": p.angle, "errorDeg": wrap_deg(st["target"] - p.angle),
                                   "power": p.power, **p.gains, "offsetSource": "MOCK"} for p in pods]})
                 if self.path.startswith("/api/trial/result"):
@@ -266,6 +333,30 @@ def run_mock(port):
                           "gains": {p.name: dict(p.gains) for p in pods}}
                     st["trial"], st["mode"] = tr, "TRIAL"
                     return self._send(200, {"ok": True, "trialId": tr["id"], "totalSec": tr["total"]})
+                if self.path == "/api/podtest":
+                    if st["trial"] or st["htrial"] or st["ptest"]:
+                        return self._send(409, {"ok": False, "error": "trial running"})
+                    st["gen"] += 1
+                    kind = body.get("type")
+                    pt = {"id": st["gen"], "type": kind, "start": time.time(), "rows": [], "v0": st["voltage"],
+                          "params": body}
+                    if kind == "ramp":
+                        rate, mx = float(body.get("ratePerSec", 0.08)), float(body.get("maxPower", 0.3))
+                        pt.update(ratePerSec=rate, maxPower=mx, moveDeg=float(body.get("moveDeg", 5.0)),
+                                  rampSec=mx / rate, gapSec=0.5,
+                                  pods=[{"travel": 0.0, "pos": None, "neg": None} for _ in pods])
+                        pt["total"] = 2 * pt["rampSec"] + pt["gapSec"]
+                    elif kind == "relay":
+                        bias = body.get("biasPower") or {}
+                        pt.update(centerDeg=float(body.get("centerDeg", 0.0)), settleSec=float(body.get("settleSec", 1.0)),
+                                  amplitude=float(body.get("amplitude", 0.12)),
+                                  hysteresisDeg=float(body.get("hysteresisDeg", 1.5)),
+                                  pods=[{"travel": 0.0, "sign": 1.0, "bias": float(bias.get(p.name, 0.0))} for p in pods])
+                        pt["total"] = pt["settleSec"] + float(body.get("durationSec", 3.0))
+                    else:
+                        return self._send(400, {"ok": False, "error": "type must be ramp or relay"})
+                    st["ptest"], st["mode"] = pt, "PODTEST"
+                    return self._send(200, {"ok": True, "trialId": pt["id"], "totalSec": pt["total"]})
                 if self.path == "/api/heading/gains":
                     if st["trial"] or st["htrial"]:
                         return self._send(409, {"ok": False, "error": "trial running"})
@@ -292,10 +383,12 @@ def run_mock(port):
                     st["trial"], st["mode"], st["target"] = None, "HOLD", float(body["targetDeg"])
                     return self._send(200, {"ok": True})
                 if self.path == "/api/stop":
-                    st["trial"], st["htrial"], st["mode"] = None, None, "IDLE"
+                    st["trial"], st["htrial"], st["ptest"], st["mode"] = None, None, None, "IDLE"
+                    for p in pods:
+                        p.power = 0.0
                     return self._send(200, {"ok": True})
             self._send(404, {"ok": False, "error": "unknown"})
 
     threading.Thread(target=loop, daemon=True).start()
-    print(f"模擬機器：http://127.0.0.1:{port}", flush=True)
+    print(f"模擬機器（pod 參數 {profile}）：http://127.0.0.1:{port}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

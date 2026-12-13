@@ -410,8 +410,10 @@ public class Constants {
         // * 解決「停車後往 90° 方向起步，路線變圓弧」：輪子邊轉邊推時，前半段會往舊方向推
         // * 越小越直，但起步延遲越久；設成 90 以上等於關閉（optimize 後誤差最多 90°）
         // * 延遲主要由轉向伺服最高轉速決定（伺服 8 rad/s 約多 0.12 s、5 rad/s 約多 0.2 s），調轉向 P 幾乎沒差
-        // ? 目前先開 true 在模擬器測頓挫；轉向 PIDF 上機調好後，再比較 true / false 決定最終值
-        public static final boolean kDriveAlignEnabled = true;
+        // * 實車比較：開啟時每次換方向起步都要等輪子轉到位，轉向 PIDF 還沒調好時車子明顯變慢
+        // * （舊版 Coxial_Swerve_GearRatio_1 沒有這個功能，起步比較快），所以預設關閉
+        // ! 關閉後停車換 90° 方向起步，路線會稍微變圓弧；轉向 PIDF 調好後可再開來比較
+        public static final boolean kDriveAlignEnabled = false;
         public static final double kDriveAlignToleranceDeg = 30.0;  // 單位 deg，範圍 0 ~ 90（固定值，不列入調參）
     }
 

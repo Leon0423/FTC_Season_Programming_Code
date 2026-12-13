@@ -4,201 +4,471 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Swerve 轉向 PIDF 即時調參</title>
+<!--
+  Swerve 調參儀表板（搭配 pidf_tuner.py serve）
+
+  版面：一個畫面看完，不用上下捲動
+    頂列    機器 / 調參狀態、輪次、電池、控制按鈕、STOP
+    分頁    ① 四顆 Pod PIDF ／ ② Heading Hold ／ 設定 ／ 紀錄
+    右側欄  Claude 的評估、留言給 Claude（每個分頁都看得到）
+
+  分數一律用百分比顯示：
+    比起點進步  = (起點分數 − 目前最佳分數) ÷ 起點分數      越高越好，0% = 跟起點一樣
+    比最佳好/差 = (目前最佳分數 − 這組分數) ÷ 目前最佳分數  正 = 比較好
+    收斂        = 擾動步長 σ 從起始值縮到收斂門檻的進度（對數比例）
+
+  程式分區：
+    1. 設定與工具
+    2. 折線圖（canvas）
+    3. 分頁與說明
+    4. 控制台：設定表單、調參動作、手動
+    5. 調參引擎狀態
+    6. 機器即時狀態
+    7. PIDF 紀錄
+    8. Heading hold 紀錄
+    9. Claude 評估與留言
+   10. 啟動
+-->
 <style>
   /* 1. 顏色（依角色命名，淺色 / 深色各一組） */
   :root {
     color-scheme: light;
-    --surface-0: #f5f5f4; --surface-1: #ffffff; --surface-2: #f0f0ee;
-    --border: #e2e2e0; --grid: #ececea;
-    --text-primary: #191919; --text-secondary: #666666;
+    --surface-0: #f3f3f1; --surface-1: #ffffff; --surface-2: #efefec;
+    --border: #e2e2df; --grid: #ececea;
+    --text-primary: #191919; --text-secondary: #6b6b6b;
     --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
     --reference: #8a8a8a;
-    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+    --good: #0a9a22; --warning: #d99a00; --critical: #d63a3b;
+    --accent: #257de0;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
-      --surface-0: #111111; --surface-1: #191919; --surface-2: #222222;
+      --surface-0: #111111; --surface-1: #1a1a1a; --surface-2: #242424;
       --border: #2e2e2e; --grid: #262626;
       --text-primary: #efefef; --text-secondary: #9c9c9c;
       --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+      --good: #2fc24a; --warning: #e0a800; --critical: #ef5354; --accent: #338ced;
     }
   }
 
-  /* 2. 版面 */
+  /* 2. 整體：固定一個畫面高度，內容不往下長 */
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.45 system-ui, "Microsoft JhengHei", sans-serif; background: var(--surface-0); color: var(--text-primary); }
-  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
-           padding: 10px 20px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
-  header h1 { font-size: 16px; margin: 0 8px 0 0; }
-  .kv { display: flex; flex-direction: column; }
-  .kv .k { font-size: 11px; color: var(--text-secondary); }
-  .kv .v { font-variant-numeric: tabular-nums; font-weight: 600; }
-  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--reference); flex: none; }
-  .progress { width: 140px; height: 6px; background: var(--grid); border-radius: 3px; overflow: hidden; margin-top: 6px; }
-  .progress > div { height: 100%; background: var(--series-1); width: 0; }
-  main { padding: 16px 20px 40px; max-width: 1500px; margin: 0 auto; }
-  h2 { font-size: 15px; margin: 24px 0 10px; }
-  h2 .sub { font-weight: 400; color: var(--text-secondary); font-size: 13px; margin-left: 8px; }
-  .grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
-  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
-  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-  .card h3 { margin: 0 0 6px; font-size: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .card h3 .gains { font-weight: 400; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-  .nums { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
-  .nums b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
-  canvas { width: 100%; display: block; }
-  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-secondary); margin: 2px 0 6px; }
-  .legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
-  .legend i.dash { border-top-style: dashed; }
-  table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
-  th, td { padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-  th { color: var(--text-secondary); font-weight: 500; }
-  td:first-child, th:first-child { text-align: left; }
-  .issues { font-size: 12px; margin-top: 6px; }
-  .note { background: var(--surface-1); border: 1px solid var(--border); border-left: 4px solid var(--series-1); border-radius: 8px; padding: 10px 14px; white-space: pre-wrap; }
-  .note .who { font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; overflow: hidden;
+         font: 13px/1.4 system-ui, "Microsoft JhengHei", sans-serif; background: var(--surface-0); color: var(--text-primary); }
   .muted { color: var(--text-secondary); }
-  .tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-1); color: var(--text-primary);
-         border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15);
-         display: none; font-variant-numeric: tabular-nums; }
+  .small { font-size: 11px; }
+  .grow { flex: 1; }
+  .good { color: var(--good); }
+  .bad { color: var(--critical); }
+  .warn { color: var(--warning); }
+  b, td, .num { font-variant-numeric: tabular-nums; }
 
-  /* 3. 控制台 */
-  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
-  fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: 8px 12px 10px; background: var(--surface-1); }
-  legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
-  .row { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
-  .row label { flex: 1; color: var(--text-secondary); }
-  .row .hint { font-size: 11px; color: var(--text-secondary); }
-  input[type=number], input[type=text] { width: 86px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px;
-         background: var(--surface-2); color: var(--text-primary); font: inherit; font-variant-numeric: tabular-nums; }
-  input[type=text].wide { width: 100%; }
-  input.small { width: 66px; }
-  .btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2);
-           color: var(--text-primary); font: inherit; cursor: pointer; }
-  button.primary { background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; }
-  button.stop { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 700; }
-  button:disabled { opacity: .45; cursor: not-allowed; }
+  /* 3. 頂列 */
+  header { display: flex; align-items: center; gap: 16px; padding: 7px 14px; background: var(--surface-1);
+           border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .brand { font-size: 15px; font-weight: 700; margin-right: 4px; }
+  .stat { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--reference); flex: none; }
+  .kv { white-space: nowrap; color: var(--text-secondary); }
+  .kv b { color: var(--text-primary); margin-left: 3px; }
+  .bar { width: 110px; height: 6px; background: var(--grid); border-radius: 3px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+  #tunerMsg { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+
+  /* 4. 按鈕、輸入框 */
+  .btns { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  button { padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2);
+           color: var(--text-primary); font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--text-secondary); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.stop { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 700; padding: 5px 16px; }
+  button.armed { background: var(--warning); border-color: var(--warning); color: #000; }
+  button.icon { width: 28px; padding: 5px 0; font-weight: 700; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  input[type=number], input[type=text], textarea { padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px;
+         background: var(--surface-0); color: var(--text-primary); font: inherit; }
+  input[type=number] { width: 78px; }
+  input[type=text] { width: 100%; }
   .msg { font-size: 12px; color: var(--text-secondary); }
   .msg.err { color: var(--critical); }
-  .podrow { display: grid; grid-template-columns: 34px repeat(4, 1fr) auto; gap: 6px; align-items: center; margin: 5px 0; font-size: 12px; }
-  .podrow input { width: 100%; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); }
+
+  /* 5. 分頁列 */
+  nav.tabs { display: flex; gap: 2px; padding: 0 10px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+  nav.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+                    padding: 8px 14px 7px; color: var(--text-secondary); font-weight: 600; }
+  nav.tabs button.on { color: var(--text-primary); border-bottom-color: var(--accent); }
+  .badge { font-size: 11px; font-weight: 500; margin-left: 4px; }
+
+  /* 6. 主區 + 右側欄 */
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 10px; padding: 10px; }
+  .pane { display: none; min-height: 0; height: 100%; gap: 10px; }
+  .pane.on { display: grid; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+          min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+  .card > h3 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 0 0 6px;
+               display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .card > h3 .sub { font-weight: 400; }
+  .scroll { overflow: auto; min-height: 0; }
+  .chartbox { position: relative; flex: 1; min-height: 70px; }
+  .chartbox canvas, .spark canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--text-secondary); margin-bottom: 2px; }
+  .legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 4px; }
+  .legend i.dash { border-top-style: dashed; }
+  .chip { display: inline-block; font-size: 11px; padding: 0 7px; border-radius: 9px; background: var(--surface-2); color: var(--text-secondary); font-weight: 500; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { padding: 3px 5px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  td:first-child, th:first-child { text-align: left; }
+  td.diff { color: var(--accent); font-weight: 700; }
+  th.dim, td.dim { opacity: .35; }
+
+  /* 6-1 每個階段自己的控制列 */
+  .stagebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 12px;
+              background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+  .stagebar .title { font-weight: 800; font-size: 14px; }
+  .stagebar .smsg { color: var(--text-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 460px; }
+  /* 6-2 分階段進度：A 斜坡 → B 繼電器 → C 公式 → D 微調 */
+  .ladder { display: flex; gap: 4px; font-size: 12px; }
+  .ladder span { padding: 1px 8px; border-radius: 10px; background: var(--surface-2); color: var(--text-secondary); white-space: nowrap; }
+  .ladder span.done { color: var(--good, #3fb950); }
+  .ladder span.cur { background: var(--accent); color: #fff; font-weight: 700; }
+  .ident { font-size: 11px; color: var(--text-secondary); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .stagechip { font-size: 12px; font-weight: 700; padding: 1px 9px; border-radius: 10px; background: var(--surface-2); }
+
+  /* 7. 分頁 ①：四顆 pod */
+  #pane-pidf { grid-template-rows: auto auto minmax(0, 1fr); }
+  .podgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .podhead { display: flex; align-items: center; gap: 8px; }
+  .podhead .name { font-size: 15px; font-weight: 800; }
+  .bigrow { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 4px; }
+  .big { font-size: 28px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .res { font-size: 12px; margin: 4px 0 2px; min-height: 17px; }
+  .livetxt { font-size: 11px; color: var(--text-secondary); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .spark { position: relative; height: 52px; }
+  .issues { font-size: 12px; margin-top: 4px; min-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pidf-bottom { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; min-height: 0; }
+
+  /* 8. 分頁 ②：Heading hold */
+  #pane-heading { grid-template-rows: auto auto minmax(0, 1fr); }
+  .htop { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); gap: 10px; }
+  .hbottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, .95fr); gap: 10px; min-height: 0; }
+  .stack { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+  .waiting { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); color: var(--text-secondary); font-size: 12px; margin-bottom: 6px; }
+
+  /* 9. 設定表單 */
+  #pane-settings { grid-template-rows: auto minmax(0, 1fr); }
+  .controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; min-height: 0; overflow: auto; align-content: start; }
+  fieldset { border: 1px solid var(--border); border-radius: 10px; margin: 0; padding: 6px 12px 10px; background: var(--surface-1); min-width: 0; }
+  legend { font-size: 12px; font-weight: 700; padding: 0 4px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; }
+  .row label { flex: 1; color: var(--text-secondary); }
+  .row.col { flex-direction: column; align-items: stretch; gap: 3px; }
+  .hint { font-size: 11px; color: var(--text-secondary); }
+  .podrow { display: grid; grid-template-columns: 30px repeat(4, minmax(0, 1fr)) 22px; gap: 5px; align-items: center; margin: 4px 0; font-size: 12px; }
+  .podrow input[type=number] { width: 100%; }
+  .boundrow { display: grid; grid-template-columns: 62px 1fr 1fr; gap: 5px; align-items: center; margin: 4px 0; }
+  .boundrow input[type=number] { width: 100%; }
+  details > summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); margin: 6px 0 2px; }
+
+  /* 10. 紀錄分頁 */
+  #pane-history { grid-template-rows: auto minmax(0, 1fr); }
+  .hist-charts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .hist-charts .card { height: 170px; }
+
+  /* 11. 右側欄 */
+  .side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .note-card { max-height: 45%; }
+  .note-text { white-space: pre-wrap; font-size: 13px; overflow: auto; min-height: 0; border-left: 3px solid var(--accent); padding-left: 8px; }
+  .inbox-card { flex: 1; }
+  textarea { width: 100%; min-height: 58px; resize: vertical; }
+  .inbox-list { flex: 1; overflow-y: auto; margin-top: 6px; font-size: 12px; min-height: 0; }
+  .inbox-item { border-bottom: 1px solid var(--grid); padding: 5px 0; }
+  .inbox-item .meta { font-size: 11px; color: var(--text-secondary); }
+  .inbox-item .reply { color: var(--accent); white-space: pre-wrap; }
+
+  /* 12. 說明浮窗、滑鼠提示 */
+  .help { position: fixed; top: 48px; right: 14px; width: 520px; z-index: 20; display: none;
+          background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+          box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 12px; }
+  .help.on { display: block; }
+  .help td, .help th { white-space: normal; text-align: left; vertical-align: top; }
+  .tip { position: fixed; pointer-events: none; z-index: 30; background: var(--surface-1); color: var(--text-primary);
+         border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; display: none;
+         box-shadow: 0 4px 14px rgba(0,0,0,.15); font-variant-numeric: tabular-nums; }
+
+  /* 13. 畫面太窄時改成可以捲動的單欄 */
+  @media (max-width: 1100px) {
+    body { overflow: auto; }
+    .app { flex: none; grid-template-columns: 1fr; }
+    .pane.on { height: auto; grid-template-rows: none !important; }
+    .side { min-height: auto; }
+    .note-card { max-height: none; }
+    .inbox-list { max-height: 260px; }
+    .pidf-bottom, .htop, .hbottom { min-height: auto; }
+    .hbottom .card .scroll { max-height: 420px; }
+    .podgrid, .controls, .hist-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pidf-bottom, .htop, .hbottom { grid-template-columns: 1fr; }
+    .chartbox { min-height: 200px; }
+  }
 </style>
 </head>
 <body>
+
+<!-- ============ 頂列 ============ -->
 <header>
-  <h1>Swerve 轉向 PIDF 即時調參</h1>
-  <span class="status" id="conn"><span class="dot"></span><span>機器：連線中…</span></span>
-  <span class="status" id="tunerState"><span class="dot"></span><span>調參：-</span></span>
-  <div class="kv"><span class="k">輪次</span><span class="v" id="round">-</span></div>
-  <div class="kv"><span class="k">機器模式</span><span class="v" id="mode">-</span></div>
-  <div class="kv"><span class="k">迴圈</span><span class="v" id="loopHz">-</span></div>
-  <div class="kv"><span class="k">電池</span><span class="v" id="voltage">-</span></div>
-  <div class="kv"><span class="k">本輪進度</span><div class="progress"><div id="prog"></div></div></div>
-  <button class="stop" id="stopBtn" style="margin-left:auto" title="停止自動調參並讓四顆 pod 停止">STOP</button>
+  <span class="brand">Swerve 調參</span>
+  <span class="stat" id="conn"><span class="dot"></span><span>機器 連線中…</span></span>
+  <span class="stat" id="tunerState"><span class="dot"></span><span>調參 -</span></span>
+  <span class="kv">輪次<b id="round">-</b></span>
+  <div class="bar" title="本輪進度"><div id="prog"></div></div>
+  <span class="kv">電池<b id="voltage">-</b></span>
+  <span class="kv">迴圈<b id="loopHz">-</b></span>
+  <span id="tunerMsg"></span>
+  <span class="grow"></span>
+  <button class="icon" id="helpBtn" title="使用說明">?</button>
+  <button class="stop" id="stopBtn" title="停止自動調參，四顆 pod 也停止出力">STOP</button>
 </header>
 
-<main>
-  <!-- ============ 控制台 ============ -->
-  <h2>控制台<span class="sub" id="tunerMsg"></span></h2>
-  <div class="card" style="margin-bottom:12px">
-    <div class="btns">
-      <button class="primary" data-act="start-fresh">開始新的調參</button>
-      <button data-act="start">接著上次跑</button>
-      <button data-act="pause">暫停</button>
-      <button data-act="resume">繼續</button>
-      <button data-act="stop">停止</button>
-      <span style="flex:1"></span>
-      <span class="msg" id="cfgMsg"></span>
-      <button id="reloadCfg">重新載入設定</button>
-      <button class="primary" id="saveCfg">套用設定</button>
+<nav class="tabs">
+  <button data-tab="pidf">① 四顆 Pod PIDF<span class="badge" id="tb_pidf"></span></button>
+  <button data-tab="heading">② Heading Hold<span class="badge" id="tb_heading"></span></button>
+  <button data-tab="settings">設定<span class="badge" id="tb_settings"></span></button>
+  <button data-tab="history">紀錄</button>
+</nav>
+
+<div class="app">
+  <main style="min-height:0">
+
+    <!-- ============ 分頁 ①：四顆 pod PIDF ============ -->
+    <section class="pane" id="pane-pidf">
+      <div class="stagebar" data-stage="pidf">
+        <span class="title">① 四顆 Pod 轉向 PIDF</span><span class="stagechip" data-role="chip">-</span>
+        <span class="ladder" id="stagedLadder" title="分階段調參：A 量起動功率 → B 繼電器量 Ku、Tu → C 公式算 P、D → D 從公式值小範圍微調"></span>
+        <span class="smsg" data-role="msg"></span><span class="grow"></span><button class="primary" data-role="next" style="display:none" data-goto="heading">前往 ② Heading Hold →</button>
+        <button data-act="start-fresh" title="只備份並清掉這個階段的紀錄，從第 1 輪開始">開始新的</button>
+        <button data-act="start" title="從上次停下的輪數與目前最佳接著跑">接著跑</button>
+        <button data-act="pause" title="這一輪跑完後暫停">暫停</button>
+        <button data-act="resume">繼續</button>
+        <button data-act="stop" title="結束這個階段（四顆 pod 停止出力）">結束</button>
+      </div>
+      <div class="podgrid" id="podGrid"></div>
+      <div class="pidf-bottom">
+        <div class="card">
+          <h3>上一輪細節<span class="sub" id="lastTitle">尚無資料</span></h3>
+          <div class="scroll"><table id="lastTable"></table></div>
+          <div class="muted small" id="lastSteps" style="margin-top:6px"></div>
+          <span class="grow"></span>
+          <div class="small" id="convLine" style="margin-top:6px"></div>
+        </div>
+        <div class="card">
+          <h3>進步曲線<span class="sub">線＝目前最佳、點＝每輪實測；越高越好</span></h3>
+          <div class="legend" id="impLegend"></div>
+          <div class="chartbox"><canvas id="impChart"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 分頁 ②：Heading hold ============ -->
+    <section class="pane" id="pane-heading">
+      <div class="stagebar" data-stage="heading">
+        <span class="title">② Heading Hold</span><span class="stagechip" data-role="chip">-</span>
+        <span class="smsg" data-role="msg"></span><span class="grow"></span><span class="small warn">! 整台車會原地轉，要放在地上</span>
+        <button data-act="start-fresh" title="只備份並清掉這個階段的紀錄，從第 1 輪開始">開始新的</button>
+        <button data-act="start" title="從上次停下的輪數與目前最佳接著跑">接著跑</button>
+        <button data-act="pause" title="這一輪跑完後暫停">暫停</button>
+        <button data-act="resume">繼續</button>
+        <button data-act="stop" title="結束這個階段（四顆 pod 停止出力）">結束</button>
+      </div>
+      <div class="htop">
+        <div class="card">
+          <h3>目前最佳 kP<span class="sub" id="hMode"></span></h3>
+          <div id="hWaiting" class="waiting" style="display:none"></div>
+          <div class="bigrow"><span class="big" id="hBestKp">-</span><span class="muted">(rad/s)/rad</span></div>
+          <div class="bigrow"><span class="big" id="hImp" style="font-size:22px">-</span><span class="muted">比起點進步</span></div>
+          <div class="row" style="margin:2px 0"><span class="muted">輪次</span><div class="bar grow"><div id="hRoundBar"></div></div><b id="hRound">-</b></div>
+          <div class="muted small" id="hMeta"></div>
+        </div>
+        <div class="card">
+          <h3>上一輪<span class="sub" id="hLastTitle"></span></h3>
+          <div class="bigrow"><span class="big" id="hLastKp" style="font-size:22px">-</span><span class="muted">測的 kP</span></div>
+          <div class="res" id="hLastRes">-</div>
+          <div class="small muted" id="hLastWhy"></div>
+          <div class="issues" id="hLastIssues" style="white-space:normal"></div>
+        </div>
+        <div class="card">
+          <h3>機器目前值 → 建議值<span class="sub">確定後手動抄到 OIConstants 5-4</span></h3>
+          <table id="hSuggest"></table>
+        </div>
+      </div>
+      <div class="hbottom">
+        <div class="card">
+          <h3>上一輪指標<span class="sub">跟目前最佳比較</span></h3>
+          <div class="scroll"><table id="hMetrics"></table></div>
+        </div>
+        <div class="card stack">
+          <h3>即時車頭角度<span class="sub" id="hLiveTxt">最近 6 秒；虛線＝鎖定目標</span></h3>
+          <div class="chartbox"><canvas id="hLiveChart"></canvas></div>
+          <h3 style="margin-top:4px">上一輪車頭角度<span class="sub">虛線＝目標、實線＝實際</span></h3>
+          <div class="chartbox"><canvas id="hRunChart"></canvas></div>
+          <h3 style="margin-top:4px">進步曲線<span class="sub">線＝目前最佳、點＝每輪實測</span></h3>
+          <div class="chartbox"><canvas id="hImpChart"></canvas></div>
+        </div>
+        <div class="card">
+          <h3>Heading 測試設定<span class="sub cfgMsg"></span></h3>
+          <div class="scroll" style="flex:1">
+            <div class="row"><label>總輪數</label><input type="number" data-path="heading.rounds" min="1"></div>
+            <div class="row"><label>kP 下限 / 上限</label><input type="number" step="any" data-path="heading.kPBounds.0" style="width:60px"><input type="number" step="any" data-path="heading.kPBounds.1" style="width:60px"></div>
+            <div class="row col"><label>步階角度 (deg，逗號分隔)</label><input type="text" data-path="heading.stepsDeg" data-type="list"></div>
+            <div class="row"><label>每個步階觀察 (s)</label><input type="number" step="0.1" data-path="heading.holdSec"></div>
+            <div class="row"><label>每輪放開搖桿次數</label><input type="number" min="0" data-path="heading.releases"></div>
+            <div class="row"><label>放開前搖桿推多少 (0.1~1)</label><input type="number" step="0.1" data-path="heading.releaseStick"></div>
+            <div class="row"><label>推多久 (s)</label><input type="number" step="0.1" data-path="heading.releaseTurnSec"></div>
+            <div class="row"><label>放開後觀察 (s)</label><input type="number" step="0.1" data-path="heading.releaseHoldSec"></div>
+            <div class="row"><label>放開分數佔比</label><input type="number" step="0.1" data-path="heading.releaseWeight"></div>
+            <div class="row"><label>到位範圍 ±(deg)</label><input type="number" step="0.5" data-path="heading.settleBandDeg"></div>
+            <details><summary>搜尋策略、評分權重</summary>
+              <div class="row"><label>起始擾動步長 σ</label><input type="number" step="0.05" data-path="heading.initialSigma"></div>
+              <div class="row"><label>每幾輪重測目前最佳</label><input type="number" min="2" data-path="heading.retestEvery"></div>
+              <div class="row"><label>接受門檻：要好多少 %</label><input type="number" step="0.5" data-path="heading.acceptMarginPct"></div>
+              <div class="row"><label>採用規則建議的機率</label><input type="number" step="0.1" data-path="heading.ruleProbability"></div>
+              <div class="row"><label>開始前準備 (s)</label><input type="number" step="0.1" data-path="heading.settleSec"></div>
+              <div class="row"><label>權重：穩定時間 (每 s)</label><input type="number" step="0.1" data-path="heading.weights.settleSec"></div>
+              <div class="row"><label>權重：過衝 (每 %)</label><input type="number" step="0.005" data-path="heading.weights.overshootPct"></div>
+              <div class="row"><label>權重：穩態誤差 (每 °)</label><input type="number" step="0.05" data-path="heading.weights.sseDeg"></div>
+              <div class="row"><label>權重：擺動 (每次)</label><input type="number" step="0.01" data-path="heading.weights.oscCount"></div>
+              <div class="row"><label>權重：修正開關 (每 Hz)</label><input type="number" step="0.005" data-path="heading.weights.chatterHz"></div>
+              <div class="row"><label>權重：沒到位 (每次)</label><input type="number" step="0.1" data-path="heading.weights.unsettled"></div>
+              <div class="row"><label>權重：放開後偏移 (每 °)</label><input type="number" step="0.01" data-path="heading.weights.driftDeg"></div>
+            </details>
+          </div>
+          <div class="btns" style="margin-top:6px"><span class="grow"></span><button class="reloadCfg">還原</button><button class="primary saveCfg">套用（下一輪生效）</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 設定 ============ -->
+    <section class="pane" id="pane-settings">
+      <div class="card" style="flex-direction:row;align-items:center;gap:10px">
+        <b>PIDF 調參設定</b><span class="msg cfgMsg"></span><span class="grow"></span>
+        <button class="reloadCfg">還原</button><button class="primary saveCfg">套用（下一輪生效）</button>
+      </div>
+      <div class="controls">
+        <fieldset><legend>測試方式</legend>
+          <div class="row"><label>PIDF 最多跑幾輪</label><input type="number" data-path="rounds" min="1" max="5000"></div>
+          <div class="row"><label>每輪幾個步階</label><input type="number" data-path="trial.stepsPerTrial" min="4" max="40"></div>
+          <div class="row"><label>每個步階時間 (s)</label><input type="number" data-path="trial.holdSec" step="0.1" min="0.3" max="3"></div>
+          <div class="row"><label>開始前準備 (s)</label><input type="number" data-path="trial.settleSec" step="0.1" min="0" max="3"></div>
+          <div class="row col"><label>隨機角度清單 (deg，逗號分隔)</label>
+            <input type="text" data-path="trial.angleSetDeg" data-type="list">
+            <span class="hint">分組：小 ≤20°、中 20~60°、大 60~110°、特大 &gt;110°；每輪每組都會抽到，方向隨機</span></div>
+          <div class="row"><label>到位範圍 ±(deg)</label><input type="number" data-path="analysis.settleBandDeg" step="0.5" min="0.5" max="10"></div>
+          <div class="row"><label>電池低於 (V) 自動暫停</label><input type="number" data-path="safety.minVoltage" step="0.1"></div>
+        </fieldset>
+
+        <fieldset><legend>分階段調參（A 斜坡 → B 繼電器 → C 公式 → D 微調）</legend>
+          <div class="row"><label>調參方式</label><select data-path="staged.method" data-type="str">
+            <option value="staged">分階段（公認流程）</option><option value="search">只用隨機搜尋</option></select></div>
+          <div class="row"><label>C 公式</label><select data-path="staged.rule" data-type="str">
+            <option value="zn_classic">ZN 經典（0.6 Ku）</option><option value="zn_pd">ZN PD（0.8 Ku）</option>
+            <option value="zn_some_overshoot">ZN 少量過衝（0.33 Ku）</option><option value="zn_no_overshoot">ZN 不過衝（0.2 Ku）</option></select></div>
+          <div class="row"><label>A 斜坡速度 (功率/s)</label><input type="number" data-path="staged.rampRatePerSec" step="0.01" min="0.01" max="0.5"></div>
+          <div class="row"><label>A 斜坡最大功率</label><input type="number" data-path="staged.rampMaxPower" step="0.05" min="0.05" max="0.8"></div>
+          <div class="row"><label>A 轉超過幾度算動了</label><input type="number" data-path="staged.rampMoveDeg" step="0.5" min="0.5" max="20"></div>
+          <div class="row"><label>kF = 起動功率 ×</label><input type="number" data-path="staged.kFScale" step="0.05" min="0.3" max="1.2"></div>
+          <div class="row"><label>B 繼電器功率 d</label><input type="number" data-path="staged.relayAmplitude" step="0.02" min="0.02" max="0.5"></div>
+          <div class="row"><label>B 遲滯 (deg)</label><input type="number" data-path="staged.relayHysteresisDeg" step="0.5" min="0" max="10"></div>
+          <div class="row"><label>B 振盪多久 (s)</label><input type="number" data-path="staged.relaySec" step="0.5" min="1" max="10"></div>
+          <div class="row"><label>D 微調起始步長 σ</label><input type="number" data-path="staged.fineSigma" step="0.05" min="0.03" max="1"></div>
+          <div class="hint">改了 A～C 的設定要按 ① 的「開始新的」才會重新量。</div>
+        </fieldset>
+
+        <fieldset><legend>要調哪些參數（勾選）與範圍</legend>
+          <div class="boundrow small muted"><span></span><span>下限</span><span>上限</span></div>
+          <div id="boundRows"></div>
+          <div class="row"><label>起始擾動步長 σ</label><input type="number" data-path="tune.initialSigma" step="0.05"></div>
+          <div class="row"><label>每幾輪重測目前最佳</label><input type="number" data-path="tune.retestEvery" min="2"></div>
+          <div class="row"><label>接受門檻：要好多少 %</label><input type="number" data-path="tune.acceptMarginPct" step="0.5"></div>
+          <div class="row"><label>採用規則建議的機率</label><input type="number" data-path="tune.ruleProbability" step="0.1" min="0" max="1"></div>
+          <div class="row"><label>收斂門檻 σ</label><input type="number" data-path="tune.convergeSigma" step="0.01"></div>
+          <div class="row"><label>收斂前至少跑幾輪</label><input type="number" data-path="tune.convergeMinRounds" min="1"></div>
+        </fieldset>
+
+        <fieldset><legend>評分權重（每步分數 = Σ 權重 × 指標）</legend>
+          <div class="row"><label>穩定時間 (每 s)</label><input type="number" data-path="weights.settleSec" step="0.1"></div>
+          <div class="row"><label>過衝 (每 %)</label><input type="number" data-path="weights.overshootPct" step="0.005"></div>
+          <div class="row"><label>穩態誤差 (每 °)</label><input type="number" data-path="weights.sseDeg" step="0.05"></div>
+          <div class="row"><label>振盪 (每次)</label><input type="number" data-path="weights.oscCount" step="0.01"></div>
+          <div class="row"><label>停住時抖動 (每 Hz)</label><input type="number" data-path="weights.chatterHz" step="0.005"></div>
+          <div class="row"><label>沒到位 (每步)</label><input type="number" data-path="weights.unsettled" step="0.1"></div>
+          <div class="hint" style="margin-top:6px">權重越大，搜尋越在意那一項。例如過衝太多就把「過衝」加大。</div>
+        </fieldset>
+
+        <fieldset><legend>每顆 pod 手動設定</legend>
+          <div class="podrow small muted"><span></span><span>P</span><span>I</span><span>D</span><span>F</span><span title="鎖定">鎖</span></div>
+          <div id="manualRows"></div>
+          <div class="btns" style="margin-top:6px">
+            <button id="fillBest">填入目前最佳</button>
+            <button id="seedBtn" title="把上面的值設成自動調參的起點（分數重新累積）">設為起點</button>
+            <button id="manualBtn" title="暫停或停止時，用上面的值測一輪（不影響自動調參）">用這組測一輪</button>
+          </div>
+          <div class="row" style="margin-top:8px"><label>四顆一起轉到 (deg)</label><input type="number" id="holdDeg" value="0" step="5" style="width:64px">
+            <button id="holdBtn">轉過去</button></div>
+          <div class="hint">「鎖」勾起來並套用設定：這顆不再探索，只重測目前最佳。</div>
+          <div class="msg" id="manualMsg"></div>
+        </fieldset>
+      </div>
+    </section>
+
+    <!-- ============ 紀錄 ============ -->
+    <section class="pane" id="pane-history">
+      <div class="hist-charts" id="runCharts"></div>
+      <div class="card scroll" style="display:block">
+        <h3>PIDF 歷史（最近 60 輪）<span class="sub">百分比＝比起點進步</span></h3>
+        <table id="histTable"></table>
+        <h3 style="margin-top:14px">Heading hold 歷史</h3>
+        <table id="hHistTable"></table>
+        <h3 style="margin-top:14px">目前最佳增益的變化</h3>
+        <div class="hist-charts" id="paramCharts" style="margin-top:6px"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ 右側欄 ============ -->
+  <aside class="side">
+    <div class="card note-card">
+      <h3>Claude 的評估<span class="sub" id="noteMeta"></span></h3>
+      <div class="note-text" id="noteText">尚無評語</div>
     </div>
-  </div>
+    <div class="card inbox-card">
+      <h3>留言給 Claude<span class="sub" id="inboxState"></span></h3>
+      <textarea id="inboxText" placeholder="中途想改什麼、要注意什麼，寫在這裡（Ctrl+Enter 送出）"></textarea>
+      <div class="btns" style="margin-top:6px"><button class="primary" id="inboxSend">送出</button><span class="msg" id="inboxMsg"></span></div>
+      <div class="inbox-list" id="inboxList"></div>
+    </div>
+  </aside>
+</div>
 
-  <div class="controls">
-    <fieldset><legend>測試方式</legend>
-      <div class="row"><label>總輪數</label><input type="number" data-path="rounds" min="1" max="5000"></div>
-      <div class="row"><label>每輪步數</label><input type="number" data-path="trial.stepsPerTrial" min="4" max="40"></div>
-      <div class="row"><label>每步時間 (s)</label><input type="number" data-path="trial.holdSec" step="0.1" min="0.3" max="3"></div>
-      <div class="row"><label>開始前準備 (s)</label><input type="number" data-path="trial.settleSec" step="0.1" min="0" max="3"></div>
-      <div class="row" style="flex-direction:column;align-items:stretch">
-        <label>隨機角度清單 (deg，逗號分隔，每步從這裡抽，方向隨機)</label>
-        <input type="text" class="wide" data-path="trial.angleSetDeg" data-type="list">
-        <span class="hint">分組：小 ≤20°、中 20~60°、大 60~110°、特大 &gt;110°；每輪每組都會抽到</span>
-      </div>
-      <div class="row"><label>到位範圍 ±(deg)</label><input type="number" data-path="analysis.settleBandDeg" step="0.5" min="0.5" max="10"></div>
-    </fieldset>
-
-    <fieldset><legend>調整範圍（勾選 = 自動調）</legend>
-      <div class="podrow" style="grid-template-columns:44px 1fr 1fr"><span></span><span class="muted">下限</span><span class="muted">上限</span></div>
-      <div id="boundRows"></div>
-      <div class="row"><label>起始擾動步長 σ</label><input type="number" data-path="tune.initialSigma" step="0.05"></div>
-      <div class="row"><label>每幾輪重測目前最佳</label><input type="number" data-path="tune.retestEvery" min="2"></div>
-      <div class="row"><label>接受門檻（要好多少 %）</label><input type="number" data-path="tune.acceptMarginPct" step="0.5"></div>
-      <div class="row"><label>採用規則建議的機率</label><input type="number" data-path="tune.ruleProbability" step="0.1" min="0" max="1"></div>
-    </fieldset>
-
-    <fieldset><legend>評分權重（每步分數 = Σ 權重 × 指標）</legend>
-      <div class="row"><label>穩定時間 (每 s)</label><input type="number" data-path="weights.settleSec" step="0.1"></div>
-      <div class="row"><label>過衝 (每 %)</label><input type="number" data-path="weights.overshootPct" step="0.005"></div>
-      <div class="row"><label>穩態誤差 (每 °)</label><input type="number" data-path="weights.sseDeg" step="0.05"></div>
-      <div class="row"><label>振盪 (每次)</label><input type="number" data-path="weights.oscCount" step="0.01"></div>
-      <div class="row"><label>停住時抖動 (每 Hz)</label><input type="number" data-path="weights.chatterHz" step="0.005"></div>
-      <div class="row"><label>沒到位 (每步)</label><input type="number" data-path="weights.unsettled" step="0.1"></div>
-      <div class="row"><label>電池低於 (V) 自動暫停</label><input type="number" data-path="safety.minVoltage" step="0.1"></div>
-    </fieldset>
-
-    <fieldset><legend>每顆 pod 手動設定</legend>
-      <div class="podrow"><span></span><span class="muted">P</span><span class="muted">I</span><span class="muted">D</span><span class="muted">F</span><span class="muted">鎖定</span></div>
-      <div id="manualRows"></div>
-      <div class="btns" style="margin-top:6px">
-        <button id="fillBest">填入目前最佳</button>
-        <button id="seedBtn" title="把上面的值設成自動調參的起點（分數重新累積）">設為起點</button>
-        <button id="manualBtn" title="暫停或停止時，用上面的值測一輪（不影響自動調參）">用這組測一輪</button>
-      </div>
-      <div class="row" style="margin-top:8px"><label>四顆一起轉到 (deg)</label><input type="number" id="holdDeg" value="0" step="5">
-        <button id="holdBtn">轉過去</button></div>
-      <div class="msg" id="manualMsg"></div>
-    </fieldset>
-  </div>
-
-  <!-- ============ 調參進度 ============ -->
-  <h2>每顆 pod 目前最佳<span class="sub">「目前最佳」的分數是多次測試平均；越低越好</span></h2>
-  <div class="grid4" id="podTuner"></div>
-
-  <h2>Heading hold（PIDF 收斂後自動接著調）<span class="sub">只搜尋 kP；容許誤差、延遲只給建議值，要手動抄到 OIConstants 5-4</span></h2>
-  <div class="card" id="headingTuner"><div class="muted">PIDF 還沒收斂，尚未開始</div></div>
-
-  <h2>分數變化<span class="sub">線 = 目前最佳（平均）、點 = 每輪實測；對數軸，越低越好</span></h2>
-  <div class="card">
-    <div class="legend" id="costLegend"></div>
-    <canvas id="costChart" height="240"></canvas>
-  </div>
-
-  <h2>目前最佳增益的變化</h2>
-  <div class="grid3" id="paramCharts"></div>
-
-  <!-- ============ 即時 ============ -->
-  <h2>即時狀態<span class="sub">最近 6 秒</span></h2>
-  <div class="legend">
-    <span><i class="dash" style="border-color:var(--reference)"></i>目標角度</span>
-    <span><i style="border-color:var(--series-1)"></i>實際角度</span>
-    <span><i style="border-color:var(--series-2)"></i>轉向功率（下方小圖）</span>
-  </div>
-  <div class="grid4" id="live"></div>
-
-  <!-- ============ 最近一輪 ============ -->
-  <h2>最近一輪<span class="sub" id="lastTitle">尚無資料</span></h2>
-  <div class="note" id="note" style="display:none"><div class="who">Claude 的評估</div><div id="noteText"></div></div>
-  <div class="muted" id="lastSteps" style="font-size:12px;margin:8px 0"></div>
-  <div class="grid4" id="steps"></div>
-
-  <h2>歷史紀錄<span class="sub">最近 60 輪</span></h2>
-  <div class="card" style="overflow-x:auto"><table id="histTable"></table></div>
-</main>
+<!-- ============ 使用說明（按 ? 打開） ============ -->
+<div class="help" id="help">
+  <div style="display:flex;align-items:center;margin-bottom:6px"><b>使用說明</b><span class="grow"></span><button class="icon" id="helpClose">×</button></div>
+  <table>
+    <tr><th style="width:90px">分數怎麼看</th><td><b>比起點進步</b>：跟一開始的增益比，好了多少 %（越高越好）<br>
+      <b>比最佳好 / 差</b>：這一組跟「目前最佳」比；好超過接受門檻（預設 3%）才會換成新的最佳<br>
+      <b>收斂</b>：搜尋範圍縮小的進度；<b>大跳</b>：在整個範圍隨機試的次數。四顆都收斂 100%、大跳試夠、輪數也夠，① 就自動停止</td></tr>
+    <tr><th>兩個階段</th><td>① PIDF 和 ② Heading Hold <b>分開跑</b>，各自在分頁上方按開始 / 結束<br>
+      一次只能跑一個；① 跑完會停下來，要你到 ② 按開始才會調 Heading</td></tr>
+    <tr><th>即時可看</th><td>頂列：連線、狀態、輪次、電池；pod 卡片：目標 vs 實際角度（每 0.1 秒）<br>
+      其他數字每輪結束更新；過去每輪的明細在「紀錄」分頁</td></tr>
+    <tr><th>你可以直接做</th><td><b>STOP</b>（右上）：不管哪個階段都立刻停止<br>暫停 / 繼續：等這一輪跑完才暫停<br>
+      改設定 → 套用：<b>下一輪</b>生效，不用停下來</td></tr>
+    <tr><th>叫 Claude 做</th><td>右邊「留言給 Claude」：Claude 每等一輪都會檢查，<b>有留言就先處理</b><br>
+      例：「FL 抖得很兇，先鎖住」「過衝權重加倍」「暫停，我要換電池」</td></tr>
+    <tr><th>注意</th><td>Claude 只看得到數據，看不到機器本身。有異音、冒煙、卡線請直接按 STOP</td></tr>
+  </table>
+</div>
 <div class="tip" id="tip"></div>
 
 <script>
@@ -208,13 +478,26 @@
 const PODS = ["FL", "FR", "BL", "BR"];
 const PARAMS = ["kP", "kI", "kD", "kF"];
 const POD_COLORS = ["--series-1", "--series-2", "--series-3", "--series-4"];
-const ROLE_ZH = { explore: "探索", retest: "重測", confirm: "確認", locked: "鎖定", manual: "手動" };
+const ROLE_ZH = { explore: "探索", retest: "重測最佳", confirm: "確認", locked: "鎖定", manual: "手動" };
 const LIVE_WINDOW_SEC = 6;
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const $ = (id) => document.getElementById(id);
 const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? "-" : Number(v).toFixed(d);
-const esc = (s) => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-const g4 = (g) => `P ${g.kP} · I ${g.kI} · D ${g.kD} · F ${g.kF}`;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// 增益顯示：保留 3 位有效數字，不要一長串小數
+const gv = (v) => v == null ? "-" : (v === 0 ? "0" : String(Number(Number(v).toPrecision(3))));
+
+// 1-1 百分比分數（成本越低越好，換成「越高越好」的百分比）
+const improve = (base, cost) => (base > 0 && cost != null) ? (base - cost) / base * 100 : null;
+const relBest = (best, cost) => (best > 0 && cost != null) ? (best - cost) / best * 100 : null;
+const pctTxt = (v, d = 0) => (v == null || !isFinite(v)) ? "-" : (v < 0 ? "−" : "") + Math.abs(v).toFixed(d) + "%";
+function relHtml(r) {
+  if (r == null) return '<span class="muted">-</span>';
+  if (Math.abs(r) < 0.5) return '<span class="muted">與最佳相同</span>';
+  return r > 0 ? `<span class="good">比最佳好 ${Math.abs(r).toFixed(0)}%</span>`
+               : `<span class="bad">比最佳差 ${Math.abs(r).toFixed(0)}%</span>`;
+}
+const accHtml = (a) => a === true ? ' <span class="good">✓ 採用</span>' : a === false ? ' <span class="muted">✗ 不採用</span>' : "";
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? { cache: "no-store" }
@@ -225,16 +508,18 @@ async function api(path, body) {
 }
 
 // =====================================================================
-// 2. 通用折線圖（canvas）
+// 2. 折線圖（canvas，大小跟著外框）
 // =====================================================================
 function setupCanvas(canvas) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return null;   // * 分頁沒顯示時不畫，切過去再畫
   const dpr = window.devicePixelRatio || 1;
-  if (!canvas._h) canvas._h = canvas.height;
-  const w = canvas.clientWidth;
-  canvas.width = w * dpr; canvas.height = canvas._h * dpr; canvas.style.height = canvas._h + "px";
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, w, h: canvas._h };
+  return { ctx, w, h };
 }
 
 function niceTicks(min, max, count = 4) {
@@ -247,29 +532,31 @@ function niceTicks(min, max, count = 4) {
 }
 
 function drawChart(canvas, o) {
-  const { ctx, w, h } = setupCanvas(canvas);
-  const pad = { l: 48, r: o.rightPad || 10, t: 8, b: o.xLabel ? 26 : 18 };
+  const c = setupCanvas(canvas);
+  if (!c) return;
+  const { ctx, w, h } = c;
+  const noX = o.xTicks && o.xTicks.length === 0 && !o.xLabel;
+  const pad = { l: o.padL ?? 42, r: o.rightPad || 8, t: 6, b: noX ? 4 : 16 };
   const tx = (x) => pad.l + (x - o.xMin) / (o.xMax - o.xMin || 1) * (w - pad.l - pad.r);
-  const yv = (y) => o.logY ? Math.log10(Math.max(y, 1e-6)) : y;
-  const y0 = yv(o.yMin), y1 = yv(o.yMax);
-  const ty = (y) => pad.t + (1 - (yv(y) - y0) / (y1 - y0 || 1)) * (h - pad.t - pad.b);
+  const ty = (y) => pad.t + (1 - (y - o.yMin) / (o.yMax - o.yMin || 1)) * (h - pad.t - pad.b);
   canvas._map = { tx, ty, pad, w, h, o };
   ctx.clearRect(0, 0, w, h);
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "10px system-ui, sans-serif";
 
   (o.bands || []).forEach(b => { ctx.fillStyle = css("--grid"); ctx.fillRect(tx(b.x0), pad.t, tx(b.x1) - tx(b.x0), h - pad.t - pad.b); });
 
   // 2-1 格線與刻度
   ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1; ctx.fillStyle = css("--text-secondary");
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  (o.yTicks || niceTicks(o.yMin, o.yMax, 4)).forEach(v => {
+  (o.yTicks || niceTicks(o.yMin, o.yMax, o.yCount || 4)).forEach(v => {
     const y = Math.round(ty(v)) + 0.5;
+    ctx.strokeStyle = (o.zeroLine && v === 0) ? css("--reference") : css("--grid");
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
-    ctx.fillText(o.yFormat ? o.yFormat(v) : v, pad.l - 6, y);
+    ctx.fillText(o.yFormat ? o.yFormat(v) : v, pad.l - 5, y);
   });
   ctx.textAlign = "center"; ctx.textBaseline = "top";
-  (o.xTicks || niceTicks(o.xMin, o.xMax, 6)).forEach(v => ctx.fillText(o.xFormat ? o.xFormat(v) : v, tx(v), h - pad.b + 4));
-  if (o.xLabel) { ctx.textAlign = "right"; ctx.fillText(o.xLabel, w - pad.r, h - 12); }
+  (o.xTicks || niceTicks(o.xMin, o.xMax, 6)).forEach(v => ctx.fillText(o.xFormat ? o.xFormat(v) : v, tx(v), h - pad.b + 3));
+  if (o.xLabel) { ctx.textAlign = "right"; ctx.fillText(o.xLabel, w - pad.r, h - pad.b + 3); }
 
   // 2-2 資料
   ctx.save();
@@ -278,7 +565,7 @@ function drawChart(canvas, o) {
     ctx.globalAlpha = d.alpha ?? 0.35; ctx.fillStyle = d.color;
     for (let i = 0; i < d.xs.length; i++) {
       if (d.ys[i] == null) continue;
-      ctx.beginPath(); ctx.arc(tx(d.xs[i]), ty(d.ys[i]), d.r || 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(tx(d.xs[i]), ty(d.ys[i]), d.r || 2, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
   });
@@ -295,13 +582,13 @@ function drawChart(canvas, o) {
   });
   ctx.restore(); ctx.setLineDash([]);
 
-  // 2-3 線尾標籤（依 y 排序後至少相隔 13px）
+  // 2-3 線尾標籤（依 y 排序後至少相隔 12px）
   const labels = (o.endLabels || []).filter(l => l.y != null).map(l => ({ ...l, py: ty(l.y) })).sort((a, b) => a.py - b.py);
-  for (let i = 1; i < labels.length; i++) labels[i].py = Math.max(labels[i].py, labels[i - 1].py + 13);
+  for (let i = 1; i < labels.length; i++) labels[i].py = Math.max(labels[i].py, labels[i - 1].py + 12);
   labels.forEach(l => {
-    const x = w - pad.r + 6;
-    ctx.fillStyle = l.color; ctx.fillRect(x, l.py - 1, 8, 2);
-    ctx.fillStyle = css("--text-primary"); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(l.text, x + 11, l.py);
+    const x = w - pad.r + 5;
+    ctx.fillStyle = l.color; ctx.fillRect(x, l.py - 1, 7, 2);
+    ctx.fillStyle = css("--text-primary"); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(l.text, x + 10, l.py);
   });
 
   if (o.hoverX !== undefined) {
@@ -319,9 +606,32 @@ function autoRange(arrays, minSpan, padFrac = 0.1) {
   return [lo - p, hi + p];
 }
 
+// 2-4 進步 % 圖的 y 範圍：以「目前最佳」那條線為主，至少 −10% ~ 20%
+//     很差的單次實測點不撐大範圍，改由 clampPts 貼在下緣顯示
+function pctRange(lines, pts) {
+  const lv = lines.flat().filter(v => v != null);
+  const pv = pts.flat().filter(v => v != null);
+  let lo = Math.min(-10, ...lv), hi = Math.max(20, ...lv, ...pv);
+  lo = Math.max(lo - 10, Math.min(lo, ...pv), -100);
+  hi = Math.min(100, hi);
+  const p = (hi - lo) * 0.06;
+  return [lo - p, hi + p];
+}
+const clampPts = (arr, lo) => arr.map(v => v == null ? null : Math.max(v, lo));
+
 const tip = $("tip");
-function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block"; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px"; }
+function showTip(e, html) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + "px"; tip.style.top = (e.clientY + 12) + "px";
+}
 function hideTip() { tip.style.display = "none"; }
+function hoverIndex(c, e, xs) {
+  const m = c._map, rect = c.getBoundingClientRect();
+  const x = m.o.xMin + (e.clientX - rect.left - m.pad.l) / (m.w - m.pad.l - m.pad.r) * (m.o.xMax - m.o.xMin);
+  let i = 0; xs.forEach((v, k) => { if (Math.abs(v - x) < Math.abs(xs[i] - x)) i = k; });
+  return i;
+}
 
 // 角度可能跨過 ±180：畫圖前展開成連續值（避免 179 → -179 畫出一條直線）
 function unwrap(arr) {
@@ -335,14 +645,40 @@ function unwrap(arr) {
 }
 
 // =====================================================================
-// 3. 控制台：設定表單 ↔ /api/config
+// 3. 分頁與說明
+// =====================================================================
+const TABS = ["pidf", "heading", "settings", "history"];
+let tab = "pidf";
+function setTab(t) {
+  tab = TABS.includes(t) ? t : "pidf";
+  document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + tab));
+  history.replaceState(null, "", "#" + tab);
+  requestAnimationFrame(redrawAll);
+  renderNote();
+}
+document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+window.addEventListener("hashchange", () => { if (location.hash.slice(1) !== tab) setTab(location.hash.slice(1)); });
+$("helpBtn").onclick = () => $("help").classList.toggle("on");
+$("helpClose").onclick = () => $("help").classList.remove("on");
+
+function redrawAll() {
+  renderPidfHistory();
+  renderHeadingHistory();
+  if (lastRun) renderRunCharts();
+  if (hLastRun) renderHeadingRun();
+}
+window.addEventListener("resize", () => requestAnimationFrame(redrawAll));
+
+// =====================================================================
+// 4. 控制台：設定表單、調參動作、手動
 // =====================================================================
 let config = null, cfgDirty = false;
 
 function buildControls() {
   $("boundRows").innerHTML = PARAMS.map(p => `
-    <div class="podrow" style="grid-template-columns:44px 1fr 1fr">
-      <label class="chip"><input type="checkbox" data-path="tune.params.${p}" data-type="bool">${p.slice(1)}</label>
+    <div class="boundrow">
+      <label class="chip" style="white-space:nowrap;padding:1px 6px"><input type="checkbox" data-path="tune.params.${p}" data-type="bool" style="margin:0 3px 0 0;vertical-align:-2px">${p}</label>
       <input type="number" step="any" data-path="tune.bounds.${p}.0">
       <input type="number" step="any" data-path="tune.bounds.${p}.1">
     </div>`).join("");
@@ -377,6 +713,7 @@ function readForm() {
     let v;
     if (el.dataset.type === "bool") v = el.checked;
     else if (el.dataset.type === "list") v = el.value.split(/[,\s]+/).filter(Boolean).map(Number);
+    else if (el.dataset.type === "str") v = el.value;
     else v = Number(el.value);
     setPath(cfg, el.dataset.path, v);
   });
@@ -384,9 +721,10 @@ function readForm() {
 }
 
 function showCfgMsg(text, err) {
-  const m = $("cfgMsg");
-  m.className = "msg" + (err ? " err" : "");
-  m.textContent = text || (config ? (cfgDirty ? "● 有未套用的變更" : `設定版本 v${config.version}（已同步）`) : "");
+  const t = text || (config ? (cfgDirty ? "● 有還沒套用的變更" : `設定 v${config.version}（已同步）`) : "");
+  document.querySelectorAll(".cfgMsg").forEach(m => { m.textContent = t; m.classList.toggle("err", !!err); m.classList.toggle("warn", !err && cfgDirty); });
+  $("tb_settings").textContent = cfgDirty ? "●" : "";
+  $("tb_settings").className = "badge warn";
 }
 
 async function loadConfig(force) {
@@ -394,34 +732,45 @@ async function loadConfig(force) {
   const changed = !config || cfg.version !== config.version;
   config = cfg;
   if (force || (changed && !cfgDirty)) fillForm(cfg);
-  else if (changed && cfgDirty) showCfgMsg(`設定已被改成 v${cfg.version}（例如 Claude 調整），按「重新載入設定」同步`, true);
+  else if (changed && cfgDirty) showCfgMsg(`設定已被改成 v${cfg.version}（可能是 Claude 調整的），按「還原」同步`, true);
 }
 
-$("saveCfg").onclick = async () => {
+document.querySelectorAll(".saveCfg").forEach(b => b.onclick = async () => {
   try { const r = await api("/api/config", readForm()); config = r.config; fillForm(config); showCfgMsg(`已套用 v${config.version}，下一輪生效`); }
   catch (e) { showCfgMsg("套用失敗：" + e.message, true); }
-};
-$("reloadCfg").onclick = () => loadConfig(true);
-
-// 3-1 調參動作
-document.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
-  const act = b.dataset.act;
-  if (act === "start-fresh" && !confirm("舊的紀錄會備份，從第 1 輪重新開始？")) return;
-  if (cfgDirty && !confirm("有未套用的設定變更，要先不管它直接執行嗎？")) return;
-  try { await api("/api/tuner", { action: act === "start-fresh" ? "start" : act, fresh: act === "start-fresh" }); pollTuner(); }
-  catch (e) { showCfgMsg(e.message, true); }
 });
+document.querySelectorAll(".reloadCfg").forEach(b => b.onclick = () => loadConfig(true));
+
+// 4-1 需要按兩次的按鈕（不用 confirm 對話框，3 秒內再按一次才執行）
+function armed(btn, label) {
+  if (btn.dataset.armed) { clearTimeout(btn._t); delete btn.dataset.armed; btn.textContent = btn.dataset.label; btn.classList.remove("armed"); return true; }
+  btn.dataset.label = btn.textContent; btn.dataset.armed = "1"; btn.textContent = label; btn.classList.add("armed");
+  btn._t = setTimeout(() => { delete btn.dataset.armed; btn.textContent = btn.dataset.label; btn.classList.remove("armed"); }, 3000);
+  return false;
+}
+
+// 4-2 調參動作（按鈕在各階段的控制列裡，data-stage 決定是哪個階段）
+document.querySelectorAll(".stagebar [data-act]").forEach(b => b.onclick = async () => {
+  const act = b.dataset.act, bar = b.closest(".stagebar"), stage = bar.dataset.stage;
+  if (act === "start-fresh" && !armed(b, "再按一次：清掉這階段重來")) return;
+  try {
+    await api("/api/tuner", { action: act === "start-fresh" ? "start" : act, fresh: act === "start-fresh", stage });
+    if (cfgDirty) showCfgMsg("提醒：設定還沒套用", true);
+    pollTuner();
+  } catch (e) { bar.querySelector('[data-role="msg"]').textContent = e.message; }
+});
+document.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => setTab(b.dataset.goto));
 $("stopBtn").onclick = async () => {
   try { await api("/api/tuner", { action: "stop" }); } catch (e) { /* 沒在跑也沒關係 */ }
   fetch("/robot/api/stop", { method: "POST", body: "{}" });
 };
 
-// 3-2 手動
+// 4-3 手動
 function manualGains(pod) { return Object.fromEntries(PARAMS.map(p => [p, Number($(`m_${pod}_${p}`).value)])); }
 function setManualMsg(t, err) { const m = $("manualMsg"); m.textContent = t; m.className = "msg" + (err ? " err" : ""); }
 $("fillBest").onclick = () => PODS.forEach(pod => {
   const inc = tunerStatus?.pods?.[pod]?.incumbent || liveGains[pod];
-  if (inc) PARAMS.forEach(p => $(`m_${pod}_${p}`).value = inc[p]);
+  if (inc) PARAMS.forEach(p => $(`m_${pod}_${p}`).value = gv(inc[p]));
 });
 $("seedBtn").onclick = async () => {
   try { for (const pod of PODS) await api("/api/seed", { pod, gains: manualGains(pod) }); setManualMsg("已設為四顆的起點"); }
@@ -438,7 +787,7 @@ $("holdBtn").onclick = async () => {
 };
 
 // =====================================================================
-// 4. 調參引擎狀態
+// 5. 調參引擎狀態
 // =====================================================================
 let tunerStatus = null;
 const STATE_ZH = { idle: "未開始", running: "執行中", paused: "已暫停", waiting: "等待機器", stopped: "已停止", done: "完成", error: "錯誤" };
@@ -450,57 +799,197 @@ async function pollTuner() {
     tunerStatus = s;
     const el = $("tunerState");
     el.querySelector(".dot").style.background = css(STATE_COLOR[s.state] || "--reference");
-    el.querySelector("span:last-child").textContent = "調參：" + (STATE_ZH[s.state] || s.state);
-    $("tunerMsg").textContent = s.message + (s.lastError && s.state !== "running" ? "　（" + s.lastError.split("\n").slice(-2).join(" ") + "）" : "");
-    $("round").textContent = `${s.round} / ${s.plannedRounds}`;
-    $("prog").style.width = (s.phase === "trial" ? s.progress * 100 : 0) + "%";
-    renderPodTuner(s);
-    renderHeadingTuner(s);
+    const stageName = s.stage === "heading" ? "② Heading" : s.stage === "pidf" ? "① PIDF" : "";
+    el.querySelector("span:last-child").textContent = `調參 ${stageName} ${STATE_ZH[s.state] || s.state}`;
+    const err = s.lastError && s.state !== "running" ? "（" + s.lastError.split("\n").filter(Boolean).slice(-1)[0] + "）" : "";
+    $("tunerMsg").textContent = s.message + err;
+    $("tunerMsg").title = s.message + err;
+    // * 只看引擎回報的階段：heading 有舊紀錄不代表現在在調 heading（例如輪數改大後又回到 PIDF）
+    const inHeading = s.stage === "heading";
+    $("round").textContent = inHeading ? `② ${s.heading?.round ?? 0} / ${config?.heading?.rounds ?? "-"}` : `① ${s.round} / ${s.plannedRounds}`;
+    $("prog").style.width = ((s.phase === "trial" || s.phase === "heading") ? s.progress * 100 : 0) + "%";
+    renderStageBars(s);
+
+    renderPods();
+    renderHeadingTop();
   } catch (e) { $("tunerMsg").textContent = "連不上調參伺服器"; }
 }
 
-function renderHeadingTuner(s) {
-  const h = s.heading;
-  const conv = s.pidfConvergedRound ? `PIDF 第 ${s.pidfConvergedRound} 輪收斂` : "PIDF 尚未收斂";
-  if (!h) { $("headingTuner").innerHTML = `<div class="muted">${conv}，heading hold 尚未開始</div>`; return; }
-  const sg = h.suggest || {};
-  const sv = (k, unit, d) => sg[k] ? `<b>${fmt(sg[k].value, d)}</b> ${unit}（${sg[k].reason}，${sg[k].samples} 次）` : "-";
-  const last = h.last;
-  $("headingTuner").innerHTML = `
-    <div class="nums">${conv}　輪次 <b>${h.round} / ${h.plannedRounds}</b>${h.enabled ? "" : "（已關閉）"}</div>
-    <div class="nums">目前最佳 kP <b>${h.incumbent}</b>　分數 <b>${fmt(h.incCost, 3)}</b>（${h.incSamples} 次平均）
-      σ <b>${fmt(h.sigma, 3)}</b>　接受 <b>${h.accepts}/${h.tries}</b>　狀態 <b>${h.mode === "confirm" ? "等待確認" : "探索"}</b></div>
-    <div class="nums">建議容許誤差 ${sv("toleranceDeg", "°", 2)}　建議延遲 ${sv("delaySec", "s", 3)}</div>
-    <div class="nums">目前最佳的問題：<b>${(h.issues || ["-"]).join("、")}</b></div>
-    ${last ? `<div class="muted" style="font-size:12px">最近一輪 #${last.seq}：kP=${last.kP}　分數 ${fmt(last.cost, 3)}　${last.reason}　${(last.issues || []).join("、")}</div>` : ""}`;
+// 5-1 兩個階段的控制列：一次只能跑一個，跑完就停在那裡，等使用者按下一個開始
+function stageInfo(s, stage) {
+  const busy = ["running", "waiting", "paused"].includes(s.state);
+  const mine = s.stage === stage;
+  const pidfDone = !!s.pidfConvergedRound || (s.round >= s.plannedRounds && s.round > 0);
+  const h = s.heading, hDone = h && h.round >= h.plannedRounds;
+  const rounds = stage === "pidf" ? `第 ${s.round} 輪` : `第 ${h?.round ?? 0} 輪`;
+  if (mine && s.state === "running") return { busy, mine, text: "● 執行中 · " + rounds, cls: "good" };
+  if (mine && s.state === "waiting") return { busy, mine, text: "等待機器", cls: "warn" };
+  if (mine && s.state === "paused") return { busy, mine, text: "已暫停 · " + rounds, cls: "warn" };
+  if (mine && s.state === "error") return { busy, mine, text: "錯誤", cls: "bad" };
+  if (stage === "pidf" ? pidfDone : hDone) return { busy, mine, text: "✓ 完成", cls: "good" };
+  if (stage === "pidf" ? s.round > 0 : h?.round > 0) return { busy, mine, text: "已停止 · " + rounds, cls: "" };
+  return { busy, mine, text: "尚未開始", cls: "muted" };
 }
 
-function renderPodTuner(s) {
-  $("podTuner").innerHTML = PODS.map(pod => {
-    const p = s.pods?.[pod];
-    if (!p) return `<div class="card"><h3>${pod}</h3><div class="muted">尚無資料</div></div>`;
-    const g = p.incumbent, locked = config?.pods?.[pod]?.lock;
-    return `<div class="card"><h3>${pod}${locked ? ' <span class="chip">鎖定</span>' : ""}<span class="gains">分數 <b>${fmt(p.incCost, 3)}</b>（${p.incSamples} 次平均）</span></h3>
-      <div class="nums">P <b>${g.kP}</b> I <b>${g.kI}</b> D <b>${g.kD}</b> F <b>${g.kF}</b></div>
-      <div class="nums">擾動步長 σ <b>${fmt(p.sigma, 3)}</b> 接受 <b>${p.accepts}/${p.tries}</b> 狀態 <b>${p.mode === "confirm" ? "等待確認" : "探索"}</b></div></div>`;
-  }).join("");
+function renderStageBars(s) {
+  document.querySelectorAll(".stagebar").forEach(bar => {
+    const stage = bar.dataset.stage, i = stageInfo(s, stage);
+    const chip = bar.querySelector('[data-role="chip"]');
+    chip.textContent = i.text; chip.className = "stagechip " + i.cls;
+    const other = stage === "pidf" ? "② Heading Hold" : "① PIDF";
+    const msg = i.busy && !i.mine ? `${other} 正在跑，要先在那邊按「結束」`
+      : i.mine ? s.message + (s.lastError && s.state !== "running" ? "（" + s.lastError.split("\n").filter(Boolean).slice(-1)[0] + "）" : "")
+      : (stage === "heading" ? "會用 ① 的目前最佳增益；按「開始新的」或「接著跑」才會開始" : "");
+    const m = bar.querySelector('[data-role="msg"]'); m.textContent = msg; m.title = msg;
+    const run = i.mine && ["running", "waiting"].includes(s.state);
+    bar.querySelector('[data-act="start-fresh"]').disabled = i.busy;
+    bar.querySelector('[data-act="start"]').disabled = i.busy;
+    bar.querySelector('[data-act="pause"]').disabled = !run;
+    bar.querySelector('[data-act="resume"]').disabled = !(i.mine && s.state === "paused");
+    bar.querySelector('[data-act="stop"]').disabled = !(i.mine && i.busy);
+    const next = bar.querySelector('[data-role="next"]');
+    if (next) next.style.display = (i.text === "✓ 完成" && !i.busy) ? "" : "none";
+    // 5-2 分頁上的階段標示
+    $("tb_" + stage).innerHTML = i.text === "尚未開始" ? "" : `<span class="${i.cls}">${i.text.split(" · ")[0]}</span>`;
+  });
+  renderStaged(s);
 }
 
-// =====================================================================
-// 5. 機器即時狀態
-// =====================================================================
-const live = {}; const liveGains = {};
-PODS.forEach(p => live[p] = { t: [], target: [], angle: [], power: [] });
+// 5-2-1 分階段：進度列與每顆 pod 量到的值
+function renderStaged(s) {
+  const sg = s?.staged, steps = [["ramp", "A 斜坡"], ["relay", "B 繼電器"], ["formula", "C 公式"], ["fine", "D 微調"]];
+  const lad = $("stagedLadder");
+  if (!sg) {
+    lad.innerHTML = config?.staged?.method === "search" ? `<span>只用隨機搜尋</span>` : "";
+  } else {
+    const cur = steps.findIndex(x => x[0] === sg.step);
+    lad.innerHTML = steps.map(([k, label], i) => `<span class="${i < cur ? "done" : i === cur ? "cur" : ""}">${i < cur ? "✓ " : ""}${label}${k === "formula" && sg.ruleLabel ? "（" + sg.ruleLabel + "）" : ""}</span>`).join("");
+  }
+  PODS.forEach(pod => {
+    const el = $(`${pod}_ident`);
+    if (!el) return;
+    const r = sg?.ramp?.[pod], k = sg?.relay?.[pod], f = sg?.formula?.[pod];
+    if (!r) { el.textContent = ""; el.title = ""; return; }
+    const parts = [`起動 ${fmt(r.pos, 3)}/${fmt(r.neg, 3)} → F ${gv(r.kF)}`];
+    if (k) parts.push(`Ku ${fmt(k.Ku, 2)} · Tu ${fmt(k.TuSec, 3)} s`);
+    if (f) parts.push(`公式 P ${gv(f.kP)} D ${gv(f.kD)}`);
+    el.textContent = parts.join("　");
+    el.title = `A 斜坡：正轉起動功率 ${fmt(r.pos, 4)}、反轉 ${fmt(r.neg, 4)}，kF = 平均 × ${config?.staged?.kFScale}`
+      + (k ? `\nB 繼電器：振幅 ${fmt(k.aDeg, 2)}°、週期 Tu ${fmt(k.TuSec, 3)} s（${k.cycles} 個週期）→ Ku = 4d/(π√(a²−ε²)) = ${fmt(k.Ku, 3)} power/rad` : "")
+      + (f ? `\nC 公式（${sg.ruleLabel}）：kP ${gv(f.kP)}、kD ${gv(f.kD)}、kF ${gv(f.kF)}，I = 0` : "");
+  });
+}
 
-function buildLiveCards() {
-  $("live").innerHTML = PODS.map(p => `
+// 5-3 收斂進度：σ 從起始值縮到收斂門檻（對數比例）
+function convPct(sigma) {
+  const s0 = Number(config?.tune?.initialSigma) || 0.35, sc = Number(config?.tune?.convergeSigma) || 0.08;
+  if (sigma == null) return null;
+  if (sigma <= sc) return 100;
+  if (sigma >= s0) return 0;
+  return Math.log(s0 / sigma) / Math.log(s0 / sc) * 100;
+}
+
+// 5-4 四顆 pod 卡片（卡片只建一次，之後只改數字，即時小圖才不會被洗掉）
+function buildPodCards() {
+  const row = (pod, key, label) => `<tr><td>${label}</td>${PARAMS.map(p => `<td id="${pod}_${key}_${p}">-</td>`).join("")}</tr>`;
+  $("podGrid").innerHTML = PODS.map((pod, i) => `
     <div class="card">
-      <h3>${p}<span class="gains" id="g_${p}">-</span></h3>
-      <div class="nums">目標 <b id="t_${p}">-</b> 角度 <b id="a_${p}">-</b> 誤差 <b id="e_${p}">-</b> 功率 <b id="p_${p}">-</b></div>
-      <canvas id="lc_${p}" height="140"></canvas>
-      <canvas id="lp_${p}" height="56"></canvas>
+      <div class="podhead"><span class="name" style="color:var(${POD_COLORS[i]})">${pod}</span>
+        <span class="chip" id="${pod}_mode">-</span><span class="grow"></span><span class="small muted" id="${pod}_conv"></span></div>
+      <div class="bigrow"><span class="big" id="${pod}_imp">-</span><span class="muted">比起點進步</span></div>
+      <table><tr><th></th>${PARAMS.map(p => `<th data-param="${p}">${p.slice(1)}</th>`).join("")}</tr>
+        ${row(pod, "b", "目前最佳")}${row(pod, "l", "上一輪")}${row(pod, "n", "測試中")}</table>
+      <div class="ident" id="${pod}_ident"></div>
+      <div class="res" id="${pod}_res"></div>
+      <div class="livetxt" id="${pod}_live">-</div>
+      <div class="spark"><canvas id="${pod}_spark"></canvas></div>
+      <div class="issues" id="${pod}_issues"></div>
     </div>`).join("");
 }
+
+function setGainRow(pod, key, g, best) {
+  PARAMS.forEach(p => {
+    const el = $(`${pod}_${key}_${p}`);
+    el.textContent = g ? gv(g[p]) : "-";
+    const off = config?.tune?.params?.[p] === false;
+    // * 差 0.6% 以內視為相同（「填入目前最佳」會四捨五入到 3 位有效數字）
+    const differs = g && best && key !== "b" && Math.abs(g[p] - best[p]) > Math.max(1e-6, Math.abs(best[p]) * 0.006);
+    el.className = (off ? "dim " : "") + (differs ? "diff" : "");
+  });
+}
+
+function renderPods() {
+  const s = tunerStatus, last = lastAuto();
+  document.querySelectorAll("#podGrid th[data-param]").forEach(th => th.className = config?.tune?.params?.[th.dataset.param] === false ? "dim" : "");
+  PODS.forEach(pod => {
+    const p = s?.pods?.[pod], locked = config?.pods?.[pod]?.lock;
+    const best = p?.incumbent;
+    const imp = improve(basePod[pod], p?.incCost);
+    const impEl = $(`${pod}_imp`);
+    impEl.textContent = pctTxt(imp);
+    impEl.className = "big " + (imp == null ? "muted" : imp > 0.5 ? "good" : imp < -0.5 ? "bad" : "");
+    impEl.title = p ? `目前最佳 ${p.incSamples} 次平均；原始分數 ${fmt(p.incCost, 3)}（起點 ${fmt(basePod[pod], 3)}）` : "";
+    $(`${pod}_mode`).textContent = locked ? "鎖定" : !p ? "-" : p.mode === "confirm" ? "確認新組合" : "探索中";
+    const cp = convPct(p?.sigma);
+    // * 收斂要「σ 縮到門檻」且「大跳試夠次數」兩個都達成
+    const jumpTxt = p && p.minJumps ? ` · 大跳 <b class="${p.jumps >= p.minJumps ? "good" : ""}">${p.jumps}/${p.minJumps}</b>` : "";
+    $(`${pod}_conv`).innerHTML = locked ? "" : cp == null ? "" : `收斂 <b class="${cp >= 100 ? "good" : ""}">${pctTxt(cp)}</b>${jumpTxt}`;
+    $(`${pod}_conv`).title = p ? `擾動步長 σ = ${fmt(p.sigma, 3)}；採用 ${p.accepts} / 探索 ${p.tries}${p.ruleCooldown ? `；規則暫停中，剩 ${p.ruleCooldown} 次` : ""}` : "";
+
+    setGainRow(pod, "b", best, null);
+    const ls = last?.pods?.[pod];
+    setGainRow(pod, "l", ls?.gains, best);
+    setGainRow(pod, "n", liveGains[pod], best);
+
+    // 上一輪結果：跟「上一輪之前的最佳」比
+    if (ls) {
+      const r = relBest(prevBestCost(pod), ls.cost);
+      $(`${pod}_res`).innerHTML = `上一輪（${ROLE_ZH[ls.role] || ls.role}）：${r == null ? '<span class="muted">起點量測</span>' : relHtml(r)}${accHtml(ls.accepted)}`;
+      $(`${pod}_res`).title = ls.reason || "";
+    } else $(`${pod}_res`).innerHTML = '<span class="muted">還沒有測試結果</span>';
+
+    const iss = bestIssues(pod);
+    const issEl = $(`${pod}_issues`);
+    issEl.innerHTML = iss ? (iss.join("、") === "良好" ? '<span class="good">目前最佳：良好</span>' : `<span class="warn">目前最佳：</span>${esc(iss.join("、"))}`) : "";
+    issEl.title = iss ? iss.join("、") : "";
+  });
+}
+
+// 5-5 Heading 分頁上半部
+function renderHeadingTop() {
+  const s = tunerStatus, h = s?.heading;
+  const conv = s?.pidfConvergedRound;
+  const w = $("hWaiting");
+  if (!h) {
+    w.style.display = "block";
+    w.textContent = `還沒調過。按上面的「開始新的」開始；會用 ① 的目前最佳增益（① 目前第 ${s?.round ?? 0} 輪${conv ? `，第 ${conv} 輪已收斂` : ""}）`;
+  } else w.style.display = "none";
+
+  $("hBestKp").textContent = h ? gv(h.incumbent) : "-";
+  const imp = improve(hBase, h?.incCost);
+  $("hImp").textContent = pctTxt(imp);
+  $("hImp").className = "big " + (imp == null ? "muted" : imp > 0.5 ? "good" : imp < -0.5 ? "bad" : "");
+  $("hImp").style.fontSize = "22px";
+  $("hRound").textContent = h ? `${h.round} / ${h.plannedRounds}` : "-";
+  $("hRoundBar").style.width = h ? Math.min(100, h.round / h.plannedRounds * 100) + "%" : "0";
+  $("hMode").textContent = h ? (h.mode === "confirm" ? "確認新值中" : "探索中") : "";
+  $("hMeta").textContent = h ? `目前最佳 ${h.incSamples} 次平均 · 採用 ${h.accepts} / 探索 ${h.tries} · σ ${fmt(h.sigma, 3)}` : "";
+
+  // 5-6 機器目前值 → 建議值
+  const sg = h?.suggest || {}, lv = liveHeading;
+  const sug = (k, d, unit) => sg[k] ? `<b>${fmt(sg[k].value, d)}</b>${unit}<div class="small muted" style="white-space:normal">${esc(sg[k].reason)}（${sg[k].samples} 次）</div>` : '<span class="muted">-</span>';
+  $("hSuggest").innerHTML = `<tr><th>參數</th><th>機器目前</th><th>建議</th></tr>
+    <tr><td>kP（(rad/s)/rad）</td><td>${gv(lv?.kP)}</td><td>${h ? `<b>${gv(h.incumbent)}</b>` : "-"}<div class="small muted">目前最佳</div></td></tr>
+    <tr><td>容許誤差</td><td>${fmt(lv?.toleranceDeg, 2)}°</td><td>${sug("toleranceDeg", 2, "°")}</td></tr>
+    <tr><td>放開後延遲</td><td>${fmt(lv?.delaySec, 3)} s</td><td>${sug("delaySec", 3, " s")}</td></tr>
+    <tr><td>最大角速度</td><td>${fmt(lv?.maxOmegaDegPerSec, 0)}°/s</td><td class="muted">固定</td></tr>`;
+}
+
+// =====================================================================
+// 6. 機器即時狀態
+// =====================================================================
+const live = {}; const liveGains = {}; let liveHeading = null;
+PODS.forEach(p => live[p] = { t: [], target: [], angle: [] });
 
 let stateBusy = false, lastOk = 0;
 async function pollState() {
@@ -518,46 +1007,91 @@ async function pollState() {
 function setConn(ok, msg) {
   const el = $("conn");
   el.querySelector(".dot").style.background = ok ? css("--good") : css("--critical");
-  el.querySelector("span:last-child").textContent = ok ? "機器：已連線" : ("機器：未連線 " + (msg || "")).slice(0, 50);
+  el.querySelector("span:last-child").textContent = ok ? msg : ("機器 未連線 " + (msg || "")).slice(0, 40);
 }
 
 function renderState(s) {
-  setConn(true);
-  $("mode").textContent = s.started ? s.mode : "INIT（請按 START）";
+  setConn(true, "機器 " + (s.started ? s.mode : "INIT（請按 START）"));
   $("loopHz").textContent = fmt(s.loopHz, 0) + " Hz";
   $("voltage").textContent = fmt(s.voltage, 2) + " V";
-  const t = s.runtimeSec;
+  $("voltage").className = s.voltage < (config?.safety?.minVoltage ?? 11.5) + 0.3 ? "warn" : "";
+  liveHeading = s.headingHold ? { ...s.headingHold, headingDeg: s.headingDeg } : null;
+  const t = s.runtimeSec, idle = s.mode === "IDLE";
+  renderHeadingLive(s, t);
   s.pods.forEach(p => {
     const b = live[p.name]; if (!b) return;
     liveGains[p.name] = { kP: p.kP, kI: p.kI, kD: p.kD, kF: p.kF };
     if (b.t.length && t < b.t[b.t.length - 1]) Object.keys(b).forEach(k => b[k] = []);
-    b.t.push(t); b.target.push(s.mode === "IDLE" ? null : s.targetDeg); b.angle.push(p.angleDeg); b.power.push(p.power);
+    b.t.push(t); b.target.push(idle ? null : s.targetDeg); b.angle.push(p.angleDeg);
     while (b.t.length && b.t[0] < t - LIVE_WINDOW_SEC) Object.keys(b).forEach(k => b[k].shift());
-    $("g_" + p.name).textContent = `P ${fmt(p.kP, 3)}  I ${fmt(p.kI, 3)}  D ${fmt(p.kD, 4)}  F ${fmt(p.kF, 3)}`;
-    $("t_" + p.name).textContent = s.mode === "IDLE" ? "-" : fmt(s.targetDeg, 1) + "°";
-    $("a_" + p.name).textContent = fmt(p.angleDeg, 1) + "°";
-    $("e_" + p.name).textContent = s.mode === "IDLE" ? "-" : fmt(p.errorDeg, 1) + "°";
-    $("p_" + p.name).textContent = fmt(p.power, 2);
+    if (tab !== "pidf") return;
+    setGainRow(p.name, "n", liveGains[p.name], tunerStatus?.pods?.[p.name]?.incumbent);
+    $(`${p.name}_live`).textContent = `目標 ${idle ? "-" : fmt(s.targetDeg, 0) + "°"}　實際 ${fmt(p.angleDeg, 1)}°　誤差 ${idle ? "-" : fmt(p.errorDeg, 1) + "°"}　功率 ${fmt(p.power, 2)}`;
     const ang = unwrap(b.angle), tgt = unwrap(b.target);
     const [lo, hi] = autoRange([ang, tgt], 30);
-    drawChart($("lc_" + p.name), { xMin: t - LIVE_WINDOW_SEC, xMax: t, yMin: lo, yMax: hi, yFormat: v => v + "°", xTicks: [],
-      series: [{ xs: b.t, ys: tgt, color: css("--reference"), dash: true, width: 1.5 }, { xs: b.t, ys: ang, color: css("--series-1") }] });
-    drawChart($("lp_" + p.name), { xMin: t - LIVE_WINDOW_SEC, xMax: t, yMin: -1, yMax: 1, yTicks: [-1, 0, 1], xTicks: [],
-      series: [{ xs: b.t, ys: b.power, color: css("--series-2"), width: 1.5 }] });
+    drawChart($(`${p.name}_spark`), { xMin: t - LIVE_WINDOW_SEC, xMax: t, yMin: lo, yMax: hi, yCount: 2, padL: 32,
+      yFormat: v => Math.round(v) + "°", xTicks: [],
+      series: [{ xs: b.t, ys: tgt, color: css("--reference"), dash: true, width: 1.2 }, { xs: b.t, ys: ang, color: css("--series-1"), width: 1.6 }] });
   });
 }
 
+// 6-1 Heading 即時圖：車頭角度展開成連續值；鎖定目標換算到車頭附近（避免 ±180 跳線）
+const hLive = { t: [], head: [], tgt: [], raw: null, off: 0 };
+function renderHeadingLive(s, t) {
+  if (s.headingDeg == null) return;
+  const b = hLive;
+  if (b.t.length && t < b.t[b.t.length - 1]) { b.t = []; b.head = []; b.tgt = []; b.raw = null; b.off = 0; }
+  if (b.raw != null) { const d = s.headingDeg - b.raw; if (d > 180) b.off -= 360; else if (d < -180) b.off += 360; }
+  b.raw = s.headingDeg;
+  const head = s.headingDeg + b.off;
+  const tgt = s.headingTargetDeg == null ? null : head + ((s.headingTargetDeg - s.headingDeg + 540) % 360 - 180);
+  b.t.push(t); b.head.push(head); b.tgt.push(tgt);
+  while (b.t.length && b.t[0] < t - LIVE_WINDOW_SEC) { b.t.shift(); b.head.shift(); b.tgt.shift(); }
+  if (tab !== "heading") return;
+  const err = tgt == null ? null : tgt - head;
+  $("hLiveTxt").textContent = `車頭 ${fmt(s.headingDeg, 1)}°　目標 ${tgt == null ? "-（沒在鎖）" : fmt(s.headingTargetDeg, 1) + "°"}　誤差 ${err == null ? "-" : fmt(err, 1) + "°"}　陀螺儀 ${s.gyro || "-"}`;
+  const [lo, hi] = autoRange([b.head, b.tgt], 20);
+  drawChart($("hLiveChart"), { xMin: t - LIVE_WINDOW_SEC, xMax: t, yMin: lo, yMax: hi, yCount: 3, padL: 36,
+    yFormat: v => Math.round(v) + "°", xTicks: [],
+    series: [{ xs: b.t, ys: b.tgt, color: css("--reference"), dash: true, width: 1.2 }, { xs: b.t, ys: b.head, color: css("--series-1"), width: 1.6 }] });
+}
+
 // =====================================================================
-// 6. 歷史：增量讀取 /api/history
+// 7. PIDF 紀錄
 // =====================================================================
-let trials = [], lastSeq = 0, shownRunSeq = null, lastRun = null, session = null;
+let trials = [], lastSeq = 0, shownRunSeq = null, lastRun = null, lastRunEntry = null, session = null;
+const basePod = {};
+
+const autoTrials = () => trials.filter(t => t.kind === "auto" && t.round);
+const lastAuto = () => { const a = autoTrials(); return a[a.length - 1]; };
+
+// 7-1 上一輪之前的「目前最佳」分數（用來算上一輪比最佳好 / 差多少）
+function prevBestCost(pod) {
+  const a = autoTrials();
+  for (let i = a.length - 2; i >= 0; i--) {
+    const c = a[i].pods[pod]?.incumbentAfter?.cost;
+    if (c != null) return c;
+  }
+  return null;
+}
+
+// 7-2 「目前最佳」最近一次被量到時的問題清單
+function bestIssues(pod) {
+  const best = tunerStatus?.pods?.[pod]?.incumbent;
+  const a = autoTrials();
+  for (let i = a.length - 1; i >= 0; i--) {
+    const s = a[i].pods[pod];
+    if (s && best && PARAMS.every(k => Math.abs(s.gains[k] - best[k]) < 1e-6)) return s.issues;
+  }
+  return null;
+}
 
 async function pollHistory() {
   try {
     let h = await api(`/api/history?since=${lastSeq}`);
-    // 6-0 開了新的調參（sessionStarted 改變）→ 全部重抓
+    // 7-3 開了新的調參（sessionStarted 改變）→ 全部重抓
     if (session !== null && h.meta.sessionStarted !== session) {
-      trials = []; lastSeq = 0; shownRunSeq = null;
+      trials = []; lastSeq = 0; shownRunSeq = null; lastRun = null;
       h = await api("/api/history?since=0");
     }
     session = h.meta.sessionStarted ?? "";
@@ -565,135 +1099,306 @@ async function pollHistory() {
     [...h.trials, ...h.recent].forEach(t => bySeq.set(t.seq, t));
     trials = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
     lastSeq = trials.length ? trials[trials.length - 1].seq : 0;
-    renderHistory();
+
+    // 7-4 起點分數：每顆 pod 第一次量到的「目前最佳」
+    PODS.forEach(p => { delete basePod[p]; });
+    autoTrials().forEach(t => PODS.forEach(p => {
+      const c = t.pods[p]?.incumbentAfter?.cost;
+      if (basePod[p] == null && c != null) basePod[p] = c;
+    }));
+
+    renderPods();
+    renderLastTable();
+    renderPidfHistory();
+    renderNote();
     const last = trials[trials.length - 1];
-    if (last) {
-      $("lastTitle").textContent = `seq ${last.seq}・${last.kind === "manual" ? "手動" : "第 " + last.round + " 輪"}・${last.time}・電壓 ${fmt(last.voltage, 2)} V`;
-      const noted = [...trials].reverse().find(t => t.note);
-      $("note").style.display = noted ? "block" : "none";
-      $("noteText").textContent = noted ? `（seq ${noted.seq}）${noted.note}` : "";
-      $("lastSteps").textContent = "本輪目標角度序列：" + last.stepsDeg.map(v => v + "°").join(" → ");
-      if (last.seq !== shownRunSeq) {
-        shownRunSeq = last.seq;
-        lastRun = await (await fetch(last.file, { cache: "no-store" })).json();
-        renderSteps(lastRun, last);
-      }
+    if (last && last.seq !== shownRunSeq) {
+      shownRunSeq = last.seq;
+      lastRun = await (await fetch(last.file, { cache: "no-store" })).json();
+      lastRunEntry = last;
+      renderRunCharts();
     }
   } catch (e) { /* 伺服器還沒好 */ }
 }
 
-function renderSteps(run, entry) {
-  const res = run.result, ana = run.analysis, cols = res.columns, rows = res.rows;
-  const xs = rows.map(r => r[cols.indexOf("tSec")]);
-  const target = unwrap(rows.map(r => r[cols.indexOf("targetDeg")]));
-  const xMax = xs[xs.length - 1];
-  $("steps").innerHTML = res.pods.map(p => {
-    const s = ana.pods[p], e = entry.pods[p] || {};
-    const acc = e.accepted === true ? "✓ 接受" : e.accepted === false ? "✗ 未接受" : "";
-    return `<div class="card">
-      <h3>${p} <span class="chip">${ROLE_ZH[e.role] || ""} ${acc}</span><span class="gains">分數 <b>${fmt(s.cost, 3)}</b></span></h3>
-      <div class="nums">${g4(s.gains)}</div>
-      <canvas id="sc_${p}" height="160"></canvas>
-      <canvas id="sp_${p}" height="56"></canvas>
-      <table><tr><th>組</th>${Object.keys(s.bucketCost).map(k => `<th>${{ small: "小", medium: "中", large: "大", xlarge: "特大" }[k]}</th>`).join("")}<th>大步穩定</th><th>過衝</th><th>未到位</th></tr>
-        <tr><td>分數</td>${Object.values(s.bucketCost).map(v => `<td>${fmt(v, 3)}</td>`).join("")}
-        <td>${fmt(s.bigSettleSec)} s</td><td>${fmt(s.overshootPct, 1)}%</td><td>${s.unsettledCount}/${s.segmentCount}</td></tr></table>
-      <div class="issues">${esc(s.issues.join("、"))}<br><span class="muted">${esc(e.reason || "")}</span></div>
-    </div>`;
-  }).join("");
-  res.pods.forEach(p => {
-    const angle = unwrap(rows.map(r => r[cols.indexOf(p + "_angleDeg")])), power = rows.map(r => r[cols.indexOf(p + "_power")]);
-    const [lo, hi] = autoRange([angle, target], 30, 0.06);
-    const band = [{ x0: 0, x1: res.settleSec }];
-    const draw = (hoverX) => {
-      drawChart($("sc_" + p), { xMin: 0, xMax, yMin: lo, yMax: hi, yFormat: v => Math.round(v) + "°", bands: band, hoverX,
-        series: [{ xs, ys: target, color: css("--reference"), dash: true, width: 1.5 }, { xs, ys: angle, color: css("--series-1") }] });
-      drawChart($("sp_" + p), { xMin: 0, xMax, yMin: -1, yMax: 1, yTicks: [-1, 0, 1], xLabel: "秒", bands: band, hoverX,
-        series: [{ xs, ys: power, color: css("--series-2"), width: 1.5 }] });
-    };
-    draw();
-    [$("sc_" + p), $("sp_" + p)].forEach(c => {
-      c.onmousemove = (e) => {
-        const m = c._map, rect = c.getBoundingClientRect();
-        const x = m.o.xMin + (e.clientX - rect.left - m.pad.l) / (m.w - m.pad.l - m.pad.r) * (m.o.xMax - m.o.xMin);
-        let i = xs.findIndex(v => v >= x); if (i < 0) i = xs.length - 1;
-        draw(xs[i]);
-        showTip(e, `<b>${p}</b>  t = ${fmt(xs[i])} s<br>目標 ${fmt(target[i], 1)}°<br>角度 ${fmt(angle[i], 1)}°<br>功率 ${fmt(power[i], 3)}`);
-      };
-      c.onmouseleave = () => { draw(); hideTip(); };
-    });
-  });
+// 7-5 上一輪細節表
+function renderLastTable() {
+  const last = lastAuto();
+  if (!last) { $("lastTable").innerHTML = '<tr><td class="muted">還沒有測試結果</td></tr>'; return; }
+  $("lastTitle").textContent = `第 ${last.round} 輪 · ${last.time} · ${fmt(last.voltage, 2)} V · ${fmt(last.loopHz, 0)} Hz`;
+  $("lastSteps").textContent = "本輪目標角度：" + last.stepsDeg.map(v => Math.round(v) + "°").join(" → ");
+  const cell = (v, d, bad, unit = "") => v == null ? "<td>-</td>" : `<td class="${bad ? "bad" : ""}">${fmt(v, d)}${unit}</td>`;
+  $("lastTable").innerHTML = `<tr><th>Pod</th><th>做了什麼</th><th>結果</th><th>大步穩定</th><th>過衝</th><th>小步誤差</th><th>振盪</th><th>抖動</th><th>未到位</th></tr>` +
+    PODS.map((pod, i) => {
+      const s = last.pods[pod];
+      if (!s) return `<tr><td>${pod}</td><td colspan="8" class="muted">-</td></tr>`;
+      const r = relBest(prevBestCost(pod), s.cost);
+      return `<tr title="${esc(s.reason)}&#10;${esc((s.issues || []).join("、"))}">
+        <td><b style="color:var(${POD_COLORS[i]})">${pod}</b></td>
+        <td style="text-align:left">${ROLE_ZH[s.role] || s.role}</td>
+        <td>${r == null ? '<span class="muted">起點</span>' : relHtml(r)}${accHtml(s.accepted)}</td>
+        ${cell(s.bigSettleSec, 2, s.bigSettleSec > 0.6, " s")}${cell(s.overshootPct, 0, s.overshootPct > 10, "%")}
+        ${cell(s.smallSseDeg, 2, s.smallSseDeg > 1, "°")}${cell(s.bigOscCount, 1, s.bigOscCount >= 2)}
+        ${cell(s.chatterHz, 0, s.chatterHz > 8, " Hz")}<td class="${s.unsettledCount ? "bad" : ""}">${s.unsettledCount}/${s.segmentCount}</td></tr>`;
+    }).join("");
+
+  // 7-6 收斂條件
+  const minR = config?.tune?.convergeMinRounds ?? 60;
+  const s = tunerStatus;
+  const next = "；要調 Heading 請到 ② 按開始";
+  $("convLine").innerHTML = s?.pidfConvergedRound
+    ? `<span class="good">✓ PIDF 在第 ${s.pidfConvergedRound} 輪收斂${next}</span>`
+    : (s && s.round >= s.plannedRounds && s.round > 0)
+    ? `<span class="good">✓ PIDF 已跑完設定的 ${s.plannedRounds} 輪${next}</span>`
+    : `<span class="muted">結束條件：沒鎖定的 pod 都「收斂 100%」、大跳試夠，且至少 ${minR} 輪，或跑滿 ${s?.plannedRounds ?? "-"} 輪（目前 ${s?.round ?? 0} 輪）→ ① 自動停止</span>`;
 }
 
-function renderHistory() {
-  const auto = trials.filter(t => t.kind === "auto" && t.round);
-  // 6-1 分數變化
-  $("costLegend").innerHTML = PODS.map((p, i) => `<span><i style="border-color:${css(POD_COLORS[i])}"></i>${p}</span>`).join("");
-  const c = $("costChart");
+// 7-7 進步曲線（PIDF）與紀錄分頁的增益圖、歷史表
+function renderPidfHistory() {
+  const auto = autoTrials();
+  $("impLegend").innerHTML = PODS.map((p, i) => `<span><i style="border-color:${css(POD_COLORS[i])}"></i>${p}</span>`).join("");
   if (auto.length) {
     const xs = auto.map(t => t.round);
-    const inc = PODS.map(p => auto.map(t => t.pods[p]?.incumbentAfter?.cost ?? null));
-    const raw = PODS.map(p => auto.map(t => t.pods[p]?.cost ?? null));
-    const all = [...inc.flat(), ...raw.flat()].filter(v => v > 0);
-    const yMin = Math.max(0.05, Math.min(...all) * 0.8), yMax = Math.max(...all) * 1.25;
-    const yTicks = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].filter(v => v >= yMin && v <= yMax);
+    const inc = PODS.map(p => auto.map(t => improve(basePod[p], t.pods[p]?.incumbentAfter?.cost)));
+    const raw = PODS.map(p => auto.map(t => improve(basePod[p], t.pods[p]?.cost)));
+    const [yMin, yMax] = pctRange(inc, raw);
     const xMin = xs[0] - 0.5, xMax = Math.max(xs[xs.length - 1] + 0.5, xMin + 5);
-    const draw = (hoverX) => drawChart(c, { xMin, xMax, yMin, yMax, logY: true, yTicks, rightPad: 44, hoverX,
-      xFormat: v => "#" + v, xTicks: niceTicks(xs[0], xs[xs.length - 1], 8).filter(v => Number.isInteger(v)),
-      dots: PODS.map((p, i) => ({ xs, ys: raw[i], color: css(POD_COLORS[i]) })),
+    const xTicks = niceTicks(xs[0], xs[xs.length - 1], 6).filter(v => Number.isInteger(v));
+    const c = $("impChart");
+    const rawShow = raw.map(a => clampPts(a, yMin));
+    const draw = (hoverX) => drawChart(c, { xMin, xMax, yMin, yMax, rightPad: 36, hoverX, zeroLine: true,
+      xFormat: v => "#" + v, xTicks, yFormat: v => v + "%",
+      dots: PODS.map((p, i) => ({ xs, ys: rawShow[i], color: css(POD_COLORS[i]) })),
       series: PODS.map((p, i) => ({ xs, ys: inc[i], color: css(POD_COLORS[i]), stepped: true })),
       endLabels: PODS.map((p, i) => ({ y: inc[i][inc[i].length - 1], text: p, color: css(POD_COLORS[i]) })) });
     draw();
     c.onmousemove = (e) => {
-      const m = c._map, rect = c.getBoundingClientRect();
-      const x = m.o.xMin + (e.clientX - rect.left - m.pad.l) / (m.w - m.pad.l - m.pad.r) * (m.o.xMax - m.o.xMin);
-      let i = 0; xs.forEach((v, k) => { if (Math.abs(v - x) < Math.abs(xs[i] - x)) i = k; });
-      draw(xs[i]);
+      const i = hoverIndex(c, e, xs); draw(xs[i]);
       const t = auto[i];
-      showTip(e, `<b>第 ${t.round} 輪</b>（seq ${t.seq}）<br>` + PODS.map(p => { const s = t.pods[p]; if (!s) return "";
-        return `${p}：實測 ${fmt(s.cost, 3)}　最佳 ${fmt(s.incumbentAfter?.cost, 3)}　${ROLE_ZH[s.role]}${s.accepted === true ? " ✓" : ""}`; }).join("<br>"));
+      showTip(e, `<b>第 ${t.round} 輪</b><br>` + PODS.map((p, k) => { const s = t.pods[p]; if (!s) return "";
+        return `${p}：這組 ${pctTxt(raw[k][i])}　最佳 ${pctTxt(inc[k][i])}　${ROLE_ZH[s.role]}${s.accepted === true ? " ✓" : ""}`; }).join("<br>"));
     };
     c.onmouseleave = () => { draw(); hideTip(); };
 
-    // 6-2 增益變化（每個參數一張，四顆 pod 各一條線）
+    // 7-8 增益變化（紀錄分頁；每個參數一張，四顆 pod 各一條線）
     const enabled = PARAMS.filter(p => config?.tune?.params?.[p] !== false);
     const box = $("paramCharts");
     if (box.dataset.params !== enabled.join()) {
       box.dataset.params = enabled.join();
-      box.innerHTML = enabled.map(p => `<div class="card"><h3>${p}</h3><canvas id="pc_${p}" height="150"></canvas></div>`).join("");
+      box.innerHTML = enabled.map(p => `<div class="card"><h3>${p}</h3><div class="chartbox"><canvas id="pc_${p}"></canvas></div></div>`).join("");
     }
     enabled.forEach(param => {
       const ys = PODS.map(pod => auto.map(t => t.pods[pod]?.incumbentAfter?.gains?.[param] ?? null));
       const [lo, hi] = autoRange(ys, 1e-3, 0.08);
-      drawChart($("pc_" + param), { xMin, xMax, yMin: Math.max(0, lo), yMax: hi, rightPad: 40, xFormat: v => "#" + v,
-        xTicks: niceTicks(xs[0], xs[xs.length - 1], 5).filter(v => Number.isInteger(v)), yFormat: v => +v.toPrecision(3),
+      drawChart($("pc_" + param), { xMin, xMax, yMin: Math.max(0, lo), yMax: hi, rightPad: 32, xFormat: v => "#" + v,
+        xTicks: niceTicks(xs[0], xs[xs.length - 1], 4).filter(v => Number.isInteger(v)), yFormat: v => +v.toPrecision(3),
         series: PODS.map((pod, i) => ({ xs, ys: ys[i], color: css(POD_COLORS[i]), stepped: true })),
         endLabels: PODS.map((pod, i) => ({ y: ys[i][ys[i].length - 1], text: pod, color: css(POD_COLORS[i]) })) });
     });
   }
 
-  // 6-3 歷史表（最近 60 輪）
-  $("histTable").innerHTML = `<tr><th>seq</th><th>輪</th><th>時間</th><th>電壓</th>` +
-    PODS.map(p => `<th>${p} 實測增益</th><th>${p} 分數</th><th>${p} 角色</th>`).join("") + `<th style="text-align:left">評語</th></tr>` +
-    trials.slice(-60).reverse().map(t => `<tr><td>${t.seq}</td><td>${t.kind === "manual" ? "手動" : t.round ?? "-"}</td><td>${t.time}</td><td>${fmt(t.voltage, 2)}</td>` +
-      PODS.map(p => { const s = t.pods[p]; if (!s) return "<td>-</td><td>-</td><td>-</td>"; const g = s.gains;
-        return `<td>${g.kP} / ${g.kI} / ${g.kD} / ${g.kF}</td><td><b>${fmt(s.cost, 3)}</b></td><td>${ROLE_ZH[s.role] || ""}${s.accepted === true ? " ✓" : ""}</td>`; }).join("") +
-      `<td style="text-align:left;white-space:normal;min-width:240px" class="muted">${esc(t.note)}</td></tr>`).join("");
+  // 7-9 歷史表（最近 60 輪）
+  $("histTable").innerHTML = `<tr><th>輪</th><th>時間</th><th>電壓</th>` +
+    PODS.map(p => `<th>${p} 增益 P/I/D/F</th><th>${p}</th>`).join("") + `<th style="text-align:left">Claude 評語</th></tr>` +
+    trials.slice(-60).reverse().map(t => `<tr><td>${t.kind === "manual" ? "手動" : t.round ?? "-"}</td><td>${t.time}</td><td>${fmt(t.voltage, 2)}</td>` +
+      PODS.map(p => { const s = t.pods[p]; if (!s) return "<td>-</td><td>-</td>"; const g = s.gains;
+        const v = improve(basePod[p], s.cost);
+        return `<td class="muted">${PARAMS.map(k => gv(g[k])).join(" / ")}</td><td class="${v > 0 ? "good" : v < 0 ? "bad" : ""}" title="${ROLE_ZH[s.role] || ""}">${pctTxt(v)}${s.accepted === true ? " ✓" : ""}</td>`; }).join("") +
+      `<td style="text-align:left;white-space:normal;min-width:220px" class="muted">${esc(t.note)}</td></tr>`).join("");
+}
+
+// 7-10 上一輪四顆的完整曲線（紀錄分頁）
+function renderRunCharts() {
+  if (!lastRun) return;
+  const res = lastRun.result, cols = res.columns, rows = res.rows;
+  const box = $("runCharts");
+  if (box.dataset.seq !== String(shownRunSeq)) {
+    box.dataset.seq = String(shownRunSeq);
+    box.innerHTML = res.pods.map(p => `<div class="card"><h3>${p} 上一輪曲線<span class="sub">${lastRunEntry?.kind === "manual" ? "手動" : "第 " + (lastRunEntry?.round ?? "-") + " 輪"}</span></h3><div class="chartbox"><canvas id="rc_${p}"></canvas></div></div>`).join("");
+  }
+  const xs = rows.map(r => r[cols.indexOf("tSec")]);
+  const target = unwrap(rows.map(r => r[cols.indexOf("targetDeg")]));
+  const xMax = xs[xs.length - 1];
+  res.pods.forEach(p => {
+    const angle = unwrap(rows.map(r => r[cols.indexOf(p + "_angleDeg")]));
+    const [lo, hi] = autoRange([angle, target], 30, 0.06);
+    const c = $("rc_" + p);
+    const draw = (hoverX) => drawChart(c, { xMin: 0, xMax, yMin: lo, yMax: hi, padL: 36, yFormat: v => Math.round(v) + "°",
+      bands: [{ x0: 0, x1: res.settleSec }], hoverX, xLabel: "秒",
+      series: [{ xs, ys: target, color: css("--reference"), dash: true, width: 1.2 }, { xs, ys: angle, color: css("--series-1"), width: 1.6 }] });
+    draw();
+    c.onmousemove = (e) => { const i = hoverIndex(c, e, xs); draw(xs[i]); showTip(e, `<b>${p}</b> t = ${fmt(xs[i])} s<br>目標 ${fmt(target[i], 1)}°<br>實際 ${fmt(angle[i], 1)}°`); };
+    c.onmouseleave = () => { draw(); hideTip(); };
+  });
 }
 
 // =====================================================================
-// 7. 啟動
+// 8. Heading hold 紀錄
+// =====================================================================
+let hTrials = [], hBase = null, hShownSeq = null, hLastRun = null;
+
+async function pollHeadingHistory() {
+  try {
+    const h = await api("/api/heading-history");
+    hTrials = h.trials || [];
+    hBase = null;
+    for (const t of hTrials) { const c = t.incumbentAfter?.cost; if (c != null) { hBase = c; break; } }
+    renderHeadingLast();
+    renderHeadingHistory();
+    renderHeadingTop();
+    renderNote();
+    const last = hTrials[hTrials.length - 1];
+    if (last && last.seq !== hShownSeq) {
+      hShownSeq = last.seq;
+      hLastRun = await (await fetch(last.file, { cache: "no-store" })).json();
+      renderHeadingRun();
+    }
+  } catch (e) { /* 伺服器還沒好 */ }
+}
+
+// 8-1 上一輪 + 指標表（跟目前最佳最近一次量測比較）
+function renderHeadingLast() {
+  const last = hTrials[hTrials.length - 1];
+  if (!last) {
+    ["hLastKp", "hLastRes", "hLastWhy", "hLastIssues", "hLastTitle"].forEach(id => $(id).textContent = id === "hLastKp" ? "-" : "");
+    $("hMetrics").innerHTML = '<tr><td class="muted">還沒有 heading 測試結果</td></tr>';
+    return;
+  }
+  const prev = hTrials.slice(0, -1).reverse().find(t => t.incumbentAfter?.cost != null);
+  const r = relBest(prev?.incumbentAfter?.cost, last.cost);
+  $("hLastTitle").textContent = `第 ${hTrials.length} 輪 · ${last.time} · ${fmt(last.voltage, 2)} V`;
+  $("hLastKp").textContent = gv(last.kP);
+  $("hLastRes").innerHTML = `${ROLE_ZH[last.role] || last.role}：${r == null ? '<span class="muted">起點量測</span>' : relHtml(r)}${accHtml(last.accepted)}`;
+  $("hLastWhy").textContent = last.reason || "";
+  const iss = last.issues || [];
+  $("hLastIssues").innerHTML = iss.join("、") === "良好" ? '<span class="good">良好</span>' : `<span class="warn">問題：</span>${esc(iss.join("、"))}`;
+
+  const bestKp = tunerStatus?.heading?.incumbent;
+  const bestT = [...hTrials].reverse().find(t => bestKp != null && Math.abs(t.kP - bestKp) < 1e-6);
+  const a = last.summary || {}, b = bestT?.summary || {};
+  const row = (label, k, d, unit, badIf) => `<tr><td>${label}</td>
+    <td class="${a[k] != null && badIf(a[k]) ? "bad" : ""}">${a[k] == null ? "-" : fmt(a[k], d) + unit}</td>
+    <td class="muted">${b[k] == null ? "-" : fmt(b[k], d) + unit}</td></tr>`;
+  $("hMetrics").innerHTML = `<tr><th>指標</th><th>上一輪 kP ${gv(last.kP)}</th><th>最佳 kP ${gv(bestKp)}</th></tr>
+    <tr><td colspan="3" class="small muted" style="padding-top:6px">目標直接改（像被撞歪）</td></tr>
+    ${row("最大過衝", "overshootPct", 0, "%", v => v > 10)}
+    ${row("平均穩定時間", "settleSec", 2, " s", v => v > 0.6)}
+    ${row("穩態誤差", "sseDeg", 2, "°", v => v > 1)}
+    ${row("擺動", "oscCount", 1, " 次", v => v >= 2)}
+    ${row("停住時修正開關", "toggleHz", 1, " Hz", v => v > 2)}
+    ${row("尾段誤差 P90", "tailP90Deg", 2, "°", v => v > 2)}
+    <tr><td colspan="3" class="small muted" style="padding-top:6px">轉一段後放開搖桿</td></tr>
+    ${row("放開後偏移", "releaseDriftDeg", 1, "°", v => v > 5)}
+    ${row("放開後擺動", "releaseOscCount", 1, " 次", v => v >= 2)}
+    ${row("鎖定時角速度", "lockVelDps", 0, "°/s", v => v > 16)}
+    ${row("滑行角度", "coastDeg", 1, "°", () => false)}
+    <tr><td>沒到位</td><td class="${a.unsettledCount ? "bad" : ""}">${a.unsettledCount ?? "-"}</td><td class="muted">${b.unsettledCount ?? "-"}</td></tr>`;
+}
+
+// 8-2 上一輪車頭角度曲線
+function renderHeadingRun() {
+  if (!hLastRun) return;
+  const res = hLastRun.result, cols = res.columns, rows = res.rows;
+  const xs = rows.map(r => r[cols.indexOf("tSec")]);
+  const head = unwrap(rows.map(r => r[cols.indexOf("headingDeg")]));
+  const tgt = unwrap(rows.map(r => r[cols.indexOf("targetDeg")]));
+  const [lo, hi] = autoRange([head, tgt], 20, 0.06);
+  const c = $("hRunChart");
+  const draw = (hoverX) => drawChart(c, { xMin: 0, xMax: xs[xs.length - 1], yMin: lo, yMax: hi, padL: 36, xLabel: "秒",
+    yFormat: v => Math.round(v) + "°", bands: [{ x0: 0, x1: res.settleSec || 0 }], hoverX,
+    series: [{ xs, ys: tgt, color: css("--reference"), dash: true, width: 1.2 }, { xs, ys: head, color: css("--series-1"), width: 1.6 }] });
+  draw();
+  c.onmousemove = (e) => { const i = hoverIndex(c, e, xs); draw(xs[i]); showTip(e, `t = ${fmt(xs[i])} s<br>目標 ${fmt(tgt[i], 1)}°<br>車頭 ${fmt(head[i], 1)}°`); };
+  c.onmouseleave = () => { draw(); hideTip(); };
+}
+
+// 8-3 Heading 進步曲線與歷史表
+function renderHeadingHistory() {
+  const c = $("hImpChart");
+  if (hTrials.length) {
+    const xs = hTrials.map((t, i) => i + 1);
+    const inc = hTrials.map(t => improve(hBase, t.incumbentAfter?.cost));
+    const raw = hTrials.map(t => improve(hBase, t.cost));
+    const [yMin, yMax] = pctRange([inc], [raw]);
+    const xMin = 0.5, xMax = Math.max(xs.length + 0.5, 5);
+    const draw = (hoverX) => drawChart(c, { xMin, xMax, yMin, yMax, padL: 36, hoverX, zeroLine: true, yCount: 3,
+      xFormat: v => "#" + v, xTicks: niceTicks(1, xs.length, 6).filter(v => Number.isInteger(v)), yFormat: v => v + "%",
+      dots: [{ xs, ys: clampPts(raw, yMin), color: css("--series-1"), alpha: 0.5 }],
+      series: [{ xs, ys: inc, color: css("--series-1"), stepped: true }] });
+    draw();
+    c.onmousemove = (e) => { const i = hoverIndex(c, e, xs); draw(xs[i]); const t = hTrials[i];
+      showTip(e, `<b>第 ${i + 1} 輪</b> kP ${gv(t.kP)}<br>這組 ${pctTxt(raw[i])}　最佳 ${pctTxt(inc[i])}<br>${ROLE_ZH[t.role] || ""}${t.accepted === true ? " ✓" : ""}`); };
+    c.onmouseleave = () => { draw(); hideTip(); };
+  } else {
+    const cc = setupCanvas(c);
+    if (cc) { cc.ctx.clearRect(0, 0, cc.w, cc.h); }
+  }
+  $("hHistTable").innerHTML = hTrials.length ? `<tr><th>輪</th><th>時間</th><th>電壓</th><th>kP</th><th>比起點</th><th>做了什麼</th><th style="text-align:left">問題</th><th style="text-align:left">Claude 評語</th></tr>` +
+    hTrials.slice().reverse().map((t, k) => { const v = improve(hBase, t.cost);
+      return `<tr><td>${hTrials.length - k}</td><td>${t.time}</td><td>${fmt(t.voltage, 2)}</td><td>${gv(t.kP)}</td>
+        <td class="${v > 0 ? "good" : v < 0 ? "bad" : ""}">${pctTxt(v)}${t.accepted === true ? " ✓" : ""}</td><td>${ROLE_ZH[t.role] || ""}</td>
+        <td style="text-align:left" class="muted">${esc((t.issues || []).join("、"))}</td><td style="text-align:left;white-space:normal" class="muted">${esc(t.note)}</td></tr>`; }).join("")
+    : '<tr><td class="muted">還沒有紀錄</td></tr>';
+}
+
+// =====================================================================
+// 9. Claude 評估與留言
+// =====================================================================
+// 9-1 評估：Heading 分頁顯示 heading 的評語，其他分頁顯示 PIDF 的評語
+function renderNote() {
+  const pick = (arr) => [...arr].reverse().find(t => t.note);
+  const pn = pick(trials), hn = pick(hTrials);
+  let n = null, meta = "";
+  if (tab === "heading" && hn) { n = hn; meta = `Heading · ${hn.time}`; }
+  else if (pn) { n = pn; meta = `PIDF ${pn.kind === "manual" ? "手動" : "第 " + pn.round + " 輪"} · ${pn.time}`; }
+  else if (hn) { n = hn; meta = `Heading · ${hn.time}`; }
+  $("noteText").textContent = n ? n.note : "尚無評語（Claude 看完幾輪後會寫在這裡）";
+  $("noteText").className = "note-text" + (n ? "" : " muted");
+  $("noteMeta").textContent = meta;
+}
+
+// 9-2 留言給 Claude
+async function pollInbox() {
+  try {
+    const box = await api("/api/inbox");
+    const msgs = (box.messages || []).slice().reverse();
+    const unread = msgs.filter(m => !m.read).length;
+    // 9-3 Claude 在線燈號：監看程式 10 秒內來問過 = 留言約 2 秒內會被看到
+    const online = box.watcherAgeSec != null && box.watcherAgeSec < 10;
+    const who = online ? '<span class="good">● Claude 在線，約 2 秒內會看到</span>'
+                       : '<span class="muted">○ Claude 沒在監看（要在對話裡叫它）</span>';
+    $("inboxState").innerHTML = (unread ? `<span class="warn">${unread} 則未讀</span> · ` : "") + who;
+    $("inboxList").innerHTML = msgs.slice(0, 30).map(m => `<div class="inbox-item">
+      <div class="meta">${m.time} · 第 ${m.round ?? "-"} 輪 · ${m.read ? '<span class="good">✓ Claude 已讀</span>' : '<span class="warn">● 未讀</span>'}</div>
+      <div>${esc(m.text)}</div>${m.reply ? `<div class="reply">Claude：${esc(m.reply)}</div>` : ""}</div>`).join("");
+  } catch (e) { /* 伺服器沒回應時由連線燈號顯示 */ }
+}
+async function sendInbox() {
+  const box = $("inboxText"), msg = $("inboxMsg");
+  try {
+    await api("/api/inbox", { text: box.value });
+    box.value = ""; msg.className = "msg"; msg.textContent = "已送出";
+    pollInbox();
+  } catch (e) { msg.className = "msg err"; msg.textContent = "送出失敗：" + e.message; }
+}
+$("inboxSend").onclick = sendInbox;
+$("inboxText").addEventListener("keydown", e => { if (e.key === "Enter" && e.ctrlKey) sendInbox(); });
+
+// =====================================================================
+// 10. 啟動
 // =====================================================================
 buildControls();
-buildLiveCards();
-loadConfig(true);
+buildPodCards();
+setTab(location.hash.slice(1) || "pidf");
+loadConfig(true).then(() => { pollTuner(); pollHistory(); pollHeadingHistory(); pollInbox(); });
+
 setInterval(pollState, 100);
 setInterval(() => { if (Date.now() - lastOk > 1500) setConn(false, "沒有回應"); }, 500);
 setInterval(pollTuner, 1000);
 setInterval(pollHistory, 2000);
+setInterval(pollHeadingHistory, 2000);
+setInterval(pollInbox, 2000);
 setInterval(() => loadConfig(false), 2500);
-pollTuner(); pollHistory();
-window.addEventListener("resize", () => { if (lastRun) renderSteps(lastRun, trials.find(t => t.seq === shownRunSeq)); renderHistory(); });
 </script>
 </body>
 </html>

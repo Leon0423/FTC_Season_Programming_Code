@@ -9,19 +9,21 @@ Swerve 轉向 PIDF 即時調參：電腦端入口
     python pidf_tuner.py mock                  模擬機器（沒接機器時測試用，port 8199）
 
 下列指令都透過 serve 的 API（預設 http://127.0.0.1:8765）：
-    tuner status | start [--fresh] | pause | resume | stop
+    tuner status | start [--stage pidf|heading] [--fresh] | pause | resume | stop
     config                                     顯示目前設定（儀表板改的值）
     config --set trial.holdSec=1.0 --set tune.params.kI=true
     report --last 25                           最近 N 輪摘要（給 Claude 判斷用）
-    wait --round 50 --timeout 540              等到第 50 輪完成或狀態改變
-    note --text "評語"                         評語寫進最後一筆（儀表板會顯示）
+    wait --round 50 --timeout 540              等到第 50 輪完成、狀態改變，或使用者有新留言
+    note --text "評語" [--target heading]      評語寫進最後一筆（儀表板會顯示；預設依目前階段）
+    inbox [--peek]                             讀使用者在儀表板「留言給 Claude」的未讀留言（預設讀完標為已讀）
+    watch-inbox                                等到有新留言才結束（Claude 放在背景跑，留言會立刻叫醒它）
     seed --pod FL --gains 1.2,0,0.03,0.04      直接指定某顆 pod 的起點
     manual --all 1.2,0,0.03,0.04               暫停時手動測一次
 
 分區：
     1. 路徑與預設網址
     2. 儀表板伺服器（serve）
-    3. 指令：tuner / config / note / seed / manual
+    3. 指令：tuner / config / note / seed / manual / inbox
     4. 指令：report / wait
     5. 進入點
 """
@@ -47,6 +49,7 @@ import tuner_core as core  # noqa: E402
 
 DEFAULT_ROBOT = os.environ.get("PIDF_ROBOT", "http://192.168.43.1:8099")
 DEFAULT_SERVER = os.environ.get("PIDF_SERVER", "http://127.0.0.1:8765")
+INBOX_PATH = os.path.join(HERE, "inbox.json")   # 使用者留給 Claude 的話（不進版控）
 
 
 # =====================================================================
@@ -55,8 +58,38 @@ DEFAULT_SERVER = os.environ.get("PIDF_SERVER", "http://127.0.0.1:8765")
 
 def cmd_serve(args):
     from autotune import AutoTuner, HISTORY_PATH  # noqa: F401
+    import threading
     tuner = AutoTuner(args.robot)
     robot = args.robot.rstrip("/")
+    inbox_lock = threading.Lock()
+    watcher = {"seen": 0.0}   # Claude 的監看程式最後一次來問的時間（儀表板顯示「Claude 在線」用）
+
+    # 2-0 留言箱：儀表板寫入，Claude 用 inbox / wait 讀取
+    def inbox_load():
+        return core.read_json(INBOX_PATH, {"messages": []})
+
+    def inbox_add(text):
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("留言是空的")
+        with inbox_lock:
+            box = inbox_load()
+            mid = max((m["id"] for m in box["messages"]), default=0) + 1
+            st = tuner.get_status()
+            box["messages"].append({"id": mid, "time": time.strftime("%H:%M:%S"), "text": text[:2000],
+                                    "round": st.get("round"), "read": False, "reply": ""})
+            core.write_json(INBOX_PATH, box)
+            return mid
+
+    def inbox_ack(ids, reply):
+        with inbox_lock:
+            box = inbox_load()
+            for m in box["messages"]:
+                if ids is None or m["id"] in ids:
+                    m["read"] = True
+                    if reply:
+                        m["reply"] = reply
+            core.write_json(INBOX_PATH, box)
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
@@ -117,6 +150,16 @@ def cmd_serve(args):
                     tail = tuner.history.get("trials", [])[-30:]
                     meta = tuner.history.get("meta", {})
                     return self._json(200, {"meta": meta, "trials": trials, "recent": tail})
+            if u.path == "/api/heading-history":
+                with tuner.lock:
+                    return self._json(200, {"trials": tuner.heading_history.get("trials", [])})
+            if u.path == "/api/inbox":
+                if parse_qs(u.query).get("watch"):
+                    watcher["seen"] = time.time()
+                with inbox_lock:
+                    box = inbox_load()
+                box["watcherAgeSec"] = (time.time() - watcher["seen"]) if watcher["seen"] else None
+                return self._json(200, box)
             if u.path == "/":
                 self.path = "/dashboard.html"
             return super().do_GET()
@@ -133,7 +176,7 @@ def cmd_serve(args):
                 if u.path == "/api/tuner":
                     action = body.get("action")
                     if action == "start":
-                        tuner.start(fresh=bool(body.get("fresh")))
+                        tuner.start(stage=body.get("stage") or "pidf", fresh=bool(body.get("fresh")))
                     elif action in ("pause", "resume", "stop"):
                         getattr(tuner, action)()
                     else:
@@ -146,8 +189,13 @@ def cmd_serve(args):
                     tuner.manual_trial(body["gains"], body.get("label") or "手動測試")
                     return self._json(200, {"ok": True})
                 if u.path == "/api/note":
-                    seq = tuner.add_note(body["text"], body.get("seq"))
-                    return self._json(200, {"ok": True, "seq": seq})
+                    target, seq = tuner.add_note(body["text"], body.get("seq"), body.get("target") or "auto")
+                    return self._json(200, {"ok": True, "target": target, "seq": seq})
+                if u.path == "/api/inbox":
+                    return self._json(200, {"ok": True, "id": inbox_add(body.get("text"))})
+                if u.path == "/api/inbox/ack":
+                    inbox_ack(body.get("ids"), body.get("reply") or "")
+                    return self._json(200, {"ok": True})
                 return self._json(404, {"ok": False, "error": "unknown path"})
             except Exception as e:
                 return self._json(400, {"ok": False, "error": str(e)})
@@ -190,7 +238,7 @@ def cmd_tuner(args):
     if args.action == "status":
         print(json.dumps(api(args, "/api/tuner"), ensure_ascii=False, indent=1))
     else:
-        r = api(args, "/api/tuner", {"action": args.action, "fresh": args.fresh})
+        r = api(args, "/api/tuner", {"action": args.action, "fresh": args.fresh, "stage": args.stage})
         print("OK" if r.get("ok") else "失敗：" + str(r.get("error")))
 
 
@@ -216,8 +264,8 @@ def cmd_config(args):
 
 
 def cmd_note(args):
-    r = api(args, "/api/note", {"text": args.text, "seq": args.seq})
-    print(f"已寫入 seq {r['seq']}" if r.get("ok") else "失敗：" + str(r.get("error")))
+    r = api(args, "/api/note", {"text": args.text, "seq": args.seq, "target": args.target})
+    print(f"已寫入 {r['target']} seq {r['seq']}" if r.get("ok") else "失敗：" + str(r.get("error")))
 
 
 def cmd_seed(args):
@@ -228,6 +276,40 @@ def cmd_seed(args):
 def cmd_manual(args):
     r = api(args, "/api/manual-trial", {"gains": gains_arg(args), "label": args.label})
     print("已開始" if r.get("ok") else "失敗：" + str(r.get("error")))
+
+
+def cmd_watch_inbox(args):
+    """
+    Claude 在背景跑這個：一有未讀留言就印出來並結束，Claude 會被叫醒處理（約 2 秒內）
+    同時每次輪詢都帶 watch=1，儀表板據此顯示「Claude 在線」
+    """
+    deadline = time.time() + args.timeout if args.timeout > 0 else None
+    while deadline is None or time.time() < deadline:
+        try:
+            box = core.http_json(args.server + "/api/inbox?watch=1", None, 5.0)
+            unread = [m for m in box["messages"] if not m["read"]]
+            if unread:
+                print(f"使用者有 {len(unread)} 則新留言：")
+                for m in unread:
+                    print(f"  #{m['id']} {m['time']} 第 {m['round']} 輪：{m['text']}")
+                return
+        except core.RobotError:
+            pass   # * 伺服器重開中：繼續等，不結束
+        time.sleep(2)
+    print("監看逾時，沒有新留言")
+
+
+def cmd_inbox(args):
+    """印出使用者在儀表板的未讀留言；沒加 --peek 就標為已讀（--reply 可附回覆，儀表板會顯示）"""
+    box = api(args, "/api/inbox")
+    unread = [m for m in box["messages"] if not m["read"]]
+    if not unread:
+        print("沒有未讀留言")
+        return
+    for m in unread:
+        print(f"[留言 #{m['id']} {m['time']} 第 {m['round']} 輪] {m['text']}")
+    if not args.peek:
+        api(args, "/api/inbox/ack", {"ids": [m["id"] for m in unread], "reply": args.reply or ""})
 
 
 # =====================================================================
@@ -280,10 +362,17 @@ def cmd_report(args):
 
 
 def cmd_wait(args):
-    """等到 tuner 完成第 N 輪，或狀態不是 running/waiting（例如暫停、錯誤、完成）"""
+    """等到 tuner 完成第 N 輪，或狀態不是 running/waiting（例如暫停、錯誤、完成），或使用者有新留言"""
     deadline = time.time() + args.timeout
     last_msg = ""
     while time.time() < deadline:
+        # * 使用者留言優先：一有未讀就提早結束，讓 Claude 馬上處理
+        unread = [m for m in api(args, "/api/inbox")["messages"] if not m["read"]]
+        if unread:
+            print(f"使用者有 {len(unread)} 則新留言（用 inbox 讀取）：")
+            for m in unread:
+                print(f"  #{m['id']} {m['text']}")
+            return
         s = api(args, "/api/tuner")
         if s["round"] >= args.round:
             print(f"到達第 {s['round']} 輪（{s['state']}）")
@@ -317,11 +406,15 @@ def main():
 
     p = sub.add_parser("mock")
     p.add_argument("--port", type=int, default=8199)
-    p.set_defaults(func=lambda a: __import__("mock_robot").run_mock(a.port))
+    p.add_argument("--profile", choices=["real", "light"], default="real",
+                   help="pod 物理參數：real = 照實機手感擬合（預設）、light = 舊的小摩擦假設")
+    p.set_defaults(func=lambda a: __import__("mock_robot").run_mock(a.port, a.profile))
 
     p = sub.add_parser("tuner")
     p.add_argument("action", choices=["status", "start", "pause", "resume", "stop"])
-    p.add_argument("--fresh", action="store_true", help="備份舊紀錄，從第 1 輪重新開始")
+    p.add_argument("--fresh", action="store_true", help="只備份並清掉這個階段的紀錄，從第 1 輪重新開始")
+    p.add_argument("--stage", choices=["pidf", "heading"], default="pidf",
+                   help="start 用：要跑哪個階段（一次只跑一個，跑完就停）")
     p.set_defaults(func=cmd_tuner)
 
     p = sub.add_parser("config")
@@ -331,6 +424,8 @@ def main():
     p = sub.add_parser("note")
     p.add_argument("--text", required=True)
     p.add_argument("--seq", type=int)
+    p.add_argument("--target", choices=["auto", "pidf", "heading"], default="auto",
+                   help="寫到 PIDF 或 heading 紀錄（auto = 依目前階段）")
     p.set_defaults(func=cmd_note)
 
     p = sub.add_parser("seed")
@@ -343,6 +438,15 @@ def main():
     p.add_argument("--set", action="append", help="單顆：FL=P,I,D,F")
     p.add_argument("--label")
     p.set_defaults(func=cmd_manual)
+
+    p = sub.add_parser("inbox")
+    p.add_argument("--peek", action="store_true", help="只看不標已讀")
+    p.add_argument("--reply", help="標已讀時附上回覆（顯示在儀表板）")
+    p.set_defaults(func=cmd_inbox)
+
+    p = sub.add_parser("watch-inbox")
+    p.add_argument("--timeout", type=float, default=0, help="最多等幾秒（0 = 一直等）")
+    p.set_defaults(func=cmd_watch_inbox)
 
     p = sub.add_parser("report")
     p.add_argument("--last", type=int, default=25)

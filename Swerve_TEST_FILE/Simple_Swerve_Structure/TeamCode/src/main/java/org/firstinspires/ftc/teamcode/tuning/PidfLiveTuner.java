@@ -49,6 +49,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       step    ：鎖住目標直接改 deltaDeg（等同車子被撞歪），看 P 拉回來的過程
  *       release ：假旋轉搖桿推 stick（-1 ~ 1，逆時針為正）turnSec 秒後放開，看放開後鎖方向的過程
  *
+ *   開迴路測試（分階段調參用，轉向伺服直接給功率、不跑 PID），結果一樣用 GET /api/trial/result?id=n 取：
+ *     POST /api/podtest {"type":"ramp", "ratePerSec":0.08, "maxPower":0.35, "moveDeg":1.5}
+ *       功率從 0 慢慢加大，pod 轉超過 moveDeg 就記下當下功率並停（正、反各一次）→ 結果的 breakaway
+ *     POST /api/podtest {"type":"relay", "amplitude":0.12, "hysteresisDeg":1.5, "durationSec":3,
+ *                        "settleSec":1, "centerDeg":0, "biasPower":{"FL":0.06, ...}}
+ *       先用 PIDF 回到 centerDeg settleSec 秒，再用 ±(biasPower + amplitude) 的繼電器讓 pod 小幅振盪
+ *
  * ! 四顆 pod 的轉向會真的轉動，測試前確認輪子附近沒有手和線。
  * ! Heading hold 測試會讓驅動馬達出力、整台車原地轉：車子要放在地上，周圍淨空。
  * ! 調好的值不會自動寫回 Constants：PIDF 抄到 DriveConstants 2-7，heading hold 抄到 OIConstants 5-4。
@@ -63,9 +70,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   7. HTTP 請求處理（HTTP 執行緒）
  *   8. 狀態 JSON / Telemetry
  *   9. 工具方法
- *  10. 內部類別：Trial、HeadingTrial、HeadingEvent、Mode
+ *  10. 內部類別：Trial、HeadingTrial、HeadingEvent、PodTest、Mode
  *
  *   Heading hold 測試的程式放在：6-4 ~ 6-6（主迴圈）、7-5 ~ 7-6（HTTP）
+ *   開迴路測試的程式放在：6-7 ~ 6-8（主迴圈）、7-7（HTTP）
  */
 @TeleOp(name = "Swerve_PIDF_LiveTuner", group = "Swerve")
 public class PidfLiveTuner extends LinearOpMode {
@@ -90,6 +98,18 @@ public class PidfLiveTuner extends LinearOpMode {
     private static final double[] kRangeHeadingMaxOmegaDeg = {10.0, 720.0}; // 單位 deg/s
     private static final double[] kRangeHeadingToleranceDeg = {0.0, 10.0};  // 單位 deg
     private static final double[] kRangeHeadingDelaySec = {0.0, 1.0};       // 單位 s
+
+    // 1-2 開迴路測試防呆（斜坡 / 繼電器）
+    // ! 這兩種測試不跑 PID，功率上限就是保護：不要為了量到東西把上限放太大
+    private static final double[] kRangeRampRatePerSec = {0.01, 0.5};   // 單位 power/s
+    private static final double[] kRangeRampMaxPower = {0.05, 0.8};     // 單位 power
+    private static final double[] kRangeRampMoveDeg = {0.5, 20.0};      // 單位 deg
+    private static final double kRampGapSec = 0.5;                      // 單位 s：正轉與反轉之間停多久
+    private static final double[] kRangeRelayAmplitude = {0.02, 0.5};   // 單位 power
+    private static final double[] kRangeRelayBias = {0.0, 0.8};         // 單位 power（= A 量到的起動功率，實機約 0.5）
+    private static final double[] kRangeRelayHysteresisDeg = {0.0, 10.0};  // 單位 deg
+    private static final double[] kRangeRelayDurationSec = {1.0, 10.0};    // 單位 s
+    private static final double[] kRangeRelaySettleSec = {0.0, 5.0};       // 單位 s
 
     // =====================================================================
     // 2. 欄位：硬體
@@ -119,6 +139,9 @@ public class PidfLiveTuner extends LinearOpMode {
     private final HeadingHoldGains holdGains = HeadingHoldGains.defaults();  // 只在主迴圈改
     private HeadingTrial activeHeadingTrial = null;
     private double fakeTurnStick = 0.0;      // 假旋轉搖桿 (-1 ~ 1，逆時針為正)，SwerveJoystickCmd 讀它
+
+    // 3-2 開迴路測試
+    private PodTest activePodTest = null;
 
     // =====================================================================
     // 4. 欄位：跨執行緒（HTTP ↔ 主迴圈）
@@ -225,6 +248,10 @@ public class PidfLiveTuner extends LinearOpMode {
                 runHeadingTrialStep();
                 break;
 
+            case PODTEST:
+                runPodTestStep();
+                break;
+
             default:
                 stopAll();
                 break;
@@ -289,6 +316,11 @@ public class PidfLiveTuner extends LinearOpMode {
             activeHeadingTrial = null;
             runningTrialId = 0;
             fakeTurnStick = 0.0;
+        }
+        if (activePodTest != null) {
+            abortedTrialId = activePodTest.id;
+            activePodTest = null;
+            runningTrialId = 0;
         }
     }
 
@@ -396,6 +428,109 @@ public class PidfLiveTuner extends LinearOpMode {
         setMode(Mode.IDLE);
     }
 
+    // ---------------------------------------------------------------------
+    // 6-7 開迴路測試：開始 / 結束
+    // ---------------------------------------------------------------------
+
+    private void startPodTest(PodTest test) {
+        for (int i = 0; i < 4; i++) test.prevAngleRad[i] = modules[i].getTurningPosition();
+        if (!test.isRamp) targetRad = test.centerRad;
+        test.voltageStart = readVoltage();
+        test.timer.reset();
+        activePodTest = test;
+        runningTrialId = test.id;
+        runningTrialProgress = 0.0;
+        setMode(Mode.PODTEST);
+    }
+
+    private void finishPodTest(PodTest test, String fault) {
+        stopAll();
+        test.fault = fault;
+        test.voltageEnd = readVoltage();
+        lastTrialJson = test.toJson(podNames);   // 先寫資料，再更新編號，避免讀到舊資料
+        lastTrialId = test.id;
+        activePodTest = null;
+        runningTrialId = 0;
+        setMode(Mode.IDLE);
+    }
+
+    // ---------------------------------------------------------------------
+    // 6-8 開迴路測試：每一圈
+    // ---------------------------------------------------------------------
+
+    private void runPodTestStep() {
+        PodTest test = activePodTest;
+        double t = test.timer.seconds();
+
+        // 6-8-1 累計每顆 pod 轉了多少（展開，不怕跨 ±180°）
+        for (int i = 0; i < 4; i++) {
+            double angleRad = modules[i].getTurningPosition();
+            test.travelRad[i] += SwerveModule.angleWrap(angleRad - test.prevAngleRad[i]);
+            test.prevAngleRad[i] = angleRad;
+        }
+
+        // 6-8-2 結束 / 安全檢查
+        if (t >= test.totalSec()) {
+            finishPodTest(test, null);
+            return;
+        }
+        for (SwerveModule m : modules) {
+            if (!m.isEncoderHealthy()) {
+                finishPodTest(test, "encoder fault");
+                return;
+            }
+        }
+
+        // 6-8-3 輸出
+        for (int i = 0; i < 4; i++) {
+            double power;
+            if (test.isRamp) {
+                power = rampPower(test, i, t);
+            } else if (t < test.settleSec) {
+                // * 繼電器開始前先用 PIDF 回到中心角度
+                modules[i].runTurnOnly(test.centerRad);
+                test.lastPower[i] = modules[i].getLastTurnPower();
+                continue;
+            } else {
+                double errRad = SwerveModule.angleWrap(test.centerRad - modules[i].getTurningPosition());
+                if (errRad > test.hysteresisRad) test.relaySign[i] = 1.0;
+                else if (errRad < -test.hysteresisRad) test.relaySign[i] = -1.0;
+                power = test.relaySign[i] * Math.min(1.0, test.biasPower[i] + test.amplitude);
+            }
+            modules[i].runTurnOpenLoop(power);
+            test.lastPower[i] = power;
+        }
+
+        // 6-8-4 記錄：t, target, 角度 ×4, 功率 ×4（跟階躍測試同格式）
+        float[] row = new float[10];
+        row[0] = (float) t;
+        row[1] = (float) Math.toDegrees(test.isRamp ? 0.0 : test.centerRad);
+        for (int i = 0; i < 4; i++) {
+            row[2 + i] = (float) Math.toDegrees(modules[i].getTurningPosition());
+            row[6 + i] = (float) test.lastPower[i];
+        }
+        test.rows.add(row);
+        runningTrialProgress = t / test.totalSec();
+    }
+
+    /** 斜坡的功率：正轉段 → 停 → 反轉段；pod 轉超過 moveRad 就記下上一圈的功率，這一段之後不再出力 */
+    private double rampPower(PodTest test, int i, double t) {
+        // 6-8-5 停頓段：清掉累計轉角，反轉段從 0 開始算
+        if (t >= test.rampSec && t < test.rampSec + kRampGapSec) {
+            test.travelRad[i] = 0.0;
+            return 0.0;
+        }
+        boolean positive = t < test.rampSec;
+        double[] breakaway = positive ? test.breakPos : test.breakNeg;
+        if (Double.isNaN(breakaway[i]) && Math.abs(test.travelRad[i]) > test.moveRad) {
+            breakaway[i] = Math.abs(test.lastPower[i]);
+        }
+        if (!Double.isNaN(breakaway[i])) return 0.0;
+        double tt = positive ? t : t - test.rampSec - kRampGapSec;
+        double power = Math.min(test.maxPower, test.ratePerSec * tt);
+        return positive ? power : -power;
+    }
+
     private void stopAll() {
         for (SwerveModule m : modules) {
             if (m != null) m.stop();
@@ -444,6 +579,9 @@ public class PidfLiveTuner extends LinearOpMode {
 
             case "/api/heading/trial":
                 return handleHeadingTrial(method, body);
+
+            case "/api/podtest":
+                return handlePodTest(method, body);
 
             case "/api/stop":
                 if (!method.equals("POST")) return TunerHttpServer.Response.error(400, "use POST");
@@ -642,9 +780,62 @@ public class PidfLiveTuner extends LinearOpMode {
                 "{\"ok\":true,\"trialId\":%d,\"totalSec\":%.3f}", trial.id, trial.totalSec()));
     }
 
+    /** 7-7 開始開迴路測試（斜坡 / 繼電器；deg → rad 只在這裡換算一次） */
+    private TunerHttpServer.Response handlePodTest(String method, String body) throws Exception {
+        if (!method.equals("POST")) return TunerHttpServer.Response.error(400, "use POST");
+        if (!started) return TunerHttpServer.Response.error(409, "press START on Driver Station first");
+        if (isTrialRunning()) return TunerHttpServer.Response.error(409, "trial already running");
+
+        JSONObject json = new JSONObject(body.isEmpty() ? "{}" : body);
+        String type = json.optString("type", "");
+        int id = trialIdGenerator.incrementAndGet();
+        final PodTest test;
+        try {
+            if (type.equals("ramp")) {
+                test = PodTest.ramp(id, json.toString(),
+                        orDefault(readRanged(json, "ratePerSec", kRangeRampRatePerSec), 0.08),
+                        orDefault(readRanged(json, "maxPower", kRangeRampMaxPower), 0.35),
+                        Math.toRadians(orDefault(readRanged(json, "moveDeg", kRangeRampMoveDeg), 1.5)));
+            } else if (type.equals("relay")) {
+                double centerDeg = json.optDouble("centerDeg", 0.0);
+                if (Math.abs(centerDeg) > kMaxTargetDeg) return TunerHttpServer.Response.error(400, "centerDeg out of range");
+                double[] bias = new double[4];
+                JSONObject biasJson = json.optJSONObject("biasPower");
+                for (int i = 0; i < 4; i++) {
+                    Double b = biasJson == null ? null : readRanged(biasJson, podNames[i], kRangeRelayBias);
+                    bias[i] = orDefault(b, 0.0);
+                }
+                test = PodTest.relay(id, json.toString(), Math.toRadians(centerDeg),
+                        orDefault(readRanged(json, "amplitude", kRangeRelayAmplitude), 0.12),
+                        Math.toRadians(orDefault(readRanged(json, "hysteresisDeg", kRangeRelayHysteresisDeg), 1.5)),
+                        orDefault(readRanged(json, "settleSec", kRangeRelaySettleSec), 1.0),
+                        orDefault(readRanged(json, "durationSec", kRangeRelayDurationSec), 3.0),
+                        bias);
+            } else {
+                return TunerHttpServer.Response.error(400, "type must be ramp or relay");
+            }
+        } catch (IllegalArgumentException e) {
+            return TunerHttpServer.Response.error(400, e.getMessage());
+        }
+        if (test.totalSec() > kMaxTrialSec) {
+            return TunerHttpServer.Response.error(400, "test longer than " + kMaxTrialSec + " s");
+        }
+
+        commands.add(() -> startPodTest(test));
+        return TunerHttpServer.Response.ok(String.format(Locale.US,
+                "{\"ok\":true,\"trialId\":%d,\"totalSec\":%.3f}", test.id, test.totalSec()));
+    }
+
     // =====================================================================
     // 8. 狀態 JSON / Telemetry
     // =====================================================================
+
+    /** Heading hold 鎖住的目標（deg，-180 ~ 180）；沒在鎖方向時回傳 null，儀表板即時圖就不畫目標線 */
+    private String headingTargetJson() {
+        if (joystickCmd == null || !joystickCmd.isHoldingHeading()) return "null";
+        double targetDeg = Math.toDegrees(SwerveModule.angleWrap(joystickCmd.getHeadingHoldTargetRad()));
+        return String.format(Locale.US, "%.2f", targetDeg);
+    }
 
     /** 每 kStateIntervalSec 秒產生一次狀態 JSON，給 HTTP 執行緒直接回傳 */
     private void publishState(boolean force) {
@@ -656,10 +847,10 @@ public class PidfLiveTuner extends LinearOpMode {
                 "{\"ok\":true,\"mode\":\"%s\",\"started\":%b,\"loopHz\":%.1f,\"voltage\":%.2f,"
                         + "\"runtimeSec\":%.3f,\"targetDeg\":%.2f,\"runningTrialId\":%d,"
                         + "\"trialProgress\":%.3f,\"lastTrialId\":%d,\"gyro\":\"%s\",\"headingDeg\":%.2f,"
-                        + "\"headingHold\":%s,\"pods\":[",
+                        + "\"headingTargetDeg\":%s,\"headingHold\":%s,\"pods\":[",
                 mode, started, loopHz, readVoltage(), getRuntime(), Math.toDegrees(targetRad),
                 runningTrialId, runningTrialProgress, lastTrialId,
-                swerve.getGyroType(), swerve.getHeadingDegrees(), holdGainsJson));
+                swerve.getGyroType(), swerve.getHeadingDegrees(), headingTargetJson(), holdGainsJson));
 
         for (int i = 0; i < 4; i++) {
             SwerveModule m = modules[i];
@@ -716,9 +907,9 @@ public class PidfLiveTuner extends LinearOpMode {
         }
     }
 
-    /** true = PIDF 或 heading hold 測試進行中（HTTP 執行緒用） */
+    /** true = PIDF、heading hold 或開迴路測試進行中（HTTP 執行緒用） */
     private boolean isTrialRunning() {
-        return publicMode == Mode.TRIAL || publicMode == Mode.HEADING_TRIAL;
+        return publicMode == Mode.TRIAL || publicMode == Mode.HEADING_TRIAL || publicMode == Mode.PODTEST;
     }
 
     /** 讀一個範圍內的數值：沒給回傳 null；超出範圍丟錯 */
@@ -759,7 +950,7 @@ public class PidfLiveTuner extends LinearOpMode {
     // 10. 內部類別
     // =====================================================================
 
-    private enum Mode { IDLE, HOLD, TRIAL, HEADING_TRIAL }
+    private enum Mode { IDLE, HOLD, TRIAL, HEADING_TRIAL, PODTEST }
 
     /** 一次階躍測試：先在 start 角度穩定 settleSec，再依序跑每個 step，各維持 holdSec */
     private static final class Trial {
@@ -950,6 +1141,106 @@ public class PidfLiveTuner extends LinearOpMode {
             }
             sb.append("]}");
             return sb.toString();
+        }
+    }
+
+    /** 一次開迴路測試：斜坡（量起動功率）或繼電器（量 Ku、Tu）；角度欄位一律 rad */
+    private static final class PodTest {
+        final int id;
+        final boolean isRamp;
+        final String paramsJson;     // 原始請求（原樣放回結果，方便對照）
+        final ElapsedTime timer = new ElapsedTime();
+        final ArrayList<float[]> rows = new ArrayList<>(4096);
+        final double[] travelRad = new double[4];      // 單位 rad：這一段累計轉角
+        final double[] prevAngleRad = new double[4];   // 單位 rad
+        final double[] lastPower = new double[4];
+        double voltageStart;
+        double voltageEnd;
+        String fault = null;
+
+        // 斜坡
+        double ratePerSec, maxPower, moveRad, rampSec;
+        final double[] breakPos = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+        final double[] breakNeg = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+
+        // 繼電器
+        double centerRad, amplitude, hysteresisRad, settleSec, durationSec;
+        double[] biasPower = new double[4];
+        final double[] relaySign = {1.0, 1.0, 1.0, 1.0};
+
+        private PodTest(int id, boolean isRamp, String paramsJson) {
+            this.id = id;
+            this.isRamp = isRamp;
+            this.paramsJson = paramsJson;
+        }
+
+        static PodTest ramp(int id, String params, double ratePerSec, double maxPower, double moveRad) {
+            PodTest t = new PodTest(id, true, params);
+            t.ratePerSec = ratePerSec;
+            t.maxPower = maxPower;
+            t.moveRad = moveRad;
+            t.rampSec = maxPower / ratePerSec;
+            return t;
+        }
+
+        static PodTest relay(int id, String params, double centerRad, double amplitude, double hysteresisRad,
+                             double settleSec, double durationSec, double[] biasPower) {
+            PodTest t = new PodTest(id, false, params);
+            t.centerRad = centerRad;
+            t.amplitude = amplitude;
+            t.hysteresisRad = hysteresisRad;
+            t.settleSec = settleSec;
+            t.durationSec = durationSec;
+            t.biasPower = biasPower;
+            return t;
+        }
+
+        double totalSec() {
+            return isRamp ? 2 * rampSec + kRampGapSec : settleSec + durationSec;
+        }
+
+        /** rows 每列：tSec, targetDeg, 四顆 angleDeg, 四顆 power；斜坡另外附 breakaway（量不到是 null） */
+        String toJson(String[] podNames) {
+            StringBuilder sb = new StringBuilder(512 + rows.size() * 90);
+            sb.append(String.format(Locale.US,
+                    "{\"ok\":true,\"id\":%d,\"done\":true,\"kind\":\"podtest\",\"type\":\"%s\",\"params\":%s,"
+                            + "\"voltageStart\":%.2f,\"voltageEnd\":%.2f,\"fault\":%s,\"pods\":[",
+                    id, isRamp ? "ramp" : "relay", paramsJson, voltageStart, voltageEnd,
+                    fault == null ? "null" : "\"" + fault + "\""));
+            for (int i = 0; i < 4; i++) {
+                if (i > 0) sb.append(',');
+                sb.append('"').append(podNames[i]).append('"');
+            }
+            sb.append(']');
+            if (isRamp) {
+                sb.append(",\"breakaway\":{");
+                for (int i = 0; i < 4; i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(String.format(Locale.US, "\"%s\":{\"pos\":%s,\"neg\":%s}",
+                            podNames[i], numOrNull(breakPos[i]), numOrNull(breakNeg[i])));
+                }
+                sb.append('}');
+            }
+            sb.append(",\"columns\":[\"tSec\",\"targetDeg\"");
+            for (String n : podNames) sb.append(",\"").append(n).append("_angleDeg\"");
+            for (String n : podNames) sb.append(",\"").append(n).append("_power\"");
+            sb.append("],\"rows\":[");
+            for (int r = 0; r < rows.size(); r++) {
+                float[] row = rows.get(r);
+                if (r > 0) sb.append(',');
+                sb.append('[');
+                for (int c = 0; c < row.length; c++) {
+                    if (c > 0) sb.append(',');
+                    Trial.appendFixed(sb, row[c], c >= 6 ? 4 : 3);
+                }
+                sb.append(']');
+            }
+            sb.append("]}");
+            return sb.toString();
+        }
+
+        private static String numOrNull(double v) {
+            return Double.isNaN(v) ? "null" : String.format(Locale.US, "%.4f", v);
         }
     }
 }
