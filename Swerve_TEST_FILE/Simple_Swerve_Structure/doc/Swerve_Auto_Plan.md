@@ -131,7 +131,7 @@ double omegaRadPerSec = thetaController.getSetpoint().velocity + feedbackRadPerS
 
 - 用 `tests/_3_PinpointTest.java` 推前 / 推左確認方向，量 pod offset，填入 `GyroConstants` 3-2-1。
 
-### 0-b 新增 `tests/_5_DriveFeedforwardTest.java`
+### 0-b 新增 `tests/_6_DriveFeedforwardTest.java`
 
 - 用 `SwerveModule.setDesiredPower(0, power, false)` 直接給**原始功率**（不經過前饋、不乘 cos、沒有電壓補償）
 - 四輪朝前，heading 保持 0（`getVelX` 是場地座標）
@@ -396,7 +396,7 @@ curve(new double[][]{{36.0, 24.0}}, 24.0, 48.0, 180.0, 0.6);
 | 步驟 | 內容 | 依賴 |
 | --- | --- | --- |
 | 0-a | Pinpoint 方向 / offset | — |
-| 0-b | `_5_DriveFeedforwardTest`（回歸求 kS、kV） | 0-a |
+| 0-b | `_6_DriveFeedforwardTest`（回歸求 kS、kV） | 0-a |
 | 0-c / 0-d | 前饋常數 + 輸出流程重排（先用 kS = 0、kV = 1 / kPhysicalMax 上線） | — |
 | 1-1 | `DriveToPoseController`（含規則 A）+ DesktopSim 模式 | 可與 0-a / 0-b **同時進行** |
 | 1-2 / 1-3 | `SwerveSubsystem` 修改、AutoConstants 整理 | — |
@@ -417,7 +417,7 @@ curve(new double[][]{{36.0, 24.0}}, 24.0, 48.0, 180.0, 0.6);
 | `Swerve/SwerveModule.java` | `setDesiredState()` 改用 `SimpleMotorFeedforward` + 電壓補償 | 0-d |
 | `Swerve/SwerveSubsystem.java` | 7-4 改用目前電壓可達速度 normalize、傳電壓給模組、`drive()` dt 多載、`isPinpointReady()` / `getPinpointStatus()` / `getBatteryVolts()`、（選做）建構子讀 PoseStorage | 0-d、1-2、1-6 |
 | `Swerve/SwerveJoystickCmd.java` | （選做）field-centric 減掉駕駛視角 offset | 1-6 |
-| `tests/_5_DriveFeedforwardTest.java` | 新增 | 0-b |
+| `tests/_6_DriveFeedforwardTest.java` | 新增 | 0-b |
 | `Swerve/auto/DriveToPoseController.java` | 新增 | 1-1 |
 | `Swerve/auto/DriveToPoseCommand.java` | 新增 | 1-8 |
 | `Swerve/auto/BezierCurve.java` | 新增 | 2-1 |

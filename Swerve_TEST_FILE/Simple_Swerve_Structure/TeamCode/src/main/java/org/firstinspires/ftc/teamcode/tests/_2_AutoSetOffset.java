@@ -20,6 +20,8 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
  *        X：清除存檔，改回 Constants 的 FallbackOffsetDeg
  *     4. 存完後「角度」應接近 0°
  *     5. 想要備用值：把畫面上的 FallbackOffsetDeg 抄進 Constants
+ *        （存檔存 rad、Constants 寫 deg；讀取時只在 SwerveModule.loadOffset() 換算一次）
+ *   * 原本的 SwerveOffsetCalibration 已合併到這裡；電壓範圍 min / max 請用測試 1 量
  *     6. 按 START 後，按住 B：四顆驅動馬達一起正轉（放開就停）
  *        → 每顆輪子都應該「往前滾」；往後滾的那顆，
  *          把 Constants 的 kXxxDriveMotorReversed 反過來
@@ -122,11 +124,13 @@ public class _2_AutoSetOffset extends LinearOpMode {
 
         // 5-1 目前角度（存檔後應接近 0）
         telemetry.addLine();
+        // * 顯示目前使用中的 offset 與來源：有存檔時 Constants 的備用值完全不會被讀
         for (SwerveModule m : modules) {
             String source = m.getOffsetSource() == SwerveModule.OffsetSource.PREFERENCES
                     ? "存檔" : "Constants";
-            telemetry.addLine(String.format("%s 角度 %.1f°（%s）",
-                    m.getName(), Math.toDegrees(m.getTurningPosition()), source));
+            telemetry.addLine(String.format("%s 角度 %.1f°  offset %.1f°（%s）",
+                    m.getName(), Math.toDegrees(m.getTurningPosition()),
+                    Math.toDegrees(m.getOffsetRad()), source));
         }
 
         // 5-2 備用值（輪子擺正時的 raw 角度）

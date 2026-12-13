@@ -14,7 +14,7 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
 
 /**
- * 測試 5：驅動前饋 kS / kV 量測（計畫 0-b）
+ * 測試 6：驅動前饋 kS / kV 量測（計畫 0-b）
  *
  *   四輪朝前，直接給驅動馬達「原始功率」（不經過前饋、不乘 cos、沒有電壓補償），
  *   等速度穩定後用 Pinpoint 量平均速度，同時記錄電池電壓。
@@ -50,8 +50,8 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
  *   10. 工具方法
  *   11. 內部類別
  */
-@TeleOp(name = "Test_5_DriveFeedforward", group = "Swerve Test")
-public class _5_DriveFeedforwardTest extends LinearOpMode {
+@TeleOp(name = "Test_6_DriveFeedforward", group = "Swerve Test")
+public class _6_DriveFeedforwardTest extends LinearOpMode {
 
     // =====================================================================
     // 1. 常數

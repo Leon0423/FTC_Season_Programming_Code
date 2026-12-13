@@ -131,7 +131,7 @@ public class Constants {
         public static final boolean kBackRightAbsoluteEncoderReversed = kBackRightTurnServoReversed;
 
         // 2-5 絕對編碼器電壓範圍 (V)：每顆 pod 各自量測
-        // * 用 SwerveOffsetCalibration 手轉輪子一圈，抄下顯示的 minV / maxV
+        // * 用 Test_1_ServoDirection_Voltage 讓輪子轉一圈以上，抄下顯示的 minV / maxV
         // ! 一定要 0 ≤ min < max ≤ 3.3（Control Hub 類比輸入上限 3.3V），否則建構子會丟錯
         public static final double kFrontLeftAnalogMinVolts = 0.004;    // TODO: 量測
         public static final double kFrontLeftAnalogMaxVolts = 3.197;    // TODO: 量測
@@ -144,7 +144,7 @@ public class Constants {
 
         // 2-5-1 絕對編碼器零點 offset（備用值）：輪子朝正前方時讀到的「原始角度」
         // * 讀取順序：Control Hub Saved Preferences 有存 → 用存檔；沒有 → 用這裡的值
-        // * 單位 deg，範圍 0 ~ 360（直接抄 SwerveOffsetCalibration 顯示的 raw 角度）
+        // * 單位 deg，範圍 0 ~ 360（直接抄 Test_2_AutoSetOffset 顯示的 FallbackOffsetDeg）
         // ! 這裡寫 deg，不要填 rad；程式讀取時才用 Math.toRadians() 換算一次
         public static final double kFrontLeftFallbackOffsetDeg = 134.7;   // TODO: 校正
         public static final double kFrontRightFallbackOffsetDeg = 178.2;  // TODO: 校正
@@ -190,10 +190,10 @@ public class Constants {
         // * F = 靜摩擦前饋 (power)：誤差超過死區時加上 F × sign(誤差)，範圍 0 ~ 1
         // * 初始值 P = 2.0（原本 0.15 / 0.4 太小：差 10° 只出 0.03 ~ 0.07 的力，邊轉邊平移時輪子嚴重落後，實際移動方向會往旋轉方向偏）
         // ! 實車若輪子在目標附近來回抖動，先降 P（例如 1.5），或加一點 D
-        public static final PidfGains kFrontLeftTurnPidf = new PidfGains(2.0, 0.0, 0.0, 0.0);   // TODO: 調整
-        public static final PidfGains kFrontRightTurnPidf = new PidfGains(2.0, 0.0, 0.0, 0.0);  // TODO: 調整
-        public static final PidfGains kBackLeftTurnPidf = new PidfGains(2.0, 0.0, 0.0, 0.0);    // TODO: 調整
-        public static final PidfGains kBackRightTurnPidf = new PidfGains(2.0, 0.0, 0.0, 0.0);   // TODO: 調整
+        public static final PidfGains kFrontLeftTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);   // TODO: 調整
+        public static final PidfGains kFrontRightTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);  // TODO: 調整
+        public static final PidfGains kBackLeftTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);    // TODO: 調整
+        public static final PidfGains kBackRightTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);   // TODO: 調整
 
         // 2-7-1 電壓補償（自寫底盤 SwerveSubsystem.setModuleStates() 用）
         // * 功率 = 12 V 下需要的功率 × (標稱電壓 / 電池電壓)，包住整個前饋（含 kS）
@@ -208,7 +208,7 @@ public class Constants {
         public static final double kNominalVoltageVolts = 12.0;             // 單位 V：前饋常數量測時換算到的標稱電壓
 
         // 2-7-2 驅動前饋（SolversLib SimpleMotorFeedforward）：12 V 下的功率 = kS × sign(v) + kV × v
-        // * 用 tests/_5_DriveFeedforwardTest 回歸求出 kS、kV 後抄回來
+        // * 用 tests/_6_DriveFeedforwardTest 回歸求出 kS、kV 後抄回來
         // * 預設值 kS = 0、kV = 1 / kPhysicalMax：跟舊的「power = v / kPhysicalMax」完全相同，TeleOp 行為不變
         // ! kS 沒量之前維持 0：Auto 最後幾公分的小速度可能推不動車
         public static final double kDriveKsPower = 0.0;                     // TODO: 前饋測試結果，單位 power，範圍 0 ~ 1（12 V 下）
@@ -323,7 +323,7 @@ public class Constants {
         // 4-3 平移 P：目標速度 (m/s) = kPTranslation × 剩餘距離 (m)，只在最後幾公分起作用
         // * 交叉距離 d* = 2 × kMaxDecel / kP²：2.0 減速度、kP = 6 → d* ≈ 11 cm
         // ! kP 太小（例如 1.5）時 d* ≈ 0.7 m，最後近 1 m 都是指數收斂，2 cm 要好幾秒
-        // ! kP 大時 kS 一定要先量（_5_DriveFeedforwardTest），不然最後幾公分的小速度推不動車
+        // ! kP 大時 kS 一定要先量（_6_DriveFeedforwardTest），不然最後幾公分的小速度推不動車
         public static final double kPTranslation = 6.0;                    // TODO: 調整，單位 (m/s) / m
 
         // 4-4 朝向：TrapezoidProfile（梯形角速度）+ P 追 profile 的 setpoint

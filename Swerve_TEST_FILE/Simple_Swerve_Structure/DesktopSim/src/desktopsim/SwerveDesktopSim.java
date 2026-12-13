@@ -67,7 +67,7 @@ import java.util.Random;
  *   看程式在「硬體裝錯 / 設定錯」時會出現什麼症狀。
  *
  *   搖桿由瀏覽器的 Gamepad API 讀取，透過 HTTP 傳給這支程式。
- *   打開 http://localhost:8765 即可。
+ *   打開 http://localhost:8780 即可。
  *
  * 檔案分區：
  *   1. 欄位：模擬設定
@@ -94,7 +94,7 @@ public class SwerveDesktopSim {
     // 1. 欄位：模擬設定
     // =====================================================================
 
-    private static final int kPort = 8765;
+    private static final int kPort = 8780; // ! 不可用 8765：那是 tools/pidf_tuner 儀表板的 port
 
     // * 假伺服：power 1.0 時每秒轉幾 rad，預設用 Axon MAX MK2 官方無負載轉速
     // *   官方規格（goBILDA / ServoCity）：4.8 V 0.14 s/60°、6.0 V 0.12 s/60°、7.4 V 0.10 s/60°、8.4 V 0.09 s/60°
@@ -105,6 +105,15 @@ public class SwerveDesktopSim {
     private static final double kServoSpecSecPer60Deg = 0.12;  // 單位 s / 60°（6 V，Servo Hub 預設）
     private static final double kServoDefaultRadPerSec = Math.toRadians(60.0) / kServoSpecSecPer60Deg; // 單位 rad/s（≈ 8.73）
     private double servoMaxRadPerSec = kServoDefaultRadPerSec;
+
+    // * 假伺服死區：|power| 低於此值伺服不動，超過後轉速 ∝ (|power| − 死區)，power 1.0 時仍是最高轉速
+    // * 預設 0.45：實車 pidf_tuner（history_20261213_123926）四顆 kF 都收斂在 0.46 ~ 0.49 且不抖，
+    // *   表示實車伺服（含輪子壓地摩擦）約要 0.45 的 power 才開始轉
+    // ! 舊版模擬器沒有死區：kF = 0.5 時最小轉速就有 0.5 × 最高轉速 ≈ 250°/s，
+    // ! 一圈 15 ms 走 3.8°，永遠跳不進 ±1° 的死區 → 伺服在目標兩側來回抖（v-t 圖劇烈晃動）
+    // 單位 power，範圍 0 ~ 0.9；可在網頁 servoDeadband 改
+    private static final double kServoDefaultDeadbandPower = 0.45;
+    private double servoDeadbandPower = kServoDefaultDeadbandPower;
 
     // 1-1 模擬電池電壓（單位 V）：真實底盤 = voltageSensor 讀值；預設標稱電壓（12 V）
     // * 實際輪速 = 功率 × 電壓 換算成 12 V 功率，再用 Constants 的 kS / kV 反推（假設前饋量得準）
@@ -373,6 +382,7 @@ public class SwerveDesktopSim {
         updateSwap();
         loopPeriodMs = 15;
         servoMaxRadPerSec = kServoDefaultRadPerSec;
+        servoDeadbandPower = kServoDefaultDeadbandPower;
         simBatteryVolts = DriveConstants.kNominalVoltageVolts;
     }
 
@@ -406,6 +416,7 @@ public class SwerveDesktopSim {
                 case "swap": swapMode = (int) val; updateSwap(); break;
                 case "loopMs": loopPeriodMs = (long) MathUtils.clamp(val, 5, 200); break;
                 case "servoSpeed": servoMaxRadPerSec = MathUtils.clamp(val, 0.5, 30); break;
+                case "servoDeadband": servoDeadbandPower = MathUtils.clamp(val, 0.0, 0.9); break;
                 case "batteryVolts": simBatteryVolts = MathUtils.clamp(val, 6.0, 14.5); break;
                 default: break;
             }
@@ -1056,13 +1067,23 @@ public class SwerveDesktopSim {
     // 11. 物理模擬（假的機器人 + 假 Pinpoint）
     // =====================================================================
 
+    /**
+     * 伺服 power → 轉速比例（0 ~ 1，乘上最高轉速才是 rad/s）
+     *   |power| ≤ 死區 → 0；超過後線性：(|power| − 死區) / (1 − 死區)，power 1.0 時 = 1
+     */
+    static double servoOmegaFromPower(double power, double deadbandPower) {
+        double magnitude = Math.max(0.0, Math.abs(power) - deadbandPower) / (1.0 - deadbandPower);
+        return Math.signum(power) * magnitude;
+    }
+
     private void stepPhysics(double dt) {
         // 11-1 每顆模組的硬體動作（含故障），放到它「實際安裝的位置」
         SwerveModuleState[] actual = new SwerveModuleState[4];
         for (int i = 0; i < 4; i++) {
             SimModule m = modules[i];
-            m.stepHardware(dt, servoMaxRadPerSec, simBatteryVolts);
-            m.cmdServoOmegaRadPerSec = m.lastTurnPower * servoMaxRadPerSec;
+            m.stepHardware(dt, servoMaxRadPerSec, servoDeadbandPower, simBatteryVolts);
+            // * 指令 = 正常伺服（有死區、沒故障）該有的轉速，RMS 只反映故障造成的差異
+            m.cmdServoOmegaRadPerSec = servoOmegaFromPower(m.lastTurnPower, servoDeadbandPower) * servoMaxRadPerSec;
             actual[physicalIndex[i]] = new SwerveModuleState(
                     m.wheelSpeedMps, new Rotation2d(m.trueAngleRad));
         }
@@ -1243,6 +1264,7 @@ public class SwerveDesktopSim {
         kv(sb, "swap", swapMode);
         kv(sb, "loopMs", loopPeriodMs);
         kv(sb, "batteryVolts", simBatteryVolts);
+        kv(sb, "servoDeadband", servoDeadbandPower);
         kvLast(sb, "servoSpeed", servoMaxRadPerSec);
         sb.append("},\"checks\":{");
         kv(sb, "fkErr", fkErrorMps());
@@ -1594,7 +1616,7 @@ public class SwerveDesktopSim {
         boolean encoderReversed;   // 編碼器方向反（absoluteEncoderReversed 設錯）
         double offsetErrDeg;       // 零點 offset 偏差 (deg)
         double voltsErrPct;        // 編碼器實際最高電壓跟設定差幾 %（analogMaxVolts 量錯）
-        double stiction;           // 伺服靜摩擦：|power| 小於此值不會動 (0 ~ 1)
+        double stiction;           // 伺服額外靜摩擦：疊加在全車伺服死區上 (power，0 ~ 1)
         double servoScale = 1.0;   // 伺服速度倍率（1 = 正常）
         double driveScale = 1.0;   // 驅動力倍率（1 = 正常，< 1 = 馬達弱 / 打滑）
         double noiseDeg;           // 編碼器雜訊（標準差，deg）
@@ -1679,11 +1701,11 @@ public class SwerveDesktopSim {
         }
 
         /** 假硬體動一步：伺服轉動、輪子轉速 */
-        void stepHardware(double dt, double servoMaxRadPerSec, double batteryVolts) {
-            // 16-9 伺服：方向反 / 靜摩擦 / 速度倍率
+        void stepHardware(double dt, double servoMaxRadPerSec, double servoDeadbandPower, double batteryVolts) {
+            // 16-9 伺服：方向反 / 死區 + 額外靜摩擦 / 速度倍率
             double p = fault.servoReversed ? -lastTurnPower : lastTurnPower;
-            if (Math.abs(p) < fault.stiction) p = 0;
-            servoOmegaRadPerSec = p * servoMaxRadPerSec * fault.servoScale;
+            double deadband = Math.min(servoDeadbandPower + fault.stiction, 0.95);
+            servoOmegaRadPerSec = servoOmegaFromPower(p, deadband) * servoMaxRadPerSec * fault.servoScale;
             trueAngleRad = angleWrap(trueAngleRad + servoOmegaRadPerSec * dt);
 
             // 16-10 驅動：方向反 / 力量倍率（忽略慣性）
