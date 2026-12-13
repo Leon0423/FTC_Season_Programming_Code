@@ -159,11 +159,11 @@ public class SwerveDesktopSim {
     private boolean fieldRelative = true;               // 對應 Swerve_TeleOp.fieldRelative
     // * 平移用 VectorSlewRateLimiter（跟 SwerveJoystickCmd 同一個類別），旋轉用 SolversLib SlewRateLimiter
     private final VectorSlewRateLimiter translationLimiter =
-            new VectorSlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+            new VectorSlewRateLimiter(OIConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
     private SlewRateLimiter turningLimiter;
 
     // 3-2-1 Heading hold 狀態（對應 SwerveJoystickCmd 2-2，B 鍵切換）
-    // * 調參值用 HeadingHoldGains.defaults()（= OIConstants 5-4），跟 TeleOp 同一份來源
+    // * 調參值用 HeadingHoldGains.defaults()（= OIConstants 5-5），跟 TeleOp 同一份來源
     // * 計時用模擬時間 simTimeSec（實車用 ElapsedTime，模擬器正常速度下兩者相同）
     private final HeadingHoldGains holdGains = HeadingHoldGains.defaults();
     private boolean headingHoldEnabled = OIConstants.kHeadingHoldEnabledDefault;
@@ -575,9 +575,9 @@ public class SwerveDesktopSim {
         slX = translationLimiter.getX();
         slY = translationLimiter.getY();
         slT = turningLimiter.calculate(dbT);
-        cmdVx = slX * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
-        cmdVy = slY * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond;
-        cmdOmega = slT * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
+        cmdVx = slX * OIConstants.kTeleDriveMaxSpeedMetersPerSecond;
+        cmdVy = slY * OIConstants.kTeleDriveMaxSpeedMetersPerSecond;
+        cmdOmega = slT * OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
 
         // 7-2-1 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向（對應 SwerveJoystickCmd 4-4）
         holdOmegaRadPerSec = applyHeadingHold(cmdOmega, rawTurningIsZero);
@@ -601,7 +601,7 @@ public class SwerveDesktopSim {
 
     private void createLimiters() {
         translationLimiter.reset();
-        turningLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
+        turningLimiter = new SlewRateLimiter(OIConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
         resetHeadingHold();   // * 對應 SwerveJoystickCmd.initialize()
     }
 
@@ -1247,8 +1247,8 @@ public class SwerveDesktopSim {
         kvLast(sb, "fvy", actualFieldVy);
         sb.append("},\"consts\":{");
         kv(sb, "maxSpeed", DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
-        kv(sb, "teleSpeed", DriveConstants.kTeleDriveMaxSpeedMetersPerSecond);
-        kv(sb, "teleOmega", DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond);
+        kv(sb, "teleSpeed", OIConstants.kTeleDriveMaxSpeedMetersPerSecond);
+        kv(sb, "teleOmega", OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond);
         kv(sb, "track", DriveConstants.kTrackWidthMeters);
         kv(sb, "base", DriveConstants.kWheelBaseMeters);
         kv(sb, "ks", DriveConstants.kDriveKsPower);

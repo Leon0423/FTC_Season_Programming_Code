@@ -20,7 +20,7 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
  *     3. 往「前」推約 30 cm → 得到 xPodDirection
  *     4. 往「左」推約 30 cm → 得到 yPodDirection
  *     5. 原地「逆時針」轉 90° → 朝向應該是 +90°
- *     6. 把畫面上的結果填進 Swerve/Constants 的 GyroConstants 3-2-1
+ *     6. 把畫面上的結果填進 Swerve/Constants 的 GyroConstants 3-3
  *
  *   ! pod offset（xPodOffset / yPodOffset）這裡不量，請用 pedro 的 PinpointTuner。
  *
@@ -104,7 +104,7 @@ public class _3_PinpointTest extends LinearOpMode {
 
         // 5-2 要填的值
         telemetry.addLine();
-        telemetry.addLine("== 填進 Swerve/Constants GyroConstants 3-2-1 ==");
+        telemetry.addLine("== 填進 Swerve/Constants GyroConstants 3-3 ==");
         telemetry.addLine("kPinpointXPodDirection = " + directionText(xCm, "推前"));
         telemetry.addLine("kPinpointYPodDirection = " + directionText(yCm, "推左"));
         telemetry.update();

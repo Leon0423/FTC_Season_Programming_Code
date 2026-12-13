@@ -38,7 +38,7 @@ public class Constants {
     // =====================================================================
     // 1. 定位：Pinpoint
     //    * 輪型、offset、方向都讀 Swerve/Constants.GyroConstants（跟 SwerveSubsystem 共用）
-    //    TODO: 跑 PinpointTuner 後，把結果填回 GyroConstants 3-2-1，不要填在這裡
+    //    TODO: 跑 PinpointTuner 後，把結果填回 GyroConstants 3-3，不要填在這裡
     // ! PinpointTuner 產生的 offset 單位是 in，GyroConstants 是 mm，抄寫時要 × 25.4
     // =====================================================================
 

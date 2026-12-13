@@ -7,7 +7,7 @@ import java.util.Locale;
 /**
  * TeleOp heading hold 的調參值（可在執行中修改）
  *
- *   TeleOp：SwerveJoystickCmd 預設用 defaults()，也就是 OIConstants 5-4 的值，行為跟改版前相同。
+ *   TeleOp：SwerveJoystickCmd 預設用 defaults()，也就是 OIConstants 5-5 的值，行為跟改版前相同。
  *   調參：PidfLiveTuner 的 heading 測試會改這份物件，下一圈就生效。
  *
  * 單位（內部一律 rad）：
@@ -43,7 +43,7 @@ public final class HeadingHoldGains {
         this.delaySec = delaySec;
     }
 
-    /** OIConstants 5-4 的值（容許誤差 deg → rad 只在這裡換算一次） */
+    /** OIConstants 5-5 的值（容許誤差 deg → rad 只在這裡換算一次） */
     public static HeadingHoldGains defaults() {
         return new HeadingHoldGains(
                 OIConstants.kHeadingHoldP,

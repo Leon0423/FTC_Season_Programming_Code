@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
@@ -27,7 +26,7 @@ import java.util.Map;
 /**
  * FTC 版 Swerve 模組
  *
- *   驅動：DcMotorEx
+ *   驅動：DcMotor（! 沒有裝 encoder，只用 setPower 開迴路控制）
  *   轉向：CRServo（例如 Axon）+ AnalogInput 絕對編碼器
  *   轉向 PID、模組狀態、角度工具改用 SolversLib：
  *     PIDController / SwerveModuleState / Rotation2d / MathUtils
@@ -78,7 +77,7 @@ public class SwerveModule {
     // 1. 欄位：硬體
     // =====================================================================
 
-    private final DcMotorEx driveMotor;   // 驅動馬達
+    private final DcMotor driveMotor;     // 驅動馬達（沒有 encoder）
     private final CRServo turnServo;      // 轉向伺服
     private final AnalogInput turnEncoder; // 轉向絕對編碼器
 
@@ -162,7 +161,7 @@ public class SwerveModule {
         turningPidController = new PIDController(turnPidf.kP, turnPidf.kI, turnPidf.kD);
 
         // 6-4 取得硬體
-        driveMotor = hardwareMap.get(DcMotorEx.class, config.driveMotorName);
+        driveMotor = hardwareMap.get(DcMotor.class, config.driveMotorName);
         turnServo = hardwareMap.get(CRServo.class, config.turnServoName);
         turnEncoder = hardwareMap.get(AnalogInput.class, config.turnEncoderName);
 
@@ -178,8 +177,9 @@ public class SwerveModule {
         loadOffset();
 
         // 6-7 其他設定
+        // ! 驅動馬達沒有接 encoder，只能用 RUN_WITHOUT_ENCODER（setPower 開迴路）
+        driveMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        resetDriveEncoder();
         resetTurnPID();
 
         // 6-8 先讀一次角度，讓快取一開始就有值
@@ -191,24 +191,9 @@ public class SwerveModule {
     // =====================================================================
 
     // ---------------------------------------------------------------------
-    // 7-1 讀取（驅動 encoder、轉向角度、校正用原始值）
+    // 7-1 讀取（轉向角度、校正用原始值）
+    // * 驅動馬達沒有 encoder，所以沒有行走距離 / 速度的讀取；位置一律來自 Pinpoint
     // ---------------------------------------------------------------------
-
-    /** 驅動輪累積行走距離 (m) */
-    public double getDrivePositionMeters() {
-        return driveMotor.getCurrentPosition() * ModuleConstants.kDriveTicks2Meter;
-    }
-
-    /** 驅動輪速度 (m/s) */
-    public double getDriveVelocityMetersPerSecond() {
-        return driveMotor.getVelocity() * ModuleConstants.kDriveTicks2Meter;
-    }
-
-    /** 驅動 encoder 歸零（歸零後仍用 setPower 開迴路控制） */
-    public void resetDriveEncoder() {
-        driveMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        driveMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-    }
 
     /**
      * 轉向角度 (rad, -π ~ π)：最近一次 update() 通過檢查的角度（快取）
@@ -220,13 +205,6 @@ public class SwerveModule {
         // [前版] 每次呼叫都直接讀編碼器，沒有合理檢查
         // return getAbsoluteEncoderRad();
     }
-
-    /** 目前模組實際狀態（速度 + 角度），給 SwerveDriveOdometry 用 */
-    /* public SwerveModuleState getState() {
-        return new SwerveModuleState(getDriveVelocityMetersPerSecond(), new Rotation2d(getTurningPosition()));
-    }
-
-     */
 
     /** 絕對編碼器電壓 (V)：直接讀硬體，不做檢查（校正 / 診斷用） */
     public double getEncoderVolts() {

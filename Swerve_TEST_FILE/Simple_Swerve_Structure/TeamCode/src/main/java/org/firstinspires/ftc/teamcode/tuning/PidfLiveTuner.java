@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * ! 四顆 pod 的轉向會真的轉動，測試前確認輪子附近沒有手和線。
  * ! Heading hold 測試會讓驅動馬達出力、整台車原地轉：車子要放在地上，周圍淨空。
- * ! 調好的值不會自動寫回 Constants：PIDF 抄到 DriveConstants 2-7，heading hold 抄到 OIConstants 5-4。
+ * ! 調好的值不會自動寫回 Constants：PIDF 抄到 DriveConstants 2-8，heading hold 抄到 OIConstants 5-5。
  *
  * 檔案分區：
  *   1. 常數

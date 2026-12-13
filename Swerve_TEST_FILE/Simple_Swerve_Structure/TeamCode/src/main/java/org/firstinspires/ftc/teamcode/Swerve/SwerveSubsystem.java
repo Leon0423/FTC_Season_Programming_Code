@@ -29,14 +29,15 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  * FTC 版 Swerve 底盤
  *
  *   四顆 SwerveModule + SolversLib SwerveDriveKinematics（運動學）
- *   + 陀螺儀（Pinpoint 或 IMU）+ 里程計（Pinpoint 里程計輪優先，輪子 encoder 備援）
+ *   + 陀螺儀（Pinpoint 或 IMU）+ 里程計（只用 Pinpoint 里程計輪；驅動馬達沒有 encoder）
  *   繼承 SolversLib 的 SubsystemBase：
  *     - 用 CommandOpMode 時，CommandScheduler 會自動呼叫 periodic()
  *     - 用一般 LinearOpMode 時，OpMode 每個 loop 要自己呼叫 periodic()
  *
  *   里程計（位置來源）：
  *     - Pinpoint 正常（READY）→ 用 Pinpoint 兩顆里程計輪的位置（輪子打滑也不受影響）
- *     - 用 IMU、或 Pinpoint 里程計輪故障 → 用自己寫的輪子 encoder 推算（各模組行走距離 + 輪子角度）
+ *     - 用 IMU、或 Pinpoint 里程計輪故障 → 位置停在最後一筆（LOST），不再更新
+ *       ! 驅動馬達沒有 encoder，沒有備援位置來源；Auto 要用 isPinpointReady() 判斷能不能信任位置
  *   不使用 SwerveDriveOdometry，前一版的程式以註解保留，標示 [前版]。
  *
  * 起始位置（建構子 4-5，不呼叫 resetPosAndIMU 歸零）：
@@ -66,7 +67,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  *   6. 里程計（含 Pinpoint 狀態）
  *   7. 控制輸出（含電壓 / 可達速度）
  *   8. Telemetry 顯示
- *   9. 內部計算（陀螺儀、輪子里程計、電池電壓）
+ *   9. 內部計算（陀螺儀、電池電壓）
  *  10. GyroType（陀螺儀種類）、OdometrySource（位置來源）
  */
 public class SwerveSubsystem extends SubsystemBase {
@@ -98,8 +99,7 @@ public class SwerveSubsystem extends SubsystemBase {
     private double heading = 0.0;      // 最新朝向 (rad, -π ~ π)
     private double poseX = 0.0;        // 場地座標 x (m)
     private double poseY = 0.0;        // 場地座標 y (m)
-    private final double[] lastDrivePositions = new double[4]; // 上一次各模組行走距離 (m)
-    private OdometrySource odometrySource = OdometrySource.WHEEL_ENCODERS; // 這個 loop 的位置來源
+    private OdometrySource odometrySource = OdometrySource.LOST; // 這個 loop 的位置來源
 
     // 3-1 電壓補償（periodic() 每個 loop 讀一次電壓，setModuleStates() 使用）
     private final VoltageSensor voltageSensor;
@@ -107,7 +107,7 @@ public class SwerveSubsystem extends SubsystemBase {
     // * 預設用 Auto 的設定：Auto / 調參 OpMode 不用額外呼叫，只有 TeleOp 要改
     private boolean voltageCompensation = DriveConstants.kAutoVoltageCompensation;
 
-    // 3-2 Pinpoint 狀態（periodic() 6-7 讀到的那一筆；不是 Pinpoint 時為 null）
+    // 3-2 Pinpoint 狀態（periodic() 6-6 讀到的那一筆；不是 Pinpoint 時為 null）
     private GoBildaPinpointDriver.DeviceStatus pinpointStatus = null;
 
     // 3-3 起始位置來源 / 駕駛視角
@@ -230,16 +230,13 @@ public class SwerveSubsystem extends SubsystemBase {
         // 6-1 朝向寫回陀螺儀
         setGyroHeading(headingRad);
 
-        // 6-2 位置歸位，記下目前各模組距離當作新的起點
+        // 6-2 位置歸位
         poseX = xMeters;
         poseY = yMeters;
         if (gyroType == GyroType.PINPOINT) {
             // * Pinpoint 的位置也要一起設，不然下一個 loop 會被 Pinpoint 的舊位置蓋掉
             pinpoint.setPosX(xMeters, DistanceUnit.METER);
             pinpoint.setPosY(yMeters, DistanceUnit.METER);
-        }
-        for (int i = 0; i < 4; i++) {
-            lastDrivePositions[i] = modules[i].getDrivePositionMeters();
         }
 
         // [前版]
@@ -264,7 +261,7 @@ public class SwerveSubsystem extends SubsystemBase {
      */
     @Override
     public void periodic() {
-        // 6-3 每顆模組讀一次轉向編碼器（含合理檢查），後面的里程計和控制都用這次的快取
+        // 6-3 每顆模組讀一次轉向編碼器（含合理檢查），後面的控制都用這次的快取
         for (SwerveModule module : modules) {
             module.update();
         }
@@ -274,20 +271,17 @@ public class SwerveSubsystem extends SubsystemBase {
         updateBatteryVolts();
 
         // 6-5 讀陀螺儀（Pinpoint 會連位置一起讀）
-        double lastHeading = heading;
         double newHeadingRad = readGyroHeading();
         // ! 陀螺儀斷線 / 讀取失敗可能回傳 NaN，算出來的輪子功率也會是 NaN，這筆丟掉沿用上一筆
         if (isFinite(newHeadingRad)) {
             heading = newHeadingRad;
         }
 
-        // 6-6 輪子 encoder 里程計：每個 loop 都算，Pinpoint 故障時才能從最後位置無縫接手
-        updateOdometry(lastHeading, heading);
-
-        // 6-7 Pinpoint 里程計輪正常 → 位置改用 Pinpoint（覆蓋 6-6 的結果）
+        // 6-6 Pinpoint 里程計輪正常 → 位置用 Pinpoint；否則位置停在最後一筆（LOST）
+        // ! 驅動馬達沒有 encoder，Pinpoint 故障期間位置完全不會更新
         // ! Pinpoint 故障後又恢復時，位置會跳回 Pinpoint 自己算的值（故障期間它可能沒在追蹤）
         // * 狀態存起來給 isPinpointReady() / getPinpointStatus() / telemetry 用，不再多讀一次
-        odometrySource = OdometrySource.WHEEL_ENCODERS;
+        odometrySource = OdometrySource.LOST;
         pinpointStatus = (gyroType == GyroType.PINPOINT) ? pinpoint.getDeviceStatus() : null;
         if (pinpointStatus == GoBildaPinpointDriver.DeviceStatus.READY) {
             double pinpointXMeters = pinpoint.getPosX(DistanceUnit.METER);
@@ -303,7 +297,7 @@ public class SwerveSubsystem extends SubsystemBase {
         // odometer.updateWithTime(odometryTimer.seconds(), new Rotation2d(heading), getModuleStates());
     }
 
-    /** 這個 loop 的位置來源（Pinpoint / 輪子 encoder） */
+    /** 這個 loop 的位置來源（Pinpoint / LOST） */
     public OdometrySource getOdometrySource() {
         return odometrySource;
     }
@@ -315,7 +309,7 @@ public class SwerveSubsystem extends SubsystemBase {
 
     /**
      * true = Pinpoint 正常：用 Pinpoint、最近一次狀態 READY、而且這個 loop 的位置真的來自 Pinpoint
-     * ! Auto 只能在這個值為 true 時信任位置（沒裝驅動 encoder，輪子里程計位置無效）
+     * ! Auto 只能在這個值為 true 時信任位置（沒裝驅動 encoder，沒有備援位置來源）
      */
     public boolean isPinpointReady() {
         return gyroType == GyroType.PINPOINT
@@ -470,6 +464,10 @@ public class SwerveSubsystem extends SubsystemBase {
         telemetry.addData("Gyro", gyroType);
         telemetry.addData("Robot Heading", "%.1f°", getHeadingDegrees());
         telemetry.addData("Robot Location", "x=%.3f m, y=%.3f m（%s）", poseX, poseY, odometrySource);
+        if (odometrySource == OdometrySource.LOST) {
+            // ! 沒有驅動 encoder 備援，Pinpoint 不能用時位置不會更新
+            telemetry.addLine("⚠ 位置停止更新：Pinpoint 不能用（驅動馬達沒有 encoder 備援）");
+        }
         telemetry.addData("Battery", "%.2f V（補償%s，可達 %.2f m/s）", batteryVolts,
                 voltageCompensation ? "開" : "關", getAchievableSpeedMps());
         if (gyroType == GyroType.PINPOINT) {
@@ -507,8 +505,8 @@ public class SwerveSubsystem extends SubsystemBase {
         if (GyroConstants.kUsePinpoint) {
             pinpoint = hardwareMap.tryGet(GoBildaPinpointDriver.class, GyroConstants.kPinpointName);
             if (pinpoint != null) {
-                // 9-1-1 輪型、pod offset、方向（GyroConstants 3-2-1，跟 Pedro 共用）
-                // * 這些決定 Pinpoint 位置準不準（periodic 6-7 會用 Pinpoint 位置）
+                // 9-1-1 輪型、pod offset、方向（GyroConstants 3-3，跟 Pedro 共用）
+                // * 這些決定 Pinpoint 位置準不準（periodic 6-6 會用 Pinpoint 位置）
                 pinpoint.setEncoderResolution(GyroConstants.kPinpointPodType);
                 pinpoint.setOffsets(GyroConstants.kPinpointXPodOffsetMm,
                         GyroConstants.kPinpointYPodOffsetMm, DistanceUnit.MM);
@@ -568,31 +566,6 @@ public class SwerveSubsystem extends SubsystemBase {
         heading = (gyroType == GyroType.NONE) ? 0.0 : SwerveModule.angleWrap(headingRad);
     }
 
-    /** Swerve 里程計：用各模組行走距離 + 輪子角度推算位移 */
-    private void updateOdometry(double lastHeading, double currentHeading) {
-        // 9-4 機器人座標下的平均位移
-        double robotDx = 0.0;
-        double robotDy = 0.0;
-        for (int i = 0; i < 4; i++) {
-            double position = modules[i].getDrivePositionMeters();
-            double delta = position - lastDrivePositions[i];
-            lastDrivePositions[i] = position;
-
-            double angle = modules[i].getTurningPosition();
-            robotDx += delta * Math.cos(angle);
-            robotDy += delta * Math.sin(angle);
-        }
-        robotDx /= 4.0;
-        robotDy /= 4.0;
-
-        // 9-5 用兩次朝向的中間值轉到場地座標
-        double midHeading = lastHeading + SwerveModule.angleWrap(currentHeading - lastHeading) / 2.0;
-        double cos = Math.cos(midHeading);
-        double sin = Math.sin(midHeading);
-        poseX += robotDx * cos - robotDy * sin;
-        poseY += robotDx * sin + robotDy * cos;
-    }
-
     /** 讀電池電壓（每個 loop 一次，不論有沒有開補償） */
     private void updateBatteryVolts() {
         // 9-6-1 讀電壓；讀不到或不合理（NaN / 無限大 / ≤ 0）就沿用上一次的值
@@ -635,6 +608,6 @@ public class SwerveSubsystem extends SubsystemBase {
     /** 位置來源 */
     public enum OdometrySource {
         PINPOINT,        // Pinpoint 兩顆里程計輪
-        WHEEL_ENCODERS   // 四顆驅動輪 encoder + 輪子角度推算
+        LOST             // 沒有可用的位置來源，位置停在最後一筆（驅動馬達沒有 encoder）
     }
 }

@@ -96,13 +96,13 @@ public class SwerveJoystickCmd extends CommandBase {
     // =====================================================================
 
     private final VectorSlewRateLimiter translationLimiter =
-            new VectorSlewRateLimiter(DriveConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
+            new VectorSlewRateLimiter(OIConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
     private SlewRateLimiter turningLimiter;
 
     // [原版] x、y 各自限制：斜向起步 / 煞車時方向會變，輪子邊加減速邊轉向
     // private SlewRateLimiter xLimiter, yLimiter;
 
-    // 2-0-1 起步對齊門檻（deg → rad 只在這裡換算一次，見 Constants OIConstants 5-5）
+    // 2-0-1 起步對齊門檻（deg → rad 只在這裡換算一次，見 Constants OIConstants 5-6）
     private static final double kDriveAlignToleranceRad = Math.toRadians(OIConstants.kDriveAlignToleranceDeg);
 
     // 2-0 loop 計時：給平移限制器的 dt，也給 drive() 做邊轉邊走補償
@@ -215,11 +215,11 @@ public class SwerveJoystickCmd extends CommandBase {
         boolean wheelsMisaligned = OIConstants.kDriveAlignEnabled
                 && swerveSubsystem.getMaxModuleAngleErrorRad() > kDriveAlignToleranceRad;
         translationLimiter.calculate(xSpeed, ySpeed, dtSec, wheelsMisaligned);
-        xSpeed = translationLimiter.getX() * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
-        ySpeed = translationLimiter.getY() * DriveConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
+        xSpeed = translationLimiter.getX() * OIConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
+        ySpeed = translationLimiter.getY() * OIConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
         // [原版] xSpeed = xLimiter.calculate(xSpeed) * ...；ySpeed = yLimiter.calculate(ySpeed) * ...
         turningSpeed = turningLimiter.calculate(turningSpeed)
-                * DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond * turnScale;
+                * OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond * turnScale;
 
         // 4-4 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向
         turningSpeed = applyHeadingHold(turningSpeed, rawTurningIsZero);
@@ -301,7 +301,7 @@ public class SwerveJoystickCmd extends CommandBase {
     /** 重設平移 / 旋轉加速度限制器，起始值為 0 */
     private void createLimiters() {
         translationLimiter.reset();
-        turningLimiter = new SlewRateLimiter(DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
+        turningLimiter = new SlewRateLimiter(OIConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
     }
 
     // =====================================================================

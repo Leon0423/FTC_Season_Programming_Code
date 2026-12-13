@@ -19,7 +19,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
  *   四輪朝前，直接給驅動馬達「原始功率」（不經過前饋、不乘 cos、沒有電壓補償），
  *   等速度穩定後用 Pinpoint 量平均速度，同時記錄電池電壓。
  *   每筆換算成等效 12 V 功率：p12 = |p| × V / 12，
- *   再做線性回歸 p12 = kS + kV · v，結果抄回 DriveConstants 2-7-2。
+ *   再做線性回歸 p12 = kS + kV · v，結果抄回 DriveConstants 2-3。
  *
  *   ! 要先跑完測試 1 ~ 4（方向、offset、轉向 PID、Pinpoint 方向都要正確）。
  *   ! 場地 144 in ≈ 3.66 m：每段最多跑 kMaxTravelMeters，方向每段交替（前 → 後 → 前 …），
@@ -552,7 +552,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
 
             // 9-5 要填的值
             telemetry.addLine();
-            telemetry.addLine("== 填進 Swerve/Constants DriveConstants 2-7-2 ==");
+            telemetry.addLine("== 填進 Swerve/Constants DriveConstants 2-3 ==");
             telemetry.addLine(String.format("kDriveKsPower = %.4f;", ksPower));
             telemetry.addLine(String.format("kDriveKvPowerPerMps = %.4f;", kvPowerPerMps));
         }

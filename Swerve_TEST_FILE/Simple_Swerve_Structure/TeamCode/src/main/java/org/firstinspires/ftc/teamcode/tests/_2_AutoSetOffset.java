@@ -148,11 +148,9 @@ public class _2_AutoSetOffset extends LinearOpMode {
                 ? String.format("運轉中，功率 %.2f", kDriveTestPower) : "停止");
         for (int i = 0; i < 4; i++) {
             SwerveModule m = modules[i];
-            // * 速度 > 0 代表編碼器方向跟馬達一致（Pedro / 里程計會用到）
-            // ! 編碼器跟著 setDirection 一起翻，所以速度正負「不能」判斷輪子實際往哪滾，要用眼睛看
-            telemetry.addLine(String.format("%s Reversed=%b  速度 %.2f m/s",
-                    m.getName(), DriveConstants.kAllPods[i].driveMotorReversed,
-                    m.getDriveVelocityMetersPerSecond()));
+            // ! 驅動馬達沒有 encoder，只能用眼睛看輪子實際往哪滾
+            telemetry.addLine(String.format("%s Reversed=%b",
+                    m.getName(), DriveConstants.kAllPods[i].driveMotorReversed));
         }
         telemetry.addLine("往後滾的那顆 → 把 kXxxDriveMotorReversed 反過來");
         telemetry.update();

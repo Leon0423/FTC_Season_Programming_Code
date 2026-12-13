@@ -82,8 +82,8 @@ class MockPod:
 
 class MockChassis:
     DEADBAND = 0.08            # OIConstants.kDeadband
-    TURN_LIMIT_PER_SEC = 5.0   # DriveConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond
-    MAX_TURN_RAD_S = 6.0       # 約 DriveConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond
+    TURN_LIMIT_PER_SEC = 5.0   # OIConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond
+    MAX_TURN_RAD_S = 6.0       # 約 OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond
     CMD_DELAY_SEC = 0.04       # 轉向 pod 轉到位的延遲
     TAU_SEC = 0.12             # 底盤角速度追隨時間常數
     STICTION_DPS = 6.0         # 指令低於這個角速度時轉不動（地毯靜摩擦）
