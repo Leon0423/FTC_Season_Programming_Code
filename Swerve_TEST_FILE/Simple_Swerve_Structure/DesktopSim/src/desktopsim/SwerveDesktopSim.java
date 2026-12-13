@@ -10,7 +10,6 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.PIDController;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.wpilibcontroller.SimpleMotorFeedforward;
-import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Rotation2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.ChassisSpeeds;
@@ -53,7 +52,7 @@ import java.util.Random;
  *
  *   直接使用 TeamCode 裡的真實類別：
  *     Constants（尺寸、速度上限、PIDF、死區、加速度限制、前饋、Auto 常數）
- *     SolversLib：SlewRateLimiter / ChassisSpeeds / SwerveDriveKinematics /
+ *     SolversLib：ChassisSpeeds / SwerveDriveKinematics /
  *                 SwerveModuleState.optimize / PIDController / SimpleMotorFeedforward
  *     Swerve/auto：PathBuilder / DriveToPoseController / CurveFollower / BezierCurve /
  *                  PinpointWatchdog（AUTO 模式，純計算類別原封不動拿來跑）
@@ -157,10 +156,9 @@ public class SwerveDesktopSim {
 
     // 3-2 駕駛狀態
     private boolean fieldRelative = true;               // 對應 Swerve_TeleOp.fieldRelative
-    // * 平移用 VectorSlewRateLimiter（跟 SwerveJoystickCmd 同一個類別），旋轉用 SolversLib SlewRateLimiter
+    // * 平移用 VectorSlewRateLimiter（跟 SwerveJoystickCmd 同一個類別，只限起步加速），旋轉不限制
     private final VectorSlewRateLimiter translationLimiter =
             new VectorSlewRateLimiter(OIConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
-    private SlewRateLimiter turningLimiter;
 
     // 3-2-1 Heading hold 狀態（對應 SwerveJoystickCmd 2-2，B 鍵切換）
     // * 調參值用 HeadingHoldGains.defaults()（= OIConstants 5-5），跟 TeleOp 同一份來源
@@ -169,7 +167,7 @@ public class SwerveDesktopSim {
     private boolean headingHoldEnabled = OIConstants.kHeadingHoldEnabledDefault;
     private boolean holdingHeading = false;     // true = 正在鎖方向
     private double holdTargetRad = 0.0;         // 單位 rad：要鎖住的車頭方向
-    private double releaseStartSec = 0.0;       // 單位 s：放開旋轉搖桿（且限制器歸零）的模擬時間
+    private double releaseStartSec = 0.0;       // 單位 s：放開旋轉搖桿的模擬時間
     private double holdOmegaRadPerSec = 0.0;    // 單位 rad/s：heading hold 之後送給 drive() 的旋轉速度（顯示用）
 
     // 3-3 假機器人（場地座標：+x 往前遠離聯盟牆，+y 往左，逆時針為正）
@@ -280,6 +278,12 @@ public class SwerveDesktopSim {
             send(ex, 200, "text/html; charset=utf-8", html);
         });
 
+        // 5-1b 場地圖
+        server.createContext("/field.png", ex -> {
+            byte[] png = Files.readAllBytes(webDir.resolve("field.png"));
+            send(ex, 200, "image/png", png);
+        });
+
         // 5-2 瀏覽器送搖桿：body = "lx,ly,rx,a,lb"，回傳最新狀態 JSON
         server.createContext("/input", ex -> {
             String body = readBody(ex);
@@ -363,9 +367,9 @@ public class SwerveDesktopSim {
     }
 
     private void reset() {
-        poseX = 0; poseY = 0; trueHeadingRad = 0;
+        poseX = kSimStartXInches / kOneMeterInches; poseY = kSimStartYInches / kOneMeterInches; trueHeadingRad = 0;
         gyroRawRad = 0; gyroZeroRad = 0; trueMinusGyroAtResetRad = 0;
-        odomX = 0; odomY = 0; odomHeadingRad = 0;
+        odomX = poseX; odomY = poseY; odomHeadingRad = 0;
         PodConfig[] pods = DriveConstants.kAllPods;
         for (int i = 0; i < 4; i++) modules[i] = new SimModule(pods[i], faults[i]);
         actualRobotSpeeds = new ChassisSpeeds();
@@ -564,7 +568,7 @@ public class SwerveDesktopSim {
         // 7-1-1 平移向量長度限制在 1
         double[] clamped = VectorSlewRateLimiter.clampToUnitCircle(dbX, dbY);
 
-        // 7-2 加速度限制（真實類別：平移 2D 向量、旋轉 SolversLib），再乘上速度上限
+        // 7-2 平移只限起步加速（真實類別 VectorSlewRateLimiter），旋轉不限制，再乘上速度上限
         // * 起步對齊（對應 SwerveJoystickCmd 4-3）：任一顆輪向誤差 > 門檻時速度不再變大
         double maxAlignErrorRad = 0.0;
         for (SimModule m : modules) {
@@ -574,7 +578,7 @@ public class SwerveDesktopSim {
         translationLimiter.calculate(clamped[0], clamped[1], dtSec, wheelsMisaligned);
         slX = translationLimiter.getX();
         slY = translationLimiter.getY();
-        slT = turningLimiter.calculate(dbT);
+        slT = dbT;
         cmdVx = slX * OIConstants.kTeleDriveMaxSpeedMetersPerSecond;
         cmdVy = slY * OIConstants.kTeleDriveMaxSpeedMetersPerSecond;
         cmdOmega = slT * OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
@@ -601,7 +605,6 @@ public class SwerveDesktopSim {
 
     private void createLimiters() {
         translationLimiter.reset();
-        turningLimiter = new SlewRateLimiter(OIConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
         resetHeadingHold();   // * 對應 SwerveJoystickCmd.initialize()
     }
 
@@ -617,7 +620,7 @@ public class SwerveDesktopSim {
     }
 
     /**
-     * @param turningSpeedRadPerSec 限制器後的旋轉速度，單位 rad/s
+     * @param turningSpeedRadPerSec 搖桿換算的旋轉速度（不經限制器），單位 rad/s
      * @param turnStickReleased     旋轉搖桿是否在死區內
      * @return 送給 drive() 的旋轉速度，單位 rad/s
      */
@@ -632,10 +635,9 @@ public class SwerveDesktopSim {
             return turningSpeedRadPerSec;
         }
 
-        // 7-5-2 剛放開：等限制器減速到 0，再等延遲時間，期間目標一直跟著目前朝向
+        // 7-5-2 剛放開：等延遲時間，期間目標一直跟著目前朝向
         if (!holdingHeading) {
             holdTargetRad = headingRad;
-            if (turningSpeedRadPerSec != 0.0) releaseStartSec = simTimeSec;
             if (simTimeSec - releaseStartSec < holdGains.delaySec) return turningSpeedRadPerSec;
             holdingHeading = true;
         }
@@ -916,10 +918,15 @@ public class SwerveDesktopSim {
     // * 1 m = 39.3701 in：示範路徑用公尺好讀，寫成英寸只是因為 PathBuilder 吃 Pedro 單位
     private static final double kOneMeterInches = 39.3701;
 
+    // * 模擬器起點（場地座標，原點 = 場地中心）：最下排、中線右邊那格的中心，車頭朝 +x
+    // * 一格 24 in → 格子中心在 ±12 / ±36 / ±60 in；TeleOp 重設與所有示範路徑都從這裡出發
+    private static final double kSimStartXInches = -60.0;  // 單位 in
+    private static final double kSimStartYInches = -12.0;  // 單位 in
+
     private static final String[] kDemoNames = {
-            "A. 驗證 5：前 1 m → 左 1 m → 原地轉 90° → 邊走邊轉 → 180° → −170° → 正方形回原點",
+            "A. 驗證 5：前 1 m → 左 1 m → 原地轉 90° → 邊走邊轉 → 180° → −170° → 正方形回起點",
             "B. 朝向跨 ±180°：170° → −170°、0° → 179°、179° → −179°",
-            "C. S 形曲線（2 個控制點）+ 3 個控制點的曲線回原點",
+            "C. S 形曲線（2 個控制點）+ 3 個控制點的曲線回起點",
             "D. 速度上限：0.3 m/s vs 0.8 m/s",
             "E. 驗證 5 路線，速度用 AutoConstants 預設值（看最快能多快）",
     };
@@ -948,49 +955,51 @@ public class SwerveDesktopSim {
 
     private PathBuilder buildDemo(int idx) {
         double m = kOneMeterInches;
+        // * 示範路徑都寫成「相對起點」，x0 / y0 把它搬到場上的起點
+        double x0 = kSimStartXInches, y0 = kSimStartYInches;
         switch (idx) {
             case 1:
                 // 9-1 朝向跨 ±180°（位置不動，只看朝向）
-                return new PathBuilder(0, 0, 0, autoGains)
-                        .line(0, 0, 170, 0.5)            // 原地轉到 170°
-                        .line(0, 0, -170, 0.5)           // 170° → −170°：要走 20° 短邊
-                        .line(0, 0, 0, 0.5)              // 回 0°
-                        .line(0, 0, 179, 0.5)            // 0° → 179°：不可半路反轉
-                        .line(0, 0, -179, 0.5);          // 179° → −179°：跨 ±180° 只轉 2°
+                return new PathBuilder(x0, y0, 0, autoGains)
+                        .line(x0, y0, 170, 0.5)            // 原地轉到 170°
+                        .line(x0, y0, -170, 0.5)           // 170° → −170°：要走 20° 短邊
+                        .line(x0, y0, 0, 0.5)              // 回 0°
+                        .line(x0, y0, 179, 0.5)            // 0° → 179°：不可半路反轉
+                        .line(x0, y0, -179, 0.5);          // 179° → −179°：跨 ±180° 只轉 2°
             case 2:
-                // 9-2 曲線：S 形（2 個控制點）→ 3 個控制點繞回原點
-                return new PathBuilder(0, 0, 0, autoGains)
-                        .curve(new double[][]{{1.2 * m, 0}, {0, 1.0 * m}}, 1.2 * m, 1.0 * m, 90, 0.8)
-                        .curve(new double[][]{{1.8 * m, 1.0 * m}, {1.8 * m, -0.4 * m}, {0.4 * m, -0.5 * m}},
-                                0, 0, 0, 0.6);
+                // 9-2 曲線：S 形（2 個控制點）→ 3 個控制點繞回起點
+                return new PathBuilder(x0, y0, 0, autoGains)
+                        .curve(new double[][]{{x0 + 1.2 * m, y0}, {x0, y0 + 1.0 * m}}, x0 + 1.2 * m, y0 + 1.0 * m, 90, 0.8)
+                        .curve(new double[][]{{x0 + 1.8 * m, y0 + 1.0 * m}, {x0 + 1.8 * m, y0 - 0.4 * m}, {x0 + 0.4 * m, y0 - 0.5 * m}},
+                                x0, y0, 0, 0.6);
             case 3:
                 // 9-3 速度上限：同一段距離，0.3 / 0.8 m/s 交替
-                return new PathBuilder(0, 0, 0, autoGains)
-                        .line(1.2 * m, 0, 0, 0.3)
-                        .line(0, 0, 0, 0.8)
-                        .line(1.2 * m, 0, 0, 0.8)
-                        .line(0, 0, 0, 0.3);
+                return new PathBuilder(x0, y0, 0, autoGains)
+                        .line(x0 + 1.2 * m, y0, 0, 0.3)
+                        .line(x0, y0, 0, 0.8)
+                        .line(x0 + 1.2 * m, y0, 0, 0.8)
+                        .line(x0, y0, 0, 0.3);
             case 4:
                 // 9-5 跟 A 同一條路線，但 line() 不帶速度 = kDefaultSegmentSpeedMps
-                return new PathBuilder(0, 0, 0, autoGains)
-                        .line(m, 0, 0)
-                        .line(m, m, 0)
-                        .line(m, m, 90)
-                        .line(0, m, 0)
-                        .line(0, m, 180)
-                        .line(0, m, -170)
-                        .line(0, 0, 0);
+                return new PathBuilder(x0, y0, 0, autoGains)
+                        .line(x0 + m, y0, 0)
+                        .line(x0 + m, y0 + m, 0)
+                        .line(x0 + m, y0 + m, 90)
+                        .line(x0, y0 + m, 0)
+                        .line(x0, y0 + m, 180)
+                        .line(x0, y0 + m, -170)
+                        .line(x0, y0, 0);
             case 0:
             default:
                 // 9-4 計畫驗證 5：實車點對點的同一條路線
-                return new PathBuilder(0, 0, 0, autoGains)
-                        .line(m, 0, 0, 0.8)              // 往前 1 m
-                        .line(m, m, 0, 0.8)              // 往左 1 m
-                        .line(m, m, 90, 0.8)             // 原地轉 90°
-                        .line(0, m, 0, 0.6)              // 邊走邊轉：往後 1 m，車頭 90° → 0°
-                        .line(0, m, 180, 0.8)            // 原地轉到 180°
-                        .line(0, m, -170, 0.8)           // 180° → −170°（跨 ±180° 短邊 10°）
-                        .line(0, 0, 0, 0.6);             // 正方形最後一邊回原點，車頭轉回 0°
+                return new PathBuilder(x0, y0, 0, autoGains)
+                        .line(x0 + m, y0, 0, 0.8)              // 往前 1 m
+                        .line(x0 + m, y0 + m, 0, 0.8)              // 往左 1 m
+                        .line(x0 + m, y0 + m, 90, 0.8)             // 原地轉 90°
+                        .line(x0, y0 + m, 0, 0.6)              // 邊走邊轉：往後 1 m，車頭 90° → 0°
+                        .line(x0, y0 + m, 180, 0.8)            // 原地轉到 180°
+                        .line(x0, y0 + m, -170, 0.8)           // 180° → −170°（跨 ±180° 短邊 10°）
+                        .line(x0, y0, 0, 0.6);             // 正方形最後一邊回起點，車頭轉回 0°
         }
     }
 
@@ -1251,6 +1260,7 @@ public class SwerveDesktopSim {
         kv(sb, "teleOmega", OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond);
         kv(sb, "track", DriveConstants.kTrackWidthMeters);
         kv(sb, "base", DriveConstants.kWheelBaseMeters);
+        kv(sb, "wheelD", ModuleConstants.kWheelDiameterMeters);
         kv(sb, "ks", DriveConstants.kDriveKsPower);
         kv(sb, "kv", DriveConstants.kDriveKvPowerPerMps);
         kv(sb, "voltComp", isVoltageCompensationEnabled());

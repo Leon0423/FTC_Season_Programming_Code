@@ -82,7 +82,6 @@ class MockPod:
 
 class MockChassis:
     DEADBAND = 0.08            # OIConstants.kDeadband
-    TURN_LIMIT_PER_SEC = 5.0   # OIConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond
     MAX_TURN_RAD_S = 6.0       # 約 OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond
     CMD_DELAY_SEC = 0.04       # 轉向 pod 轉到位的延遲
     TAU_SEC = 0.12             # 底盤角速度追隨時間常數
@@ -95,7 +94,6 @@ class MockChassis:
         self.now = 0.0
         self.cmd = 0.0           # 延遲後實際生效的指令，單位 deg/s
         self.gains = {"kP": 3.0, "maxOmegaDegPerSec": 180.0, "toleranceDeg": 1.5, "delaySec": 0.15}
-        self.limiter = 0.0
         self.enabled = False
         self.holding = False
         self.target = 0.0        # 單位 deg，不包角
@@ -106,11 +104,9 @@ class MockChassis:
         self.enabled, self.holding, self.target = True, True, target_deg
 
     def execute(self, stick, dt):
-        """照抄 SwerveJoystickCmd：死區 → 限制器 → heading hold"""
+        """照抄 SwerveJoystickCmd：死區 → heading hold（旋轉不經限制器，即刻轉彎）"""
         raw = stick if abs(stick) > self.DEADBAND else 0.0
-        step = self.TURN_LIMIT_PER_SEC * dt
-        self.limiter += max(-step, min(step, raw - self.limiter))
-        turn = self.limiter * self.MAX_TURN_RAD_S   # 單位 rad/s
+        turn = raw * self.MAX_TURN_RAD_S   # 單位 rad/s
         g = self.gains
         if not self.enabled or raw != 0.0:
             self.holding, self.target, self.release_t = False, self.yaw, 0.0
@@ -373,7 +369,6 @@ def run_mock(port, profile="real"):
                         t0 += ev["holdSec"] + (ev.get("turnSec", 0) if ev["type"] == "release" else 0)
                         events.append(ev)
                     chassis.hold_at(chassis.yaw)
-                    chassis.limiter = 0.0
                     tr = {"id": st["gen"], "events": events, "settleSec": settle, "start": time.time(),
                           "total": t0, "rows": [], "cur": -1, "yaw0": chassis.yaw, "v0": st["voltage"],
                           "gains": dict(chassis.gains)}

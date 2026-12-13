@@ -176,7 +176,7 @@ const GLOBAL_FAULTS = [
   { k: 'gyroDrift',    label: '陀螺儀漂移 (deg/s)', type: 'num', def: 0, step: 1 },
   { k: 'swap',         label: '硬體名稱對調', type: 'sel', opts: ['無', 'FL ↔ FR', 'FL ↔ BL', 'FL ↔ BR', 'FR ↔ BR'] },
   { k: 'loopMs',       label: 'OpMode 一圈時間 (ms)', type: 'num', def: 15, step: 5 },
-  { k: 'servoSpeed',   label: '伺服最高轉速 (rad/s，power 1.0 時；Axon MAX MK2：5V 7.66 / 6V 8.7 / 7.4V 10.5)', type: 'num', def: 8.73, step: 0.5 },
+  { k: 'servoSpeed',   label: '伺服最高轉速 (rad/s，power 1.0 時；Axon MAX MK2：5V 7.66 / 6V 8.7 / 7.4V 10.5)', type: 'num', def: Math.PI / 3 / 0.12, step: 0.5 }, // * 跟 Java 的 kServoDefaultRadPerSec 相同（≈ 8.7266）
   { k: 'servoDeadband', label: '伺服死區 (power，低於此值不轉；實車約 0.45，kF 要略大於它)', type: 'num', def: 0.45, step: 0.05 },
   { k: 'batteryVolts', label: '電池電壓 (V)（低電量：可達速度變低，方向不可歪）', type: 'num', def: 12, step: 0.5 },
   { k: 'pinpointDropout', label: 'Pinpoint 掉線（AUTO 應在 N 圈內停止）', type: 'bool' },
@@ -285,6 +285,10 @@ function buildFaultTable() {
     GUIDE.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="dim">${r[2]}</td></tr>`).join('');
 }
 
+// ! 模擬器 JSON 只送到小數 3 位，跟預設值比較也只比到 3 位，
+// ! 否則像 8.7266 → 8.727 這種預設值會被誤判成「已改動」而標紅、計入故障數
+const isChanged = (v, def) => Math.abs(v - def) > 5e-4 + 1e-9;
+
 // 2-1 用模擬器回傳的值同步面板（正在編輯的欄位不覆蓋）
 function syncFaults(s) {
   let count = 0;
@@ -295,7 +299,7 @@ function syncFaults(s) {
       if (f.type === 'bool') { el.checked = v; if (v) count++; }
       else {
         if (document.activeElement !== el) el.value = +(+v).toFixed(3);
-        const on = Math.abs(v - f.def) > 1e-6; el.classList.toggle('on', on); if (on) count++;
+        const on = isChanged(v, f.def); el.classList.toggle('on', on); if (on) count++;
       }
     }
   });
@@ -305,7 +309,7 @@ function syncFaults(s) {
     else if (f.type === 'sel') { if (document.activeElement !== el) el.value = Math.round(v); if (v) count++; }
     else {
       if (document.activeElement !== el) el.value = +(+v).toFixed(3);
-      const on = Math.abs(v - f.def) > 1e-6; el.classList.toggle('on', on); if (on) count++;
+      const on = isChanged(v, f.def); el.classList.toggle('on', on); if (on) count++;
     }
   }
   const fc = document.getElementById('faultCount');
@@ -455,30 +459,52 @@ function render(s) {
 
 // 5-1 場地：場地座標 (x 往前, y 往左) → 螢幕 (右, 下)
 const FIELD_M = 3.66;
+const fieldImg = new Image(); fieldImg.src = '/field.png';
+const FIELD_IMG_FULL_PX = 1518; // 單位 px：6 格 × 253 px
+const FIELD_IMG_CROP_PX = 15;   // 單位 px：圖左上被裁掉的部分
 function drawField(s) {
   const cv = document.getElementById('field'), g = cv.getContext('2d');
   const W = cv.width, sc = W / FIELD_M, cx = W / 2, cy = W / 2;
   const toS = (x, y) => [cx - y * sc, cy - x * sc];
   g.clearRect(0, 0, W, W);
-  g.strokeStyle = '#262a33'; g.lineWidth = 1;
-  for (let i = 1; i < 6; i++) { const p = i * W / 6; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, W); g.moveTo(0, p); g.lineTo(W, p); g.stroke(); }
-  g.fillStyle = '#8a90a0'; g.font = '12px sans-serif';
-  g.fillText('場地前方 (+x)', cx - 36, 14); g.fillText('駕駛 / 聯盟牆', cx - 40, W - 6);
 
   // 機器人跑出場地時，畫面跟著平移（場地不是牆）
   const r = s.robot;
   trail.push([r.x, r.y]); if (trail.length > 2000) trail.shift();
   const ox0 = Math.round(r.x / FIELD_M) * FIELD_M, oy0 = Math.round(r.y / FIELD_M) * FIELD_M;
+
+  // * 場地圖：圖檔 1490 px，格線在 238 / 491 / … px，一格 253 px → 整個場地 6 格 = 1518 px，圖的左上被裁掉約 15 px
+  // * 畫面平移（機器人在場地外）時不畫場地圖，只畫格線，避免誤以為還在場上
+  if (!ox0 && !oy0 && fieldImg.complete && fieldImg.naturalWidth) {
+    const k = W / FIELD_IMG_FULL_PX;
+    g.drawImage(fieldImg, -FIELD_IMG_CROP_PX * k, -FIELD_IMG_CROP_PX * k, fieldImg.naturalWidth * k, fieldImg.naturalHeight * k);
+  } else {
+    g.strokeStyle = '#262a33'; g.lineWidth = 1;
+    for (let i = 1; i < 6; i++) { const p = i * W / 6; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, W); g.moveTo(0, p); g.lineTo(W, p); g.stroke(); }
+  }
+  g.fillStyle = '#c9d1d9'; g.font = '12px sans-serif';
+  g.fillText('場地前方 (+x)', cx - 36, 14); g.fillText('駕駛 / 聯盟牆', cx - 40, W - 6);
   const toV = (x, y) => toS(x - ox0, y - oy0);
   if (s.auto.mode) drawPath(g, s, toV, sc);
   g.strokeStyle = 'rgba(88,166,255,.45)'; g.lineWidth = 1.5; g.beginPath();
   trail.forEach((p, i) => { const [a, b] = toV(p[0], p[1]); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.stroke();
 
-  const h = r.headingDeg * Math.PI / 180, L = s.consts.base / 2 + 0.06, Wd = s.consts.track / 2 + 0.06;
+  // * 車身照 Constants 比例：四角 = 四顆模組中心（kWheelBaseMeters × kTrackWidthMeters）
+  // * 輪子長度 = kWheelDiameterMeters，方向 = 模組實際角度
+  const h = r.headingDeg * Math.PI / 180, L = s.consts.base / 2, Wd = s.consts.track / 2;
   const corner = (rx, ry) => toV(r.x + rx * Math.cos(h) - ry * Math.sin(h), r.y + rx * Math.sin(h) + ry * Math.cos(h));
   g.fillStyle = 'rgba(240,136,62,.25)'; g.strokeStyle = '#f0883e'; g.lineWidth = 2; g.beginPath();
   [[L, Wd], [L, -Wd], [-L, -Wd], [-L, Wd]].forEach((p, i) => { const [a, b] = corner(p[0], p[1]); i ? g.lineTo(a, b) : g.moveTo(a, b); });
   g.closePath(); g.fill(); g.stroke();
+  const half = s.consts.wheelD / 2;
+  g.strokeStyle = '#e6e8ee'; g.lineWidth = Math.max(3, 0.02 * sc); g.lineCap = 'butt';
+  s.modules.forEach(m => {
+    const px = (m.pos < 2 ? 1 : -1) * L, py = (m.pos % 2 === 0 ? 1 : -1) * Wd;
+    const a = m.trueDeg * Math.PI / 180, dx = half * Math.cos(a), dy = half * Math.sin(a);
+    const [a1, b1] = corner(px - dx, py - dy), [a2, b2] = corner(px + dx, py + dy);
+    g.beginPath(); g.moveTo(a1, b1); g.lineTo(a2, b2); g.stroke();
+  });
+  g.strokeStyle = '#f0883e'; g.lineWidth = 2;
   const [hx, hy] = corner(L + 0.08, 0), [ox, oy] = toV(r.x, r.y);
   g.beginPath(); g.moveTo(ox, oy); g.lineTo(hx, hy); g.stroke();
 

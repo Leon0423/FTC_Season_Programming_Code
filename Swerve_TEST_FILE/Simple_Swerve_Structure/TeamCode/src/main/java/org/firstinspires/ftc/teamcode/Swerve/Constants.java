@@ -311,14 +311,15 @@ public class Constants {
         // 5-2 速度上限
         public static final double kTeleDriveMaxSpeedMetersPerSecond =
                 DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
-        // ! 不要超過轉向伺服最高轉速（Axon MAX MK2 ≈ 8.7 rad/s），否則邊走邊轉時輪子追不上、會頓挫
         public static final double kTeleDriveMaxAngularSpeedRadiansPerSecond =
-                DriveConstants.kPhysicalMaxAngularSpeedRadiansPerSecond * 0.5; // ≈ 6 rad/s
+                DriveConstants.kPhysicalMaxAngularSpeedRadiansPerSecond;
 
-        // 5-3 加速度限制（單位「搖桿值 / 秒」，0 到全速時間 = 1 / 此值）
-        // 打滑、翹車、電壓掉太多 → 減 0.5；反應遲鈍、放開滑太遠 → 加 0.5
-        public static final double kTeleDriveMaxAccelerationUnitsPerSecond = 4.0;         // 平移，建議 2.0 ~ 4.0
-        public static final double kTeleDriveMaxAngularAccelerationUnitsPerSecond = 4.0;  // 旋轉，建議 3.0 ~ 6.0
+        // 5-3 平移加速度限制（單位「搖桿值 / 秒」，0 到全速時間 = 1 / 此值）
+        // * 只限制起步加速；放開搖桿、反向、轉彎都立刻生效（見 VectorSlewRateLimiter）
+        // * 旋轉不限制：搖桿推多少就轉多快
+        // * 8.0 = 0 → 全速 0.125 s（約 16.7 m/s²，已超過地墊抓地力，實際由輪胎限制）
+        // ! 實車起步空轉、翹車頭、Control Hub 斷電重開 → 降回 6.0 或 4.0
+        public static final double kTeleDriveMaxAccelerationUnitsPerSecond = 8.0;         // 平移，建議 4.0 ~ 8.0
 
         // 5-4 dpad 調速：速度 = 搖桿 × (百分比 / 100) × 速度上限
         // dpad 上 / 下：平移 ± 一格；dpad 右 / 左：旋轉 ± 一格

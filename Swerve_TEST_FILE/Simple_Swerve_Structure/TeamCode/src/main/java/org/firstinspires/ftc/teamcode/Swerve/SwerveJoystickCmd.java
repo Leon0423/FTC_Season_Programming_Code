@@ -7,15 +7,14 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.command.CommandBase;
-import org.firstinspires.ftc.teamcode.Swerve.SolversLib.gamepad.SlewRateLimiter;
 import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
 
 /**
  * FTC 版 Swerve 搖桿駕駛
  *
  *   從 FRC 的 SwerveJoystickCmd（Command-based）移植過來，
- *   改接 SolversLib 的 CommandBase；旋轉用 SolversLib SlewRateLimiter，
- *   平移改用 VectorSlewRateLimiter（2D 向量限制，加減速時方向不變）。
+ *   改接 SolversLib 的 CommandBase；平移用 VectorSlewRateLimiter（只限起步加速，
+ *   煞車 / 換方向立刻生效），旋轉不限制（搖桿推多少就轉多快）。
  *   原本自寫的版本以註解保留在原位置，標示 [原自寫]。
  *
  * 按鍵配置（跟 Swerve_TeleOp 一致）：
@@ -64,12 +63,12 @@ import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
  *
  * 檔案分區：
  *   1. 欄位：底盤與輸入、駕駛視角
- *   2. 欄位：加速度限制器、loop 計時、速度百分比、heading hold 狀態
+ *   2. 欄位：平移加速度限制器、loop 計時、速度百分比、heading hold 狀態
  *   3. 建構子
  *   4. 生命週期（initialize / execute / end / isFinished）
  *   5. 速度百分比（dpad 調速）、駕駛視角 getter
  *   5-1 工具方法
- *   6. SlewRateLimiter（[原自寫]，已改用 SolversLib 版本）
+ *   6. SlewRateLimiter（[原自寫]，已不使用）
  *   7. Heading hold（放開旋轉搖桿後鎖住車頭方向）
  *   7-1 Heading hold 調參介面（PidfLiveTuner 用）
  */
@@ -90,14 +89,13 @@ public class SwerveJoystickCmd extends CommandBase {
     private final double driverForwardSin;
 
     // =====================================================================
-    // 2. 欄位：加速度限制器
-    //    平移：VectorSlewRateLimiter（x、y 一起限制，方向不會在加減速途中改變）
-    //    旋轉：SolversLib SlewRateLimiter（沒有 reset()，所以不設 final，在 initialize() 重新建立）
+    // 2. 欄位：平移加速度限制器
+    //    平移：VectorSlewRateLimiter（只限起步加速；煞車、反向、轉彎立刻生效）
+    //    旋轉：不限制，即刻轉彎
     // =====================================================================
 
     private final VectorSlewRateLimiter translationLimiter =
             new VectorSlewRateLimiter(OIConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
-    private SlewRateLimiter turningLimiter;
 
     // [原版] x、y 各自限制：斜向起步 / 煞車時方向會變，輪子邊加減速邊轉向
     // private SlewRateLimiter xLimiter, yLimiter;
@@ -205,9 +203,8 @@ public class SwerveJoystickCmd extends CommandBase {
         xSpeed = clamped[0];
         ySpeed = clamped[1];
 
-        // 4-3 限制加速度讓駕駛更平順，再換算成實際速度（× 速度百分比）
+        // 4-3 平移只限起步加速（放開立刻停），旋轉不限制，再換算成實際速度（× 速度百分比）
         // * 百分比乘在限制器之後：dpad 調速會立刻生效，不會被加速度限制拖慢
-        // * 平移用 2D 向量限制：斜向起步 / 煞車都沿直線，輪子不用中途轉向
         double driveScale = driveSpeedPercent / 100.0;
         double turnScale = turnSpeedPercent / 100.0;
         // * 起步對齊：輪子還沒轉到位（任一顆誤差 > 門檻）時速度不再變大，避免邊轉邊推走成圓弧
@@ -218,8 +215,7 @@ public class SwerveJoystickCmd extends CommandBase {
         xSpeed = translationLimiter.getX() * OIConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
         ySpeed = translationLimiter.getY() * OIConstants.kTeleDriveMaxSpeedMetersPerSecond * driveScale;
         // [原版] xSpeed = xLimiter.calculate(xSpeed) * ...；ySpeed = yLimiter.calculate(ySpeed) * ...
-        turningSpeed = turningLimiter.calculate(turningSpeed)
-                * OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond * turnScale;
+        turningSpeed = turningSpeed * OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond * turnScale;
 
         // 4-4 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向
         turningSpeed = applyHeadingHold(turningSpeed, rawTurningIsZero);
@@ -298,16 +294,15 @@ public class SwerveJoystickCmd extends CommandBase {
         return Math.abs(value) > OIConstants.kDeadband ? value : 0.0;
     }
 
-    /** 重設平移 / 旋轉加速度限制器，起始值為 0 */
+    /** 重設平移加速度限制器，起始值為 0 */
     private void createLimiters() {
         translationLimiter.reset();
-        turningLimiter = new SlewRateLimiter(OIConstants.kTeleDriveMaxAngularAccelerationUnitsPerSecond);
     }
 
     // =====================================================================
     // 6. SlewRateLimiter
     //    [原自寫] FTC SDK 沒有 WPILib 的 SlewRateLimiter 時自己實作的，
-    //    已改用 SolversLib 的 gamepad.SlewRateLimiter。
+    //    現在平移改用 VectorSlewRateLimiter，旋轉不限制，此版本不再使用。
     // =====================================================================
 
     // public static class SlewRateLimiter {
@@ -376,7 +371,7 @@ public class SwerveJoystickCmd extends CommandBase {
     /**
      * 依搖桿狀態決定旋轉速度
      *
-     * @param turningSpeedRadPerSec 搖桿算出來的旋轉速度（已過限制器、乘百分比），單位 rad/s
+     * @param turningSpeedRadPerSec 搖桿算出來的旋轉速度（已乘百分比，不經限制器），單位 rad/s
      * @param turnStickReleased     旋轉搖桿是否在死區內
      * @return 最後要送給底盤的旋轉速度，單位 rad/s
      */
@@ -391,11 +386,10 @@ public class SwerveJoystickCmd extends CommandBase {
             return turningSpeedRadPerSec;
         }
 
-        // 7-2 剛放開：等限制器減速到 0，再等延遲時間，期間目標一直跟著目前朝向
+        // 7-2 剛放開：等延遲時間，期間目標一直跟著目前朝向
         // * 這樣車子靠慣性多轉的角度會被接受，不會被拉回放開搖桿那一刻的方向
         if (!holdingHeading) {
             holdTargetRad = headingRad;
-            if (turningSpeedRadPerSec != 0.0) releaseTimer.reset(); // 限制器還在減速
             if (releaseTimer.seconds() < holdGains.delaySec) return turningSpeedRadPerSec;
             holdingHeading = true;
         }
