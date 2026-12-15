@@ -195,6 +195,7 @@ public class SwerveDesktopSim {
     private final SwerveModuleState[] rawStates = new SwerveModuleState[4];   // 運動學結果
     private final SwerveModuleState[] normStates = new SwerveModuleState[4];  // normalize 後
     private double normalizeScale = 1.0;
+    private double driveScale = 1.0;      // 四輪平均 |cos(輪向誤差)|（對應 SwerveSubsystem.lastDriveScale）
     private double compVolts = DriveConstants.kNominalVoltageVolts;           // 補償用電壓 (V)
     private double achievableMps = DriveConstants.kMaxAchievableSpeedMps;     // normalize 用的可達速度
     private ChassisSpeeds actualRobotSpeeds = new ChassisSpeeds();
@@ -863,6 +864,7 @@ public class SwerveDesktopSim {
         }
         robotSpeeds = new ChassisSpeeds();
         normalizeScale = 1.0;
+        driveScale = 1.0;
         driveVx = driveVy = driveOmega = 0.0;
         cmdVx = cmdVy = cmdOmega = 0.0;
         driveDtSec = 0.0;
@@ -1047,10 +1049,24 @@ public class SwerveDesktopSim {
         }
         normalizeScale = maxBefore > 1e-9 ? maxAfter / maxBefore : 1.0;
 
-        // 10-4 每顆模組 setDesiredState(state, 補償電壓)（讀角度用「假編碼器」，含故障）
+        // 10-4 每顆模組先讀角度（對應 periodic() 的 update()，讀角度用「假編碼器」，含故障）
         for (int i = 0; i < 4; i++) {
             modules[i].measuredRad = modules[i].readEncoder(random);
-            modules[i].setDesiredState(states[i], compVolts);
+        }
+
+        // 10-5 四輪平均 |cos(輪向誤差)|（對應 SwerveSubsystem.computeAverageAlignmentCos）
+        double sum = 0.0;
+        int count = 0;
+        for (int i = 0; i < 4; i++) {
+            if (Math.abs(states[i].speedMetersPerSecond) < ModuleConstants.kMinDriveSpeedMps) continue;
+            sum += Math.abs(Math.cos(angleWrap(states[i].angle.getRadians() - modules[i].measuredRad)));
+            count++;
+        }
+        driveScale = count == 0 ? 1.0 : sum / count;
+
+        // 10-6 每顆模組 setDesiredState(state, 補償電壓, 平均 cos)
+        for (int i = 0; i < 4; i++) {
+            modules[i].setDesiredState(states[i], compVolts, driveScale);
         }
     }
 
@@ -1240,7 +1256,8 @@ public class SwerveDesktopSim {
         kv(sb, "romega", robotSpeeds.omegaRadiansPerSecond);
         kv(sb, "compVolts", compVolts);
         kv(sb, "achievable", achievableMps);
-        kvLast(sb, "normScale", normalizeScale);
+        kv(sb, "normScale", normalizeScale);
+        kvLast(sb, "driveScale", driveScale);
         sb.append("},\"robot\":{");
         kv(sb, "x", poseX); kv(sb, "y", poseY);
         kv(sb, "headingDeg", Math.toDegrees(trueHeadingRad));
@@ -1659,7 +1676,7 @@ public class SwerveDesktopSim {
         double wheelSpeedMps = 0.0;     // 輪子實際線速度 (m/s)
         double servoOmegaRadPerSec = 0.0;    // 伺服實際角速度 (rad/s，含方向反 / 靜摩擦 / 倍率)
         double cmdServoOmegaRadPerSec = 0.0; // 程式以為的伺服角速度 = 轉向功率 × 最高轉速 (rad/s)
-        double targetMps = 0.0;         // 驅動目標輪速 (m/s，optimize 後、× cos 前；停止 = 0)
+        double targetMps = 0.0;         // 驅動目標輪速 (m/s，optimize 後、× 平均 cos 前；停止 = 0)
 
         // 16-3 對應 SwerveModule 的硬體快取
         double lastDrivePower = 0.0;
@@ -1670,7 +1687,7 @@ public class SwerveDesktopSim {
         double optAngleRad = 0.0;
         double optPower = 0.0;
         double cosFactor = 1.0;
-        double preClampPower = 0.0;     // × cos 之後、clamp 之前的驅動功率（檢查 ≤ 1 用）
+        double preClampPower = 0.0;     // × 平均 cos 之後、clamp 之前的驅動功率（檢查 ≤ 1 用）
 
         // * 假的零點電壓位置：輪子朝前時編碼器的原始角度，每顆不同（像實車一樣不會剛好在 0°）
         private static final double[] kBaseOffsetsDeg = {37, 143, 251, 312};
@@ -1728,10 +1745,10 @@ public class SwerveDesktopSim {
             wheelSpeedMps = Math.signum(power12) * magnitudeMps * fault.driveScale;
         }
 
-        /** 對應 SwerveModule.setDesiredState(state, batteryVolts) */
-        void setDesiredState(SwerveModuleState state, double batteryVolts) {
+        /** 對應 SwerveModule.setDesiredState(state, batteryVolts, driveScale) */
+        void setDesiredState(SwerveModuleState state, double batteryVolts, double driveScale) {
             // 16-11 速度太小就停止
-            if (Math.abs(state.speedMetersPerSecond) < 0.001) {
+            if (Math.abs(state.speedMetersPerSecond) < ModuleConstants.kMinDriveSpeedMps) {
                 active = false;
                 cosFactor = 0;
                 preClampPower = 0;
@@ -1746,13 +1763,16 @@ public class SwerveDesktopSim {
                     ? batteryVolts : DriveConstants.kNominalVoltageVolts;
             double power12 = kDriveFeedforward.calculate(state.speedMetersPerSecond);
             double power = power12 * (DriveConstants.kNominalVoltageVolts / volts);
-            applyState(power, state.angle.getRadians());
+
+            // 16-12-1 乘上四輪共用的降速倍率（夾在 0 ~ 1，NaN 當成 1）
+            cosFactor = Double.isNaN(driveScale) ? 1.0 : clamp(driveScale, 0.0, 1.0);
+            applyState(power * cosFactor, state.angle.getRadians());
             // * optimize 只會翻正負號：功率被翻了，目標輪速也跟著翻
             targetMps = (Math.signum(optPower) == Math.signum(power))
                     ? state.speedMetersPerSecond : -state.speedMetersPerSecond;
         }
 
-        /** 對應 SwerveModule.applyState（cosScaling = true、ignoreAngle = false） */
+        /** 對應 SwerveModule.applyState（ignoreAngle = false；平均 cos 已乘進 power） */
         void applyState(double power, double angleRad) {
             double current = measuredRad;
             SwerveModuleState state = SwerveModuleState.optimize(
@@ -1761,9 +1781,6 @@ public class SwerveDesktopSim {
             optPower = state.speedMetersPerSecond;
 
             double drivePower = state.speedMetersPerSecond;
-            double angleError = angleWrap(state.angle.getRadians() - current);
-            cosFactor = Math.cos(angleError);
-            drivePower *= cosFactor;
             preClampPower = drivePower;
             setDrivePower(clamp(drivePower, -1.0, 1.0));
 

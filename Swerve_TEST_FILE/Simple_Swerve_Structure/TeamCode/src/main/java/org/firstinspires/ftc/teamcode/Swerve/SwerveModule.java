@@ -31,8 +31,9 @@ import java.util.Map;
  *   轉向 PID、模組狀態、角度工具改用 SolversLib：
  *     PIDController / SwerveModuleState / Rotation2d / MathUtils
  *   參考 SolversLib CoaxialSwerveModule / MotorEx / CRServoEx 加入：
- *     - 驅動功率 × cos(角度誤差)：輪子還沒轉到位時自動降速，減少打滑
- *       （只用在 setDesiredState；Pedro 的 setDesiredPower 交給 Pedro 自己的 cos 降速）
+ *     - 輪子還沒轉到位時降速：統一用「四輪平均 |cos(角度誤差)|」，四輪同一個倍率
+ *       （TeleOp：SwerveSubsystem 算好傳進 setDesiredState；Pedro：Swerve.applyDrive() 自己算）
+ *       模組本身不再各自乘 cos，用 getAlignmentCos() 提供單輪的 |cos| 給外面平均
  *     - 硬體快取：功率變化太小就不寫入硬體，減少 loop 時間
  *   速度 → 功率（setDesiredState，見 9-2）：
  *     12 V 下的功率 = SimpleMotorFeedforward(kS, kV).calculate(v)
@@ -405,9 +406,14 @@ public class SwerveModule {
     // 9. 控制輸出
     // =====================================================================
 
-    /** 設定模組目標：速度 (m/s) + 角度，電池電壓當成標稱電壓（不補償） */
+    /** 設定模組目標：速度 (m/s) + 角度，電池電壓當成標稱電壓（不補償），不降速 */
     public void setDesiredState(SwerveModuleState state) {
-        setDesiredState(state, DriveConstants.kNominalVoltageVolts);
+        setDesiredState(state, DriveConstants.kNominalVoltageVolts, 1.0);
+    }
+
+    /** 設定模組目標：速度 (m/s) + 角度 + 補償電壓，不降速（倍率 1） */
+    public void setDesiredState(SwerveModuleState state, double batteryVolts) {
+        setDesiredState(state, batteryVolts, 1.0);
     }
 
     /**
@@ -415,10 +421,11 @@ public class SwerveModule {
      *
      * @param state        目標速度 (m/s) + 輪向
      * @param batteryVolts 單位 V：補償用的電池電壓（SwerveSubsystem 關閉補償時會傳標稱電壓）
+     * @param driveScale   驅動功率倍率 0 ~ 1：四輪平均 |cos(角度誤差)|（SwerveSubsystem 算好傳入）
      */
-    public void setDesiredState(SwerveModuleState state, double batteryVolts) {
+    public void setDesiredState(SwerveModuleState state, double batteryVolts, double driveScale) {
         // 9-1 速度太小就停止，避免輪子亂轉
-        if (Math.abs(state.speedMetersPerSecond) < 0.001) {
+        if (Math.abs(state.speedMetersPerSecond) < ModuleConstants.kMinDriveSpeedMps) {
             stop();
             return;
         }
@@ -431,7 +438,10 @@ public class SwerveModule {
                 ? batteryVolts : DriveConstants.kNominalVoltageVolts;
         double power12 = kDriveFeedforward.calculate(state.speedMetersPerSecond);
         double power = power12 * (DriveConstants.kNominalVoltageVolts / volts);
-        applyState(power, state.angle.getRadians(), false, true);
+
+        // 9-2-1 乘上四輪共用的降速倍率（夾在 0 ~ 1，NaN 當成 1 不降速）
+        double scale = Double.isNaN(driveScale) ? 1.0 : clamp(driveScale, 0.0, 1.0);
+        applyState(power * scale, state.angle.getRadians(), false);
     }
 
     /**
@@ -443,7 +453,7 @@ public class SwerveModule {
      */
     public void setDesiredPower(double angleRad, double power, boolean ignoreAngle) {
         // * Pedro 的 Swerve.applyDrive() 已經乘上四輪平均 |cos(角度誤差)|，這裡不再乘一次
-        applyState(power, angleRad, ignoreAngle, false);
+        applyState(power, angleRad, ignoreAngle);
     }
 
     /**
@@ -527,11 +537,10 @@ public class SwerveModule {
     }
 
     /**
-     * 共用輸出流程：最佳化 →（可選）驅動功率 × cos(角度誤差) → 轉向 PIDF
-     *
-     * @param cosScaling true = 自己乘 cos 降速（TeleOp）；false = 外部已處理（Pedro）
+     * 共用輸出流程：最佳化 → 驅動功率 → 轉向 PIDF
+     * * 降速（四輪平均 |cos|）由呼叫端先乘進 power，這裡不再處理
      */
-    private void applyState(double power, double angleRad, boolean ignoreAngle, boolean cosScaling) {
+    private void applyState(double power, double angleRad, boolean ignoreAngle) {
         // 9-3-0 編碼器 FAULT：角度不可信，驅動與轉向都不出力（避免輪子歪著拖車）
         if (!isEncoderHealthy()) {
             stop();
@@ -546,15 +555,11 @@ public class SwerveModule {
                 new SwerveModuleState(power, new Rotation2d(angleRad)), new Rotation2d(current));
         lastState = state;
 
-        // 9-4 驅動馬達輸出：功率 × cos(角度誤差)（參考 CoaxialSwerveModule）
-        //   最佳化後誤差一定在 ±90° 內，cos ≥ 0：
-        //   輪子對準時 cos = 1 全速；差 90° 時 cos = 0 不推，避免輪子歪著出力
-        double drivePower = state.speedMetersPerSecond;
-        if (cosScaling) {
-            double angleError = angleWrap(state.angle.getRadians() - current);
-            drivePower *= Math.cos(angleError);
-        }
-        setDrivePower(clamp(drivePower, -1.0, 1.0));
+        // 9-4 驅動馬達輸出（optimize 只會翻正負號）
+        // [前版] 每輪自己 × cos(角度誤差)，已改成四輪平均 |cos|，由呼叫端乘好
+        // double angleError = angleWrap(state.angle.getRadians() - current);
+        // drivePower *= Math.cos(angleError);
+        setDrivePower(clamp(state.speedMetersPerSecond, -1.0, 1.0));
 
         // 9-5 轉向伺服輸出
         if (ignoreAngle) {
@@ -589,6 +594,16 @@ public class SwerveModule {
         map.put("drivePower", lastDrivePower);
         map.put("turnPower", lastTurnPower);
         return map;
+    }
+
+    /**
+     * 對準程度 |cos(目標輪向 − 目前輪向)|，範圍 0 ~ 1（SwerveSubsystem 算四輪平均用）
+     * * 取絕對值後跟 optimize 無關：差 θ 或差 θ ± 180° 的結果相同
+     *
+     * @param targetRad 目標輪向 (rad，0 = 正前方，逆時針為正)
+     */
+    public double getAlignmentCos(double targetRad) {
+        return Math.abs(Math.cos(angleWrap(targetRad - getTurningPosition())));
     }
 
     /**

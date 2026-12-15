@@ -13,6 +13,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.command.SubsystemBase;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
@@ -48,8 +49,9 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  *   補償電壓 = voltageCompensation ? 電池電壓 : 標稱電壓
  *   voltageCompensation 預設 kAutoVoltageCompensation；TeleOp 用 setVoltageCompensation() 改成 kTeleOpVoltageCompensation
  *   可達速度 = (補償電壓 / 標稱電壓 − kS) / kV（至少 kMinAchievableSpeedMps）
- *   normalizeWheelSpeeds(可達速度) → 各模組 setDesiredState(state, 補償電壓)
- *   模組內：功率 = 前饋(v) × 標稱電壓 / 補償電壓（只補償驅動馬達，見 SwerveModule 9-2）
+ *   normalizeWheelSpeeds(可達速度) → 四輪平均 |cos(輪向誤差)| → 各模組 setDesiredState(state, 補償電壓, 平均 cos)
+ *   模組內：功率 = 前饋(v) × 標稱電壓 / 補償電壓 × 平均 cos（只補償驅動馬達，見 SwerveModule 9-2）
+ *   * 平均 cos 跟 Pedro Swerve.applyDrive() 同一種做法：四輪同一個倍率，功率比例不變
  *
  * 駕駛視角（TeleOpStartConstants.kDriverForwardHeadingDeg）：
  *   resetDriverForward() 把朝向設成這個角度，代表「車頭現在朝駕駛手的前方」
@@ -67,7 +69,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
  *   6. 里程計（含 Pinpoint 狀態）
  *   7. 控制輸出（含電壓 / 可達速度）
  *   8. Telemetry 顯示
- *   9. 內部計算（陀螺儀、電池電壓）
+ *   9. 內部計算（陀螺儀、電池電壓、四輪平均 cos）
  *  10. GyroType（陀螺儀種類）、OdometrySource（位置來源）
  */
 public class SwerveSubsystem extends SubsystemBase {
@@ -106,6 +108,9 @@ public class SwerveSubsystem extends SubsystemBase {
     private double batteryVolts = DriveConstants.kNominalVoltageVolts;  // 單位 V：最近一次讀到的有效電池電壓
     // * 預設用 Auto 的設定：Auto / 調參 OpMode 不用額外呼叫，只有 TeleOp 要改
     private boolean voltageCompensation = DriveConstants.kAutoVoltageCompensation;
+
+    // 3-1-1 最近一次 setModuleStates() 用的四輪平均 |cos|（telemetry / 除錯用）
+    private double lastDriveScale = 1.0;
 
     // 3-2 Pinpoint 狀態（periodic() 6-6 讀到的那一筆；不是 Pinpoint 時為 null）
     private GoBildaPinpointDriver.DeviceStatus pinpointStatus = null;
@@ -398,9 +403,18 @@ public class SwerveSubsystem extends SubsystemBase {
         double compVolts = getCompensationVolts();
         double achievableMps = computeAchievableSpeedMps(compVolts);
         SwerveDriveKinematics.normalizeWheelSpeeds(desiredStates, achievableMps);
+
+        // 7-5 四輪平均 |cos(輪向誤差)|，四顆用同一個倍率降速（跟 Pedro 相同）
+        // * 角度用這一圈 periodic() 讀到的快取，不會落後一圈
+        lastDriveScale = computeAverageAlignmentCos(desiredStates);
         for (int i = 0; i < 4; i++) {
-            modules[i].setDesiredState(desiredStates[i], compVolts);
+            modules[i].setDesiredState(desiredStates[i], compVolts, lastDriveScale);
         }
+    }
+
+    /** 最近一次 setModuleStates() 的四輪平均 |cos|（0 ~ 1，1 = 四輪都對準） */
+    public double getDriveScale() {
+        return lastDriveScale;
     }
 
     /** 最近一次讀到的有效電池電壓 (V)，不論有沒有開補償 */
@@ -572,6 +586,25 @@ public class SwerveSubsystem extends SubsystemBase {
         double volts = voltageSensor.getVoltage();
         if (!isFinite(volts) || volts <= 0.0) return;
         batteryVolts = volts;
+    }
+
+    /**
+     * 四輪平均 |cos(目標輪向 − 目前輪向)|，範圍 0 ~ 1
+     * * 只算會出力的模組（速度 ≥ ModuleConstants.kMinDriveSpeedMps）；停止的模組目標角度沒有意義，不列入
+     * * 全部都停止時回傳 1（反正不會出力）
+     */
+    private double computeAverageAlignmentCos(SwerveModuleState[] states) {
+        // 9-8-1 加總會出力的模組
+        double sum = 0.0;
+        int count = 0;
+        for (int i = 0; i < 4; i++) {
+            if (Math.abs(states[i].speedMetersPerSecond) < ModuleConstants.kMinDriveSpeedMps) continue;
+            sum += modules[i].getAlignmentCos(states[i].angle.getRadians());
+            count++;
+        }
+
+        // 9-8-2 平均
+        return count == 0 ? 1.0 : sum / count;
     }
 
     /** 補償用電壓 (V)：開補償 = 電池電壓；關補償 = 標稱電壓（等於不補償） */

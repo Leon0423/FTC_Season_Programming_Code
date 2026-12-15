@@ -35,6 +35,8 @@ public class Constants {
         public static final double kWheelDiameterMeters = 0.050;          // 單位 m
         public static final double kDriveGearRatio = 1.0 / 7.5;           // 輪子轉數 / 馬達轉數
         // ! 驅動馬達沒有裝 encoder，輪徑與齒輪比只用來算理論最高速度（DriveConstants）
+        // * 目標輪速低於這個值就停止（鎖死，不調）；SwerveSubsystem 算平均 cos 時也用它判斷哪幾顆會出力
+        public static final double kMinDriveSpeedMps = 0.001;              // 單位 m/s
 
         // 1-2 轉向（PIDF 每顆 pod 各一組，見 DriveConstants 2-8）
         public static final double kTurningDeadbandRad = Math.toRadians(1.0); // 單位 rad（= 1°）
