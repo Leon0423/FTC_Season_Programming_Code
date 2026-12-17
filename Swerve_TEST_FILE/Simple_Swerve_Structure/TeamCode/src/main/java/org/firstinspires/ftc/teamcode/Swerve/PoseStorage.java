@@ -3,27 +3,28 @@ package org.firstinspires.ftc.teamcode.Swerve;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 
 /**
- * Auto → TeleOp 位置交接（計畫 1-6）
+ * Auto → TeleOp 位置交接
  *
- *   Auto 每圈呼叫 save() 把目前位置存起來；
- *   TeleOp 建立 SwerveSubsystem 時呼叫 consume()，存值沒過期就從那個位置開始。
+ *   - Auto 每圈呼叫 save() 把目前位置存起來
+ *   - TeleOp 建立 SwerveSubsystem 時呼叫 consume()，存值沒過期就從那個位置開始
  *
- * * static 欄位在 Robot Controller App 沒重開前都會保留，換 OpMode 也不會清掉
+ * static 欄位在 Robot Controller App 沒重開前都會保留，換 OpMode 也不會清掉
  * ! 重開 App / Control Hub 斷電後就沒有存值，TeleOp 會退回 TeleOpStartConstants
  * ! 存的是 SwerveSubsystem.getPose() 那一套：方向跟 Pedro 場地座標相同，但單位是 m / rad
  * ! Pedro 本身用 in / rad，從 Pedro Follower 存值時 x、y 要先換成公尺
  *
  * 檔案分區：
  *   1. 欄位：存值
- *   2. 建構子（不允許建立）
- *   3. 存取方法（save / consume / clear）
+ *   2. 建構子
+ *   3. 存取方法
  */
 public final class PoseStorage {
 
     // =====================================================================
-    // 1. 欄位：存值（Auto 與 TeleOp 可能在不同執行緒，存取一律經過 synchronized 方法）
+    // 1. 欄位：存值
     // =====================================================================
 
+    // ! Auto 與 TeleOp 可能在不同執行緒，存取一律經過 synchronized 方法
     private static Pose2d lastPose = null;      // 單位 m / rad：最後一次存的位置，null = 沒有存值
     private static long savedAtMillis = 0L;     // 單位 ms：存值的時間（System.currentTimeMillis()）
 

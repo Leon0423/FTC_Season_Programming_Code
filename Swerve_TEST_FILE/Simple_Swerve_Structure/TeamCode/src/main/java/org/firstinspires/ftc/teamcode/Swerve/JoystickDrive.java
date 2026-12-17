@@ -9,28 +9,28 @@ import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
 /**
  * 搖桿駕駛：搖桿 → 底盤速度（不依賴 FTC SDK）
  *
- *   Swerve_TeleOp、PidfLiveTuner（實車）和 DesktopSim 共用同一份，模擬結果就是實車的計算。
+ * 誰在用（同一份計算，模擬結果就是實車結果）：
+ *   - Swerve_TeleOp、PidfLiveTuner（實車）：update() 自己量 dt，
+ *     再由呼叫端寫 swerve.drive(vxMps, vyMps, omegaRadPerSec, fieldRelative, getControlDtSec())
+ *   - DesktopSim：calculate()，dt 由模擬器傳入
  *   ! 不可引用 SwerveModule / SwerveSubsystem（依賴 android），DesktopSim 會編譯不過，
- *   ! 所以最後一步 swerve.drive(...) 由呼叫端寫（實車兩行，見 Swerve_TeleOp 2-2）
+ *   ! 所以 swerve.drive(...) 留在呼叫端（見 Swerve_TeleOp 2-3）
  *
- *   實車每圈：update()（自己量 dt）→ swerve.drive(vxMps, vyMps, omegaRadPerSec, fieldRelative, getControlDtSec())
- *   DesktopSim：calculate()（模擬時間的 dt 由模擬器傳入）
+ * 每圈流程（calculate）：
+ *   死區 → 平移只限起步加速 → × 最高速度 × dpad 百分比 → heading hold → field-centric 轉駕駛視角
  *
- *   每圈流程（calculate）：
- *     死區 → 平移向量長度限制在 1 → 平移只限起步加速 → × 最高速度 × dpad 百分比
- *     → heading hold（放開旋轉搖桿後鎖住車頭方向）→ field-centric 時轉 +駕駛視角
- *
- *   平移加速度限制（只限「加速」，煞車與換方向立刻生效）：
- *     - 方向：每圈直接用搖桿的方向（即刻轉彎）
- *     - 長度變小（放開、收油）→ 立刻變成搖桿值（即刻停車）
- *     - 長度變大 → 從「目前速度在新方向上的分量」開始，每秒最多加 kTeleDriveMaxAccelerationUnitsPerSecond
- *       · 反向 / 轉 90°：分量 = 0，先停再從 0 加速，不會帶著舊速度側滑
- *   旋轉不限制：搖桿推多少就轉多快
+ * 平移加速度限制（只限「加速」，煞車與換方向立刻生效）：
+ *   - 向量長度先限制在 1（手把斜推會超過 1）
+ *   - 方向：每圈直接用搖桿的方向（即刻轉彎）
+ *   - 長度變小（放開、收油）：立刻變成搖桿值（即刻停車）
+ *   - 長度變大：從「目前速度在新方向上的分量」開始，每秒最多加 kTeleDriveMaxAccelerationUnitsPerSecond
+ *     反向 / 轉 90° 時分量 = 0，先停再從 0 加速，不會帶著舊速度側滑
+ *   - 旋轉不限制：搖桿推多少就轉多快
  *
  * 檔案分區：
  *   1. 欄位
- *   2. 每圈計算（update / calculate / reset）
- *   3. 速度百分比（dpad）
+ *   2. 每圈計算
+ *   3. 速度百分比（dpad 調速）
  *   4. Heading hold
  *   5. 內部計算
  */
@@ -56,7 +56,7 @@ public final class JoystickDrive {
     private double turnSpeedPercent = OIConstants.kTurnSpeedStartPercent;
 
     // 1-5 Heading hold 狀態
-    // * 只有 kP 可在執行中調（PidfLiveTuner）；最大角速度、容許誤差、延遲鎖死在 OIConstants
+    // 只有 kP 可在執行中調（PidfLiveTuner）；最大角速度、容許誤差、延遲鎖死在 OIConstants
     public double headingHoldKp = OIConstants.kHeadingHoldP;   // 單位 (rad/s) / rad
     private boolean headingHoldEnabled = OIConstants.kHeadingHoldEnabledDefault;
     private boolean holdingHeading = false;    // true = 正在鎖方向
@@ -77,7 +77,7 @@ public final class JoystickDrive {
      * ! 一般 OpMode 要先呼叫 swerve.periodic()，headingRad 才是這一圈的值
      */
     public void update(double xIn, double yIn, double turnIn, boolean fieldRelative, double headingRad) {
-        // 2-0 這一圈的時間（上一次 update / reset → 這一次）
+        // 2-1 這一圈的時間（上一次 update / reset → 這一次）
         long now = System.nanoTime();
         lastDtSec = (now - lastLoopNanos) / 1e9;
         lastLoopNanos = now;
@@ -86,7 +86,7 @@ public final class JoystickDrive {
 
     /**
      * 給 swerve.drive() 邊轉邊走補償用的 dt (s)
-     * * 跟 Auto 一樣 clamp 到 kMaxControlDtSec，避免第一圈或卡頓的一圈補償過頭
+     * 跟 Auto 一樣 clamp 到 kMaxControlDtSec，避免第一圈或卡頓的一圈補償過頭
      * ! 只補償 loop 的延遲，補不到 CRServo 轉向的延遲，所以邊轉邊走仍可能微偏
      */
     public double getControlDtSec() {
@@ -106,29 +106,29 @@ public final class JoystickDrive {
      * @param turnIn        逆時針旋轉輸入 (-1 ~ 1)
      * @param fieldRelative true = 以場地為準（field-centric）
      * @param headingRad    目前車頭朝向 (rad)，heading hold 用
-     * @param dtSec         單位 s：距離上一圈的時間（未 clamp）
+     * @param dtSec         距離上一圈的時間 (s)，未 clamp
      */
     public void calculate(double xIn, double yIn, double turnIn, boolean fieldRelative,
                           double headingRad, double dtSec) {
-        // 2-1 死區
+        // 2-2 死區
         deadbandX = applyDeadband(xIn);
         deadbandY = applyDeadband(yIn);
         deadbandTurn = applyDeadband(turnIn);
 
-        // 2-2 平移只限起步加速（向量長度先限制在 1：手把斜推會超過 1，低速檔斜走會比直走快）
+        // 2-3 平移只限起步加速（向量長度先限制在 1：手把斜推會超過 1，低速檔斜走會比直走快）
         limitTranslation(deadbandX, deadbandY, dtSec);
 
-        // 2-3 × 最高速度 × 速度百分比（百分比乘在限制器之後：dpad 調速立刻生效）
+        // 2-4 × 最高速度 × 速度百分比（百分比乘在限制器之後：dpad 調速立刻生效）
         double driveScale = driveSpeedPercent / 100.0;
         double vx = limitedX * DriveConstants.kPhysicalMaxSpeedMetersPerSecond * driveScale;
         double vy = limitedY * DriveConstants.kPhysicalMaxSpeedMetersPerSecond * driveScale;
         double omega = deadbandTurn * DriveConstants.kPhysicalMaxAngularSpeedRadiansPerSecond
                 * (turnSpeedPercent / 100.0);
 
-        // 2-4 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向
+        // 2-5 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向
         omegaRadPerSec = applyHeadingHold(omega, deadbandTurn == 0.0, headingRad, dtSec);
 
-        // 2-5 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標（robot-centric 不轉）
+        // 2-6 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標（robot-centric 不轉）
         // * 例：駕駛視角 90° 時，搖桿往前 (1, 0) → 場地 +y (0, 1)
         if (fieldRelative) {
             vxMps = vx * kDriverForwardCos - vy * kDriverForwardSin;
@@ -161,10 +161,12 @@ public final class JoystickDrive {
         turnSpeedPercent = clampSpeedPercent(turnSpeedPercent + deltaPercent);
     }
 
+    /** 目前平移速度百分比 */
     public double getDriveSpeedPercent() {
         return driveSpeedPercent;
     }
 
+    /** 目前旋轉速度百分比 */
     public double getTurnSpeedPercent() {
         return turnSpeedPercent;
     }
@@ -190,7 +192,7 @@ public final class JoystickDrive {
     }
 
     /**
-     * 立刻鎖住指定方向（跳過放開搖桿後的等待），PidfLiveTuner 的「目標步階」測試用
+     * 立刻鎖住指定方向，跳過放開搖桿後的等待（PidfLiveTuner 的目標步階測試用）
      * ! 旋轉搖桿要在死區內，否則下一圈會把鎖定取消
      */
     public void holdHeadingAt(double targetRad) {
@@ -199,6 +201,7 @@ public final class JoystickDrive {
         holdTargetRad = MathUtils.normalizeRadians(targetRad, false);
     }
 
+    /** true = heading hold 已開啟（可能還在等待，見 isHoldingHeading） */
     public boolean isHeadingHoldEnabled() {
         return headingHoldEnabled;
     }
@@ -217,7 +220,7 @@ public final class JoystickDrive {
     // 5. 內部計算
     // =====================================================================
 
-    /** 平移加速度限制：減速 / 換方向立刻到位，加速每圈最多 rate × dt */
+    /** 平移加速度限制：減速 / 換方向立刻到位，加速每圈最多 kTeleDriveMaxAccelerationUnitsPerSecond × dt */
     private void limitTranslation(double targetX, double targetY, double dtSec) {
         // 5-1 放開搖桿 → 立刻歸零
         double hypot = Math.hypot(targetX, targetY);
@@ -239,10 +242,12 @@ public final class JoystickDrive {
     }
 
     /**
-     * 依搖桿狀態決定旋轉速度
+     * Heading hold：依搖桿狀態決定旋轉速度
      *
      * @param omegaRadPerSec    搖桿算出來的旋轉速度 (rad/s)
-     * @param turnStickReleased 旋轉搖桿是否在死區內
+     * @param turnStickReleased true = 旋轉搖桿在死區內
+     * @param headingRad        目前車頭朝向 (rad)
+     * @param dtSec             這一圈的時間 (s)
      * @return 送給底盤的旋轉速度 (rad/s)
      */
     private double applyHeadingHold(double omegaRadPerSec, boolean turnStickReleased,

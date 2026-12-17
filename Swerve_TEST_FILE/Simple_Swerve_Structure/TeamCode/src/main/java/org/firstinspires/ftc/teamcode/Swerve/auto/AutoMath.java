@@ -5,8 +5,8 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 /**
  * 自寫 Auto 共用的小工具（純計算）
  *
- *   - 不用 SwerveModule.angleWrap()：SwerveModule 會 import 硬體類別，
- *   - DesktopSim 用純 javac 編譯時不想把硬體類別一起拉進來。
+ * 不用 SwerveModule.angleWrap()：SwerveModule 會 import 硬體類別，
+ * DesktopSim 用純 javac 編譯時不想把硬體類別一起拉進來
  *
  * 檔案分區：
  *   1. 建構子（不可建立實例）
@@ -47,7 +47,7 @@ public final class AutoMath {
 
     /**
      * 控制迴圈的 dt 限制在 [0, kMaxControlDtSec]
-     * 注意：NaN / 負值當成 0，避免 profile 或 settle 計時倒退
+     * ! NaN / 負值當成 0，避免 profile 或 settle 計時倒退
      */
     public static double clampDtSec(double dtSec) {
         if (!(dtSec > 0.0)) {

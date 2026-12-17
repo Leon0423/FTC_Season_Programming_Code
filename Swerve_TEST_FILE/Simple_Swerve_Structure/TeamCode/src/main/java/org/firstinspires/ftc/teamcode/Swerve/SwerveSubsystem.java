@@ -20,27 +20,27 @@ import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinemat
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveModuleState;
 
 /**
- * FTC 版 Swerve 底盤
+ * Swerve 底盤
  *
- *   四顆 SwerveModule + SolversLib SwerveDriveKinematics（運動學）
- *   + Pinpoint（位置 + 朝向；驅動馬達沒有 encoder，位置只來自 Pinpoint）
- *   繼承 SolversLib 的 SubsystemBase：一般 LinearOpMode 每個 loop 要自己呼叫 periodic()
+ * 組成：
+ *   - 四顆 SwerveModule + SwerveDriveKinematics（運動學）
+ *   - Pinpoint：位置 + 朝向（驅動馬達沒有 encoder，位置只來自 Pinpoint）
+ *   - 繼承 SubsystemBase：一般 LinearOpMode 每個 loop 要自己呼叫 periodic()
  *
- * 起始位置（建構子 3-4，不呼叫 resetPosAndIMU 歸零）：
+ * 起始位置（建構子 2-5，不呼叫 resetPosAndIMU 歸零）：
  *   - PoseStorage 有 Auto 存的位置且沒過期 → 從 Auto 結束的位置開始
  *   - 否則 → TeleOpStartConstants
  *
  * 輸出流程（setModuleStates）：
- *   補償電壓 = voltageCompensation ? 電池電壓 : 標稱電壓（TeleOp 關、Auto 開）
- *   可達速度 = (補償電壓 / 標稱電壓 − kS) / kV（至少 kMinAchievableSpeedMps）
- *   normalizeWheelSpeeds(可達速度) → 四輪平均 |cos(輪向誤差)| → 各模組 setDesiredState
- *   模組內：功率 = 前饋(v) × 標稱電壓 / 補償電壓 × 平均 cos
- *   * 平均 cos 跟 Pedro Swerve.applyDrive() 同一種做法：四輪同一個倍率，功率比例不變
+ *   1. 補償電壓 = 有開補償 ? 電池電壓 : 標稱電壓（TeleOp 關、Auto 開）
+ *   2. 可達速度 = (補償電壓 / 標稱電壓 − kS) / kV，用它正規化四輪速度
+ *   3. 四輪平均 |cos(輪向誤差)| 當共用降速倍率（跟 Pedro Swerve.applyDrive() 相同）
+ *   4. 模組內：功率 = 前饋(v) × 標稱電壓 / 補償電壓 × 平均 cos
  *
  * 檔案分區：
  *   1. 欄位
  *   2. 建構子
- *   3. 朝向 / 位置
+ *   3. 感測器讀取與位置
  *   4. 控制輸出
  *   5. Telemetry
  *   6. 內部計算
@@ -51,23 +51,22 @@ public class SwerveSubsystem extends SubsystemBase {
     // 1. 欄位
     // =====================================================================
 
-    // 1-1 模組（順序：FL, FR, BL, BR，跟 kDriveKinematics 一致）
+    // 1-1 模組（順序 FL, FR, BL, BR，跟 kDriveKinematics 一致）
     private final SwerveModule[] modules = new SwerveModule[4];
 
-    // 1-2 Pinpoint、電池電壓
+    // 1-2 感測器
     private final GoBildaPinpointDriver pinpoint;
     private final VoltageSensor voltageSensor;
 
-    // 1-3 這個 loop 讀到的狀態（periodic() 更新）
-    private double heading = 0.0;      // 朝向 (rad, -π ~ π)
-    private double poseX = 0.0;        // 場地座標 x (m)
-    private double poseY = 0.0;        // 場地座標 y (m)
-    private double batteryVolts;       // 單位 V
+    // 1-3 這個 loop 讀到的值（periodic() 更新）
+    private double heading = 0.0;    // 單位 rad，範圍 -π ~ π
+    private double poseX = 0.0;      // 單位 m，場地座標 x
+    private double poseY = 0.0;      // 單位 m，場地座標 y
+    private double batteryVolts;     // 單位 V
 
-    // 1-4 電壓補償（預設 Auto 的設定；TeleOp 用 setVoltageCompensation() 改）
-    private boolean voltageCompensation = DriveConstants.kAutoVoltageCompensation;
-
-    private boolean startPoseFromAuto; // true = 建構子用了 PoseStorage（Auto 結束的位置）
+    // 1-4 設定與狀態
+    private boolean voltageCompensation = DriveConstants.kAutoVoltageCompensation;   // TeleOp 用 setVoltageCompensation() 改
+    private boolean startPoseFromAuto;   // true = 建構子用了 PoseStorage（Auto 結束的位置）
 
     // =====================================================================
     // 2. 建構子
@@ -104,7 +103,7 @@ public class SwerveSubsystem extends SubsystemBase {
         if (startPoseFromAuto) {
             resetOdometry(autoEndPose);
         } else {
-            // * in / deg → m / rad 只在這裡換算一次
+            // in / deg → m / rad 只在這裡換算一次
             resetOdometry(new Pose2d(
                     DistanceUnit.INCH.toMeters(TeleOpStartConstants.kStartXInches),
                     DistanceUnit.INCH.toMeters(TeleOpStartConstants.kStartYInches),
@@ -113,15 +112,13 @@ public class SwerveSubsystem extends SubsystemBase {
     }
 
     // =====================================================================
-    // 3. 朝向 / 位置
+    // 3. 感測器讀取與位置
     // =====================================================================
 
-    /**
-     * 每個 loop 呼叫一次（在 drive 之前）：讀四顆轉向編碼器、Pinpoint、電池電壓
-     */
+    /** 每個 loop 呼叫一次，要在 drive 之前：讀四顆轉向編碼器、Pinpoint、電池電壓 */
     @Override
     public void periodic() {
-        // 3-1 每顆模組讀一次轉向編碼器，後面的控制都用這次的快取
+        // 3-1 每顆模組讀一次轉向編碼器，這個 loop 的控制都用這次的快取
         for (SwerveModule module : modules) {
             module.update();
         }
@@ -132,12 +129,12 @@ public class SwerveSubsystem extends SubsystemBase {
         poseX = pinpoint.getPosX(DistanceUnit.METER);
         poseY = pinpoint.getPosY(DistanceUnit.METER);
 
-        // 3-3 電池電壓只在有開補償時每圈讀（電壓沒有 bulk 快取，每讀一次就是一個 Hub 命令）
-        // * TeleOp 關補償，電壓只在 addTelemetry() 讀
+        // 3-3 電池電壓：只在開補償時每圈讀（電壓沒有 bulk 快取，每讀一次就是一個 Hub 命令）
+        // * TeleOp 關補償，電壓改在 addTelemetry() 讀
         if (voltageCompensation) readBatteryVolts();
     }
 
-    /** 機器人朝向 (rad, -π ~ π，逆時針為正)，為 periodic() 讀到的值 */
+    /** 機器人朝向 (rad, -π ~ π，逆時針為正)：periodic() 讀到的值 */
     public double getHeading() {
         return heading;
     }
@@ -147,7 +144,10 @@ public class SwerveSubsystem extends SubsystemBase {
         return new Pose2d(poseX, poseY, new Rotation2d(heading));
     }
 
-    /** 重設位置與朝向（單位 m / rad），Pinpoint 一起設，不然下一圈會被舊位置蓋掉 */
+    /**
+     * 重設位置與朝向（單位 m / rad）
+     * ! Pinpoint 要一起設，不然下一圈 periodic() 會被舊位置蓋掉
+     */
     public void resetOdometry(Pose2d pose) {
         pinpoint.setPosX(pose.getX(), DistanceUnit.METER);
         pinpoint.setPosY(pose.getY(), DistanceUnit.METER);
@@ -156,20 +156,17 @@ public class SwerveSubsystem extends SubsystemBase {
         poseY = pose.getY();
     }
 
-    /**
-     * 把目前朝向設成駕駛視角 kDriverForwardHeadingRad（TeleOp A 鍵）
-     * 代表「車頭現在朝駕駛手的前方」
-     */
+    /** 把目前朝向設成駕駛視角 kDriverForwardHeadingRad，代表「車頭現在朝駕駛手的前方」（TeleOp A 鍵） */
     public void resetDriverForward() {
         setHeading(TeleOpStartConstants.kDriverForwardHeadingRad);
     }
 
-    /** true = 建構子的起始位置來自 Auto（PoseStorage）；false = TeleOpStartConstants */
+    /** true = 起始位置來自 Auto（PoseStorage）；false = TeleOpStartConstants */
     public boolean wasStartPoseFromAuto() {
         return startPoseFromAuto;
     }
 
-    /** Pinpoint 狀態文字（telemetry 用），例："READY" */
+    /** Pinpoint 狀態文字（telemetry 用），例如 "READY" */
     public String getPinpointStatus() {
         return pinpoint.getDeviceStatus().name();
     }
@@ -185,11 +182,11 @@ public class SwerveSubsystem extends SubsystemBase {
      * @param vyMps          往左速度 (m/s)；fieldRelative 時是場地 +y
      * @param omegaRadPerSec 逆時針角速度 (rad/s)
      * @param fieldRelative  true = 以場地為準（field-centric）
-     * @param dtSec          單位 s：這一圈的時間，用來估計這圈中間的朝向（0 = 不補償）
+     * @param dtSec          這一圈的時間 (s)，用來估計這圈中間的朝向；0 = 不補償
      */
     public void drive(double vxMps, double vyMps, double omegaRadPerSec, boolean fieldRelative, double dtSec) {
         // 4-1 建立底盤速度
-        // * field-centric 用「這圈中間的朝向」heading + ω × dt / 2：邊轉邊走時路線才不會往旋轉方向偏
+        // * field-centric 用「這圈中間的朝向」heading + ω × dt / 2，邊轉邊走時路線才不會往旋轉方向偏
         ChassisSpeeds chassisSpeeds = fieldRelative
                 ? ChassisSpeeds.fromFieldRelativeSpeeds(vxMps, vyMps, omegaRadPerSec,
                         new Rotation2d(heading + omegaRadPerSec * dtSec / 2.0))
@@ -199,14 +196,14 @@ public class SwerveSubsystem extends SubsystemBase {
         setModuleStates(DriveConstants.kDriveKinematics.toSwerveModuleStates(chassisSpeeds));
     }
 
-    /** 設定四顆模組狀態，順序：FL, FR, BL, BR */
+    /** 設定四顆模組狀態（順序 FL, FR, BL, BR） */
     public void setModuleStates(SwerveModuleState[] desiredStates) {
         // 4-3 用「目前電壓下的可達速度」正規化
         // ! 先縮再補償：之後每輪功率一定 ≤ 1，不會單輪被 clamp 讓合力方向歪掉
         double compVolts = voltageCompensation ? batteryVolts : DriveConstants.kNominalVoltageVolts;
         SwerveDriveKinematics.normalizeWheelSpeeds(desiredStates, computeAchievableSpeedMps(compVolts));
 
-        // 4-4 四輪平均 |cos(輪向誤差)|，四顆用同一個倍率降速（跟 Pedro 相同）
+        // 4-4 四輪平均 |cos(輪向誤差)|，四顆用同一個倍率降速
         double voltageScale = DriveConstants.kNominalVoltageVolts / compVolts;
         double driveScale = computeAverageAlignmentCos(desiredStates);
         for (int i = 0; i < 4; i++) {
@@ -214,7 +211,7 @@ public class SwerveSubsystem extends SubsystemBase {
         }
     }
 
-    /** 開 / 關驅動電壓補償（TeleOp 傳 kTeleOpVoltageCompensation；預設為 kAutoVoltageCompensation） */
+    /** 開 / 關驅動電壓補償（預設 kAutoVoltageCompensation；TeleOp 傳 kTeleOpVoltageCompensation） */
     public void setVoltageCompensation(boolean enabled) {
         voltageCompensation = enabled;
     }
@@ -231,10 +228,7 @@ public class SwerveSubsystem extends SubsystemBase {
         }
     }
 
-    /**
-     * 取得單顆模組（順序：0 FL, 1 FR, 2 BL, 3 BR）
-     * * PidfLiveTuner 用：轉向 PIDF 測試跟 heading hold 測試共用同一組模組
-     */
+    /** 取得單顆模組（0 FL、1 FR、2 BL、3 BR）；PidfLiveTuner 用 */
     public SwerveModule getModule(int index) {
         return modules[index];
     }
@@ -243,7 +237,7 @@ public class SwerveSubsystem extends SubsystemBase {
     // 5. Telemetry
     // =====================================================================
 
-    /** 在 OpMode 的 loop 裡呼叫，再 telemetry.update() */
+    /** 在 OpMode 的 loop 裡呼叫，之後再 telemetry.update() */
     public void addTelemetry(Telemetry telemetry) {
         // * 關補償時電壓不在 periodic() 讀，顯示前才讀一次
         if (!voltageCompensation) readBatteryVolts();
@@ -256,7 +250,7 @@ public class SwerveSubsystem extends SubsystemBase {
     // 6. 內部計算
     // =====================================================================
 
-    /** Bulk read 自動快取（Pedro Constants 與測試 OpMode 也用這個） */
+    /** Bulk read 設成自動快取（Pedro Constants 與測試 OpMode 也呼叫這裡） */
     public static void enableBulkRead(HardwareMap hardwareMap) {
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
@@ -280,7 +274,7 @@ public class SwerveSubsystem extends SubsystemBase {
 
     /**
      * 四輪平均 |cos(目標輪向 − 目前輪向)|，範圍 0 ~ 1
-     * * 只算會出力的模組（速度 ≥ kMinDriveSpeedMps）；全部都停止時回傳 1
+     * 只算會出力的模組（速度 ≥ kMinDriveSpeedMps）；全部都停止時回傳 1
      */
     private double computeAverageAlignmentCos(SwerveModuleState[] states) {
         double sum = 0.0;
@@ -294,7 +288,7 @@ public class SwerveSubsystem extends SubsystemBase {
     }
 
     /**
-     * 指定電壓下的可達速度 (m/s)：功率 1.0 時 kS + kV × v = 電壓 / 標稱電壓 → 解 v
+     * 指定電壓下的可達速度 (m/s)：功率 1.0 時 kS + kV × v = 電壓 / 標稱電壓，解出 v
      * ! 電壓極低時可能 ≤ 0，至少當成 kMinAchievableSpeedMps，避免 normalize 除以 0 或負值
      */
     private static double computeAchievableSpeedMps(double compVolts) {

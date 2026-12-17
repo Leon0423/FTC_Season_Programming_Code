@@ -8,24 +8,22 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 
 /**
- * 測試 2：自動設定零點 offset（存進 Control Hub SharedPreferences）
- *        + 驅動馬達方向測試（四顆一起正轉）
+ * 測試 2：自動設定零點 offset + 驅動馬達方向
  *
- *   ! 要先跑完測試 1，把電壓範圍填進 Constants 再跑這個（offset 依賴電壓範圍）。
- *   ! 測馬達方向前先把車架高，輪子離地。
+ * ! 要先跑完測試 1，把電壓範圍填進 Constants 再跑這個（offset 依賴電壓範圍）
+ * ! 測馬達方向前先把車架高，輪子離地
  *
- *   用法：
- *     1. INIT（不用按 START）
- *     2. 四顆輪子都擺正朝前
- *     3. A：存成 offset（SharedPreferences，單位 rad，重開機也在）
- *        X：清除存檔，改回 Constants（PodConfig 的 fallbackOffsetDeg）
- *     4. 存完後「角度」應接近 0°
- *     5. 想要備用值：把畫面上的 fallbackOffsetDeg 抄進 Constants 那顆 PodConfig
- *        （存檔存 rad、Constants 寫 deg；讀取時只在 SwerveModule.loadOffset() 換算一次）
- *   * 原本的 SwerveOffsetCalibration 已合併到這裡；電壓範圍 min / max 請用測試 1 量
- *     6. 按 START 後，按住 B：四顆驅動馬達一起正轉（放開就停）
- *        → 每顆輪子都應該「往前滾」；往後滾的那顆，
- *          把 Constants 那顆 PodConfig 的 driveMotorReversed 反過來
+ * 設定 offset（INIT 就能做，不用按 START）：
+ *   1. 四顆輪子都擺正朝前
+ *   2. A：存成 offset（Control Hub SharedPreferences，單位 rad，重開機也在）
+ *      X：清除存檔，改回 Constants（PodConfig 的 fallbackOffsetDeg）
+ *   3. 存完後「角度」應接近 0°
+ *   4. 想要備用值：把畫面上的 fallbackOffsetDeg 抄進 Constants 那顆 PodConfig
+ *      （存檔存 rad、Constants 寫 deg；讀取時只在 SwerveModule.loadOffset() 換算一次）
+ *
+ * 驅動馬達方向（按 START 之後）：
+ *   5. 按住 B：四顆驅動馬達一起正轉（放開就停）
+ *   6. 每顆輪子都應該「往前滾」；往後滾的那顆，把 Constants 那顆 PodConfig 的 driveMotorReversed 反過來
  *
  * 檔案分區：
  *   1. 欄位

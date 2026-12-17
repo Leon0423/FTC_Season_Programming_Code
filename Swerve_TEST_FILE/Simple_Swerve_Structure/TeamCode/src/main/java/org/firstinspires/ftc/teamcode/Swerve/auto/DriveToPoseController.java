@@ -4,27 +4,29 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 
 /**
- * 點對點控制器（計畫 1-1）：給終點 Pose2d + 速度上限，輸出場地座標速度
+ * 點對點控制器：給終點 Pose2d + 速度上限，輸出場地座標速度
  *
- *   純計算類別：不碰硬體、不讀時鐘，時間都從 dt 進來（DesktopSim 可以直接測）。
+ * 純計算類別：不碰硬體、不讀時鐘，時間都從 dt 進來（DesktopSim 可以直接測）
  *
- *   平移（向量算，不分 x / y 各自 P）：
- *     目標速度 = min(kPTranslation × d, √(2 × maxDecel × d), maxSpeed)
- *     目標速度 = min(目標速度, 上次速度 + maxAccel × dt)   ← 只限制往上，減速交給 √(2ad)
- *     方向     = (dx, dy) / d
- *     d < 位置死區（positionDeadbandMeters）→ 平移輸出 0、上次速度歸 0
- *   朝向：HeadingController（共用規則 A）
- *   到點：在容許範圍（positionToleranceMeters / headingToleranceRad）內就 settleSec += dt，
- *         否則歸 0；settleSec ≥ settleTimeSec 才算到點
- *   尾端逾時（仿照 Pedro pathEndTimeoutConstraint）：位置進入容許範圍且朝向 profile 走完後開始計時，
- *         不歸 0；超過 pathEndTimeoutSec 沒停穩也算到點（避免在尾端來回晃、永遠不換段）
- *     - 死區 < 容許：進入容許範圍後輸出不會立刻歸 0，車子繼續收斂到死區內，不會停在容許邊緣
- *     - 不用 SolversLib Debouncer（L4：它的單位其實是毫秒）
- *   段逾時（被擋住保護）：第一圈依距離 / 角度 / 速度上限估計時間，從第一圈就開始計時，
- *         超過 estimateTimeoutSec() 就算到點（不需要先進入容許範圍）
- *     - 曲線交接（keepHeadingController = true）時關閉：曲線段的逾時由 CurveFollower 整段計算
+ * 平移（向量算，不分 x / y 各自 P）：
+ *   目標速度 = min(kPTranslation × d, √(2 × maxDecel × d), maxSpeed)
+ *   目標速度 = min(目標速度, 上次速度 + maxAccel × dt)    只限制往上，減速交給 √(2ad)
+ *   方向     = (dx, dy) / d
+ *   d < 位置死區 → 平移輸出 0、上次速度歸 0
  *
- * 單位：位置 m、角度 rad、速度 m/s、時間 s。
+ * 朝向：HeadingController
+ *
+ * 到點判定（任一成立就算到點）：
+ *   1. 停穩：在容許範圍內就 settleSec += dt，否則歸 0；settleSec ≥ kSettleTimeSec
+ *      - 死區 < 容許：進入容許範圍後輸出不會立刻歸 0，車子繼續收斂，不會停在容許邊緣
+ *      - 不用 SolversLib Debouncer（它的單位其實是毫秒）
+ *   2. 尾端逾時（仿照 Pedro pathEndTimeoutConstraint）：位置進入容許範圍且朝向 profile 走完後開始計時，
+ *      不歸 0；超過 kPathEndTimeoutSec 沒停穩也算到點（避免在尾端來回晃、永遠不換段）
+ *   3. 段逾時（被擋住保護）：第一圈依距離 / 角度 / 速度上限估計時間，從第一圈就開始計時，
+ *      超過 estimateTimeoutSec() 就算到點（不需要先進入容許範圍）
+ *      - 曲線交接（keepHeadingController = true）時關閉：曲線段的逾時由 CurveFollower 整段計算
+ *
+ * 單位：位置 m、角度 rad、速度 m/s、時間 s
  *
  * 檔案分區：
  *   1. 欄位
@@ -157,7 +159,7 @@ public final class DriveToPoseController {
         double vxMps = 0.0;
         double vyMps = 0.0;
         if (distanceErrorMeters < AutoConstants.kPositionDeadbandMeters) {
-            // ! 死區內直接輸出 0，避免 kS 在目標附近來回推（死區比到點容許小，見 4-6）
+            // ! 死區內直接輸出 0，避免 kS 在目標附近來回推（死區比到點容許小，見 AutoConstants 4-5-1）
             lastSpeedMps = 0.0;
         } else {
             double speedMps = approachSpeedMps(distanceErrorMeters, lastSpeedMps, maxSpeedMps, dtClampedSec, gains);
@@ -252,7 +254,7 @@ public final class DriveToPoseController {
         return lastSpeedMps;
     }
 
-    /** 曲線交接時把曲線的上次速度帶進來（速度連續，L9） */
+    /** 曲線交接時把曲線的上次速度帶進來（速度連續） */
     public void setLastSpeedMps(double speedMps) {
         lastSpeedMps = (speedMps > 0.0 && !Double.isInfinite(speedMps)) ? speedMps : 0.0;
     }

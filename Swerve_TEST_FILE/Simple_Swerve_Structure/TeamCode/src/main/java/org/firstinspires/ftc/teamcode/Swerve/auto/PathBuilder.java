@@ -9,19 +9,21 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 路徑段建立工具（計畫 1-4、2-4）
+ * 路徑段建立工具
  *
- *   場地座標 = Pedro 場地座標（英寸、逆時針為正、heading 0 = 朝 +x），可直接從 Pedro Visualizer 抄點。
- *   - 英寸 / deg → m / rad 只在這個類別換算一次（DistanceUnit.INCH.toMeters()、Math.toRadians()），
- *   - 之後所有控制器都用 m / rad。
- *   注意：「+x 往前、+y 往左」是車子座標，只有 heading = 0 時跟場地軸重合，不要拿來換算 Visualizer 的點
+ * 座標：Pedro 場地座標（in、逆時針為正、heading 0 = 朝 +x），可直接從 Pedro Visualizer 抄點
+ *   - in / deg → m / rad 只在這個類別換算一次（DistanceUnit.INCH.toMeters()、Math.toRadians()）
+ *   - 之後所有控制器都用 m / rad
+ * ! 「+x 往前、+y 往左」是車子座標，只有 heading = 0 時跟場地軸重合，不要拿來換算 Visualizer 的點
  *
- *   用法：
- *     List<PathSegment> path = new PathBuilder(8.0, 64.0, 0.0, gains)
- *         .line(24.0, 0.0, 90.0, 0.8).then(() -> claw.open())
- *         .curve(new double[][]{{36.0, 24.0}}, 24.0, 48.0, 180.0, 0.6)
- *         .line(48.0, 48.0, 180.0)   // 不帶速度 → 用 AutoConstants.kDefaultSegmentSpeedMps
- *         .build();
+ * 用法：
+ * <pre>
+ *   List<PathSegment> path = new PathBuilder(8.0, 64.0, 0.0, gains)
+ *       .line(24.0, 0.0, 90.0, 0.8).then(() -> claw.open())
+ *       .curve(new double[][]{{36.0, 24.0}}, 24.0, 48.0, 180.0, 0.6)
+ *       .line(48.0, 48.0, 180.0)   // 不帶速度 → 用 AutoConstants.kDefaultSegmentSpeedMps
+ *       .build();
+ * </pre>
  *
  * 檔案分區：
  *   1. 欄位
@@ -37,7 +39,7 @@ public final class PathBuilder {
     // =====================================================================
 
     private final AutoGains gains;
-    private final Pose2d startPose;                 // 起點（m, rad）
+    private final Pose2d startPose;                 // 起點，單位 m / rad
     private final List<PathSegment> segments = new ArrayList<>();
 
     // =====================================================================

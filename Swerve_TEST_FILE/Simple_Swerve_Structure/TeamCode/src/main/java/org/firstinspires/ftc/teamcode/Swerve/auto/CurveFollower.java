@@ -4,22 +4,24 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 
 /**
- * 曲線跟隨（計畫 2-2）：距離參數化，不計時
+ * 曲線跟隨：距離參數化，不計時
  *
- *   內含一個 DriveToPoseController，兩者共用同一個朝向控制器（L9）。
+ * 內含一個 DriveToPoseController，兩者共用同一個朝向控制器
  *
- *   每圈：
- *     s    = curve.findClosestSMeters(目前位置, 上一圈的 s)
- *     剩餘 = 曲線長 − s
- *     速度 = min(速度表(s), DriveToPoseController.approachSpeedMps(剩餘, 上次速度, 速度上限, dt))
- *     平移 = 速度 × 切線 + kPCrossTrack × (曲線上最近點 − 目前位置)，整體長度 clamp 到速度上限
- *     朝向 = 共用規則 A，目標 = 這段終點車頭角度（整段慢慢轉過去）
- *   剩餘 < curveHandoffMeters → 交給內部 DriveToPose 停穩：
- *     setTarget(終點, 速度上限, keepHeadingController = true) + 上次速度沿用 → 速度與角速度連續
- *   段逾時（被擋住保護）：整段（含交接後）從第一圈開始計時，
- *     逾時時間用曲線長與要轉的角度估計（DriveToPoseController.estimateTimeoutSec），超過就算到點
+ * 每圈：
+ *   s    = curve.findClosestSMeters(目前位置, 上一圈的 s)
+ *   剩餘 = 曲線長 − s
+ *   速度 = min(速度表(s), DriveToPoseController.approachSpeedMps(剩餘, 上次速度, 速度上限, dt))
+ *   平移 = 速度 × 切線 + kPCrossTrack × (曲線上最近點 − 目前位置)，整體長度 clamp 到速度上限
+ *   朝向 = HeadingController，目標 = 這段終點車頭角度（整段慢慢轉過去）
  *
- * 單位：位置 m、角度 rad、速度 m/s、時間 s。
+ * 交接：剩餘 < kCurveHandoffMeters → 交給內部 DriveToPose 停穩
+ *   setTarget(終點, 速度上限, keepHeadingController = true) + 上次速度沿用 → 速度與角速度連續
+ *
+ * 段逾時（被擋住保護）：整段（含交接後）從第一圈開始計時，
+ *   用曲線長與要轉的角度估計時間（DriveToPoseController.estimateTimeoutSec），超過就算到點
+ *
+ * 單位：位置 m、角度 rad、速度 m/s、時間 s
  *
  * 檔案分區：
  *   1. 欄位
@@ -144,7 +146,7 @@ public final class CurveFollower {
         double remainingMeters = curve.getLengthMeters() - sMeters;
 
         // 4-4 交接：剩餘 < curveHandoffMeters → DriveToPose 停穩
-        // * 朝向控制器不 reset、上次速度沿用 → 速度與角速度都連續（L9）
+        // * 朝向控制器不 reset、上次速度沿用 → 速度與角速度都連續
         if (remainingMeters < AutoConstants.kCurveHandoffMeters) {
             driveToPose.setTarget(endPose, maxSpeedMps, true);
             driveToPose.setLastSpeedMps(lastSpeedMps);
@@ -176,7 +178,7 @@ public final class CurveFollower {
             vyMps *= scale;
         }
 
-        // 4-8 朝向（共用規則 A）
+        // 4-8 朝向（HeadingController）
         double omegaRadPerSec = headingController.calculate(headingRad, dtClampedSec);
 
         return new FieldSpeeds(vxMps, vyMps, omegaRadPerSec);

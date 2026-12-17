@@ -6,45 +6,45 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 /**
  * 一段路徑的 Command：直線 = DriveToPoseController，曲線 = CurveFollower
  *
- *   純計算的控制器不變，這層只負責「硬體」：
- *     initialize() 設目標（朝向控制器下一圈用量到的朝向重新 start）、重設 dt 計時
- *     execute()    算速度 → swerve.drive(vx, vy, omega, true, dt)
- *     isFinished() 到點（停滿 settle、尾端逾時或段逾時）
- *     end()        stopModules()
- *   - dt 用 System.nanoTime() 量（Command 是硬體層；純計算類別只吃 dt，不讀時鐘）
- *   - Swerve_PoseAuto 和 tuning/AutoLiveTuner 共用（LinearOpMode 狀態機，自己呼叫生命週期）
+ * 分工：控制器是純計算（只吃 dt，不讀時鐘、不碰硬體），這層只負責硬體與計時
+ *   initialize()   設目標（朝向控制器下一圈用量到的朝向重新 start）、dt 計時歸零
+ *   execute()      用 System.nanoTime() 量 dt → 算速度 → swerve.drive(vx, vy, omega, true, dt)
+ *   isFinished()   到點（停滿 settle、尾端逾時或段逾時）
+ *   end()          stopModules()
  *
- * 用法（LinearOpMode 狀態機）：
+ * 誰在用：Swerve_PoseAuto、tuning/AutoLiveTuner（LinearOpMode 狀態機，自己呼叫生命週期）
  * <pre>
  *   swerve.periodic();                 // 每圈自己呼叫，而且只呼叫一次
  *   if (!cmd.isStarted()) cmd.initialize();
  *   cmd.execute();
  *   if (cmd.isFinished()) cmd.end(false);
  * </pre>
+ * ! 交給 CommandScheduler 跑時 swerve.periodic() 由 scheduler 呼叫，OpMode 迴圈不要再呼叫一次
  *
- * 單位：位置 m、角度 rad、速度 m/s、時間 s。
+ * 單位：位置 m、角度 rad、速度 m/s、時間 s
  *
  * 檔案分區：
  *   1. 欄位
  *   2. 建構子
- *   3. 生命週期（initialize / execute / isFinished / end）
+ *   3. 生命週期
  *   4. Telemetry 用 getter
  */
-// ! 交給 CommandScheduler 跑時 swerve.periodic() 由 scheduler 呼叫，OpMode 迴圈不要再呼叫一次
 public final class SegmentCommand extends CommandBase {
 
     // =====================================================================
     // 1. 欄位
     // =====================================================================
 
+    // 1-1 路徑、底盤、控制器（直線 / 曲線只有一個不是 null）
     public final PathSegment segment;
     private final SwerveSubsystem swerve;
     private final DriveToPoseController line;   // 曲線段為 null
     private final CurveFollower curve;          // 直線段為 null
 
-    private boolean started = false;
-    private long lastNanos = 0L;
-    private FieldSpeeds lastOutput = FieldSpeeds.zero();
+    // 1-2 狀態
+    private boolean started = false;                       // true = 已呼叫 initialize()
+    private long lastNanos = 0L;                           // 上一圈的時間戳（System.nanoTime）
+    private FieldSpeeds lastOutput = FieldSpeeds.zero();   // 最後一圈的輸出（場地座標）
 
     // =====================================================================
     // 2. 建構子
@@ -67,6 +67,7 @@ public final class SegmentCommand extends CommandBase {
     // 3. 生命週期
     // =====================================================================
 
+    /** 這段開始：設目標、dt 計時歸零 */
     @Override
     public void initialize() {
         // 3-1 設目標；朝向控制器下一圈用量到的朝向重新 start（目標只展開一次）
@@ -75,12 +76,14 @@ public final class SegmentCommand extends CommandBase {
         } else {
             line.setTarget(segment.targetPose, segment.maxSpeedMps, false);
         }
+
         // 3-2 dt 計時從現在開始
         lastOutput = FieldSpeeds.zero();
         lastNanos = System.nanoTime();
         started = true;
     }
 
+    /** 每圈：算速度 → swerve.drive() */
     @Override
     public void execute() {
         // 3-3 這圈的 dt（clamp 到 [0, kMaxControlDtSec]，控制器與 drive() 的邊轉邊走補償用同一個值）
@@ -95,11 +98,13 @@ public final class SegmentCommand extends CommandBase {
         swerve.drive(lastOutput.vxMps, lastOutput.vyMps, lastOutput.omegaRadPerSec, true, dtSec);
     }
 
+    /** 到點：停滿 settle、尾端逾時或段逾時 */
     @Override
     public boolean isFinished() {
         return curve != null ? curve.atTarget() : line.atTarget();
     }
 
+    /** 結束：停車、輸出歸零 */
     @Override
     public void end(boolean interrupted) {
         swerve.stopModules();
@@ -110,6 +115,7 @@ public final class SegmentCommand extends CommandBase {
     // 4. Telemetry 用 getter
     // =====================================================================
 
+    /** true = 已呼叫 initialize() */
     public boolean isStarted() {
         return started;
     }
@@ -129,14 +135,14 @@ public final class SegmentCommand extends CommandBase {
         return lastOutput;
     }
 
-    /** 直線：到終點的直線距離；曲線：交接前是沿曲線剩餘距離，交接後是直線距離。單位 m */
+    /** 距離誤差 (m)：直線 = 到終點的直線距離；曲線 = 交接前沿曲線剩餘距離、交接後直線距離 */
     public double getDistanceErrorMeters() {
         return (curve != null && !curve.isHandedOff())
                 ? curve.getRemainingMeters()
                 : getDriveToPose().getDistanceErrorMeters();
     }
 
-    /** 目標 − 連續朝向，單位 rad（曲線交接前後都是同一個朝向控制器） */
+    /** 朝向誤差 (rad) = 目標 − 連續朝向（曲線交接前後都是同一個朝向控制器） */
     public double getHeadingErrorRad() {
         return getDriveToPose().getHeadingController().getErrorRad();
     }
@@ -159,22 +165,22 @@ public final class SegmentCommand extends CommandBase {
         return curve != null ? curve.isSegmentTimedOut() : controller.isSegmentTimedOut();
     }
 
-    /** 這段已經跑了多久，單位 s（段逾時計時用） */
+    /** 這段已經跑了多久 (s)，段逾時計時用 */
     public double getSegmentSec() {
         return curve != null ? curve.getSegmentSec() : line.getSegmentSec();
     }
 
-    /** 這段的段逾時時間，單位 s（還沒開始時為無限大） */
+    /** 這段的段逾時時間 (s)，還沒開始時為無限大 */
     public double getSegmentTimeoutSec() {
         return curve != null ? curve.getSegmentTimeoutSec() : line.getSegmentTimeoutSec();
     }
 
-    /** 到尾端後經過的時間，單位 s（曲線段交接前為 0） */
+    /** 到尾端後經過的時間 (s)，曲線段交接前為 0 */
     public double getEndSec() {
         return getDriveToPose().getEndSec();
     }
 
-    /** 偏離曲線的距離（有號，左邊為正），直線段回傳 0。單位 m */
+    /** 偏離曲線的距離 (m，有號，左邊為正)；直線段回傳 0 */
     public double getCrossTrackErrorMeters() {
         return curve != null ? curve.getCrossTrackErrorMeters() : 0.0;
     }

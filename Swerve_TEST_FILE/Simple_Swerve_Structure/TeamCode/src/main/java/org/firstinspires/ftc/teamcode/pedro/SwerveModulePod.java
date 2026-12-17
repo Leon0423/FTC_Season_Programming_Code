@@ -11,8 +11,9 @@ import java.util.Map;
 /**
  * 把自己的 SwerveModule 包成 Pedro Pathing 的 SwervePod
  *
- *   Pedro 內建的 Swerve（Drivetrain）負責：DrivePowers → 每顆模組的「方向 + 功率」
- *   這個類別負責：把 Pedro 的角度慣例換成 SwerveModule 的慣例，再交給 SwerveModule 輸出。
+ * 分工：
+ *   - Pedro 內建的 Swerve（Drivetrain）：DrivePowers → 每顆模組的「方向 + 功率」
+ *   - 這個類別：把 Pedro 的角度慣例換成 SwerveModule 的慣例，再交給 SwerveModule 輸出
  *
  * 角度慣例（從 Swerve.computePodPowers 推出）：
  *   Pedro 輪向空間：x = 機器右方、y = 機器前方 → θ = 0 朝右、θ = π/2 朝前，逆時針為正
@@ -20,14 +21,14 @@ import java.util.Map;
  *   換算：模組角度 = θ − π/2；反過來 θ = 模組角度 + π/2
  *
  * 對 Pedro 的介面一律用「Pedro 輪向空間」：
- *   getAngle()、adjustThetaForEncoder()、move() 三者同一個慣例，只在這個類別內部換成模組角度。
+ *   getAngle()、adjustThetaForEncoder()、move() 三者同一個慣例，只在這個類別內部換成模組角度
  *   ! Pedro 的 Swerve.stop() 會呼叫 move(getAngle(), 0, true)，
  *   ! 所以 getAngle() 一定要回傳 Pedro 慣例，不然 move() 會多扣一次 π/2（目標角度差 90°）
  *
  * 模組位置（getOffset）慣例：
  *   x = 往前 (in)，y = 往「右」(in)（與 Pedro 旋轉向量公式配合推出）
- *   ⚠ 上機用 Tests → Driving Test 純旋轉確認：四輪要成切線、轉向要正確，
- *     不對就把 Constants.kPodOffsetYSign 改成 +1。
+ *   ! 上機用 Tests → Driving Test 純旋轉確認：四輪要成切線、轉向要正確，
+ *   ! 不對就把 Constants.kPodOffsetYSign 改成 +1
  *
  * 檔案分區：
  *   1. 欄位
@@ -43,8 +44,8 @@ public class SwerveModulePod implements SwervePod {
     // 1. 欄位
     // =====================================================================
 
-    private final SwerveModule module;  // 自己的 Swerve 模組
-    private final Vector2D offset;      // 模組相對機器中心的位置 (in)
+    private final SwerveModule module;   // 自己的 Swerve 模組
+    private final Vector2D offset;       // 模組相對機器中心的位置 (in)
 
     // =====================================================================
     // 2. 建構子
@@ -75,7 +76,7 @@ public class SwerveModulePod implements SwervePod {
 
     /**
      * 目前輪向（Pedro 輪向空間，0 = 朝右、π/2 = 朝前）
-     * * 回傳快取值，在 move() 裡每個 loop 更新一次（Pedro 算 cos 縮放時最多落後一個 loop）
+     * 回傳快取值，在 move() 裡每個 loop 更新一次（Pedro 算 cos 縮放時最多落後一個 loop）
      */
     @Override
     public double getAngle() {
@@ -84,7 +85,7 @@ public class SwerveModulePod implements SwervePod {
 
     /**
      * Pedro 輪向空間 θ → 與 getAngle() 同一慣例（Swerve 用來算平均 cos 縮放）
-     * * getAngle() 已經是 Pedro 慣例，所以這裡不用換算
+     * getAngle() 已經是 Pedro 慣例，所以這裡不用換算
      */
     @Override
     public double adjustThetaForEncoder(double wheelTheta) {

@@ -23,7 +23,7 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
  *   再做線性回歸 p12 = kS + kV · v，結果抄回 DriveConstants 2-3。
  *   最後一段是功率 1.0（全速）：畫面另外顯示最高速度、實測 / 理論速度比。
  *
- *   ! 要先跑完測試 1、2，轉向 PID 與 Pinpoint 方向也要先確認（PIDF_LiveTuner、Pedro Pinpoint Tuner）。
+ *   ! 要先跑完測試 1、2，轉向 PID 與 Pinpoint 方向也要先確認（PIDF_LiveTuner、測試 3）。
  *   ! 場地 144 in ≈ 3.66 m：每段最多跑 kMaxTravelMeters，方向每段交替（前 → 後 → 前 …），
  *   ! 車子放在場地一端、前方至少留 3 m。
  *

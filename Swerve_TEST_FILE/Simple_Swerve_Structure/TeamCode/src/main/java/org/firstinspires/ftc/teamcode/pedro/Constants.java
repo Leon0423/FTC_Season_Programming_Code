@@ -21,27 +21,27 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 
 /**
- * Pedro Pathing 設定（Follower = 定位 Localizer + 底盤 Drivetrain + 演算法 Foresight）
+ * Pedro Pathing 設定：Follower = 定位 Localizer + 底盤 Drivetrain + 演算法 Foresight
  *
- *   單位：Pedro 一律用「英寸 / rad」，跟 Swerve/Constants 的公尺不同。
- *   ⚠ 自動 OpMode 裡不要再建 SwerveSubsystem：它會搶 Pinpoint，並把位置改成 TeleOp 起始位置。
+ * 單位：Pedro 一律用 in / rad，跟 Swerve/Constants 的公尺不同
+ * ! 自動 OpMode 裡不要再建 SwerveSubsystem：它會搶 Pinpoint，並把位置改成 TeleOp 起始位置
  *
  * 檔案分區：
- *   1. 定位：Pinpoint（PinpointTuner 產生）
- *   2. 底盤：Swerve（模組位置、SwerveConfig）
- *   3. 演算法：Foresight（ForesightTuner 產生）
- *   4. 工廠方法：createLocalizer / createDrivetrain / create
+ *   1. 定位：Pinpoint
+ *   2. 底盤：Swerve
+ *   3. 演算法：Foresight
+ *   4. 工廠方法
  *   5. 工具方法
  */
 public class Constants {
 
     // =====================================================================
     // 1. 定位：Pinpoint
-    //    * 輪型、offset、方向都讀 Swerve/Constants.GyroConstants（跟 SwerveSubsystem 共用）
-    //    TODO: 跑 PinpointTuner 後，把結果填回 GyroConstants 3-3，不要填在這裡
-    // ! PinpointTuner 產生的 offset 單位是 in，GyroConstants 是 mm，抄寫時要 × 25.4
     // =====================================================================
 
+    // 1-1 輪型、offset、方向都讀 Swerve/Constants.GyroConstants（跟 SwerveSubsystem 共用）
+    // ! PinpointTuner 產生的 offset 單位是 in，GyroConstants 是 mm，抄寫時要 × 25.4
+    // TODO: 跑 PinpointTuner 後，把結果填回 GyroConstants 3-2，不要填在這裡
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
         c.name.set(GyroConstants.kPinpointName);
         c.podType.set(GyroConstants.kPinpointPodType);
@@ -59,11 +59,11 @@ public class Constants {
     // =====================================================================
 
     // 2-1 模組位置 y 軸正負號（Pedro 的 pod offset y 往右為正，推導見 SwerveModulePod）
-    //     Driving Test 純旋轉時四輪若沒成切線 / 轉反，改成 +1.0
+    //   Driving Test 純旋轉時四輪若沒成切線 / 轉反，改成 +1.0
     public static final double kPodOffsetYSign = -1.0;
 
     // 2-2 Swerve 底盤設定
-    // * 電壓補償改由 VoltageCompensatedDrivetrain 處理（每圈只讀一次電壓），Pedro 內建的要關掉
+    // 電壓補償改由 VoltageCompensatedDrivetrain 處理（每圈只讀一次電壓），Pedro 內建的要關掉
     // ! 不要改回 true：會補償兩次，VoltageCompensatedDrivetrain 建構時也會直接報錯
     public static SwerveConfig swerveConfig = new SwerveConfig(c -> {
         c.voltageCompensation.set(false);
@@ -72,10 +72,10 @@ public class Constants {
 
     // =====================================================================
     // 3. 演算法：Foresight
-    //    以下全部是「能動就好」的保守預設值
-    //    TODO: 跑 ForesightTuner 後，把產生的程式碼整段貼過來取代
     // =====================================================================
 
+    // 3-1 以下全部是「能動就好」的保守預設值
+    // TODO: 跑 ForesightTuner 後，把產生的程式碼整段貼過來取代
     public static ForesightConfig foresightConfig = new ForesightConfig(c -> {
         c.forwardTranslational.set(Controller.proportional(0.1));
         c.strafeTranslational.set(Controller.proportional(0.1));
@@ -110,8 +110,8 @@ public class Constants {
         SwerveSubsystem.enableBulkRead(hardwareMap);
 
         // 4-2 模組到中心的距離 (in)
-        double halfBase = metersToInches(DriveConstants.kWheelBaseMeters / 2.0);   // 前後
-        double halfTrack = metersToInches(DriveConstants.kTrackWidthMeters / 2.0); // 左右
+        double halfBase = metersToInches(DriveConstants.kWheelBaseMeters / 2.0);    // 前後
+        double halfTrack = metersToInches(DriveConstants.kTrackWidthMeters / 2.0);  // 左右
 
         // 4-3 建立四顆 pod（順序 FL, FR, BL, BR；左邊 left = +halfTrack）
         SwerveModulePod frontLeft = new SwerveModulePod(new SwerveModule(hardwareMap, DriveConstants.kFrontLeftPod),
@@ -146,9 +146,7 @@ public class Constants {
         return meters / 0.0254;
     }
 
-    /**
-     * 模組位置（輸入用我們的慣例：往前 / 往左，單位 in）→ Pedro pod offset
-     */
+    /** 模組位置（我們的慣例：往前 / 往左，單位 in）→ Pedro pod offset */
     private static Vector2D podOffset(double forwardIn, double leftIn) {
         return Vector2D.cartesian(forwardIn, kPodOffsetYSign * leftIn);
     }

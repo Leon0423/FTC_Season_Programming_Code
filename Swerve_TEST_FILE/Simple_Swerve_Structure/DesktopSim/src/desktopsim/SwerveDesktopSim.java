@@ -55,7 +55,7 @@ import java.util.Random;
  *   無法直接使用的（需要硬體）就照抄邏輯，並註明對應原始檔：
  *     Swerve_TeleOp 主迴圈（計算直接用 JoystickDrive）、SwerveSubsystem.drive() / setModuleStates()、
  *     SwerveModule.setDesiredState() / applyState() / calculateTurn()、
- *     Swerve_PoseAuto 每圈流程（計畫 1-5）
+ *     Swerve_PoseAuto 每圈流程
  *   ! 修改上面這些方法時，這裡要一起改，否則模擬結果跟實車不同
  *
  *   可以注入硬體故障（馬達反轉、伺服反轉、offset 偏差、陀螺儀反向、低電量、Pinpoint 掉線…），
@@ -543,7 +543,7 @@ public class SwerveDesktopSim {
     }
 
     // =====================================================================
-    // 8. AUTO 模式（對應 Swerve_PoseAuto 每圈流程，計畫 1-5 / 2-2）
+    // 8. AUTO 模式（對應 Swerve_PoseAuto 每圈流程）
     // =====================================================================
 
     /** 網頁的 AUTO 指令 */
@@ -633,7 +633,7 @@ public class SwerveDesktopSim {
 
     /**
      * 對應 resetOdometry(起點)：把「真的車子」搬到起點，陀螺儀與 Pinpoint 位置一起設成起點
-     * * 輪子轉向狀態一起重設（實車開場時輪子方向不一定，這裡固定從 0° 開始，結果才可重現）
+     * 輪子轉向狀態一起重設（實車開場時輪子方向不一定，這裡固定從 0° 開始，結果才可重現）
      */
     private void placeRobotAtStart() {
         poseX = autoStartPose.getX();
@@ -879,7 +879,7 @@ public class SwerveDesktopSim {
                         .line(x0, y0, 0);
             case 0:
             default:
-                // 9-4 計畫驗證 5：實車點對點的同一條路線
+                // 9-4 跟實車點對點測試同一條路線
                 return new PathBuilder(x0, y0, 0, autoGains)
                         .line(x0 + m, y0, 0, 0.8)              // 往前 1 m
                         .line(x0 + m, y0 + m, 0, 0.8)              // 往左 1 m
@@ -1064,7 +1064,7 @@ public class SwerveDesktopSim {
         return true;
     }
 
-    /** 12-3 前饋 + 電壓補償後，每輪功率（clamp 前）≤ 1：不會單輪被 clamp 讓方向歪掉（L1） */
+    /** 12-3 前饋 + 電壓補償後，每輪功率（clamp 前）≤ 1：不會單輪被 clamp 讓方向歪掉 */
     private boolean powersWithinOne() {
         for (SimModule m : modules) {
             if (m.active && Math.abs(m.preClampPower) > 1.0 + 1e-6) {

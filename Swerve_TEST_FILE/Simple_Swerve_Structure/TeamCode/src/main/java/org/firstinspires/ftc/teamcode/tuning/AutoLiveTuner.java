@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 自寫 Auto 實車即時調參（計畫 1-7，電腦透過 HTTP 控制）
+ * 自寫 Auto 實車即時調參（電腦透過 HTTP 控制）
  *
  *   跟 Swerve_PoseAuto 用同一個 SegmentCommand，
  *   差別是：路徑由電腦送過來、調參值可以在兩次測試之間即時改、每段跑完回報誤差與速度統計。

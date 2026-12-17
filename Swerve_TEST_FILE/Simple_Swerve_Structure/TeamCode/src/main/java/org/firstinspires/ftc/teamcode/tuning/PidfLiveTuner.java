@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  *   Heading hold 測試（TeleOp 放開旋轉搖桿後鎖車頭的 P 控制，跑的是 TeleOp 同一個 JoystickDrive）：
  *     GET  /api/heading/gains           目前 heading hold 調參值
- *     POST /api/heading/gains           {"kP":3, "maxOmegaDegPerSec":180, "toleranceDeg":1.5, "delaySec":0.15}（沒給的不改）
+ *     POST /api/heading/gains           {"kP":3}（只收 kP；最大角速度、容許誤差、延遲鎖死在 OIConstants）
  *     POST /api/heading/trial           {"settleSec":0.8, "events":[
  *                                          {"type":"step", "deltaDeg":30, "holdSec":1.5},
  *                                          {"type":"release", "stick":0.6, "turnSec":0.6, "holdSec":1.8}]}
@@ -56,9 +56,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *                        "settleSec":1, "centerDeg":0, "biasPower":{"FL":0.06, ...}}
  *       先用 PIDF 回到 centerDeg settleSec 秒，再用 ±(biasPower + amplitude) 的繼電器讓 pod 小幅振盪
  *
- * ! 四顆 pod 的轉向會真的轉動，測試前確認輪子附近沒有手和線。
- * ! Heading hold 測試會讓驅動馬達出力、整台車原地轉：車子要放在地上，周圍淨空。
- * ! 調好的值不會自動寫回 Constants：PIDF 抄到 DriveConstants 2-8，heading hold 抄到 OIConstants 5-5。
+ * ! 四顆 pod 的轉向會真的轉動，測試前確認輪子附近沒有手和線
+ * ! Heading hold 測試會讓驅動馬達出力、整台車原地轉：車子要放在地上，周圍淨空
+ * ! 調好的值不會自動寫回 Constants：PIDF 抄到 DriveConstants 2-6，heading hold kP 抄到 OIConstants 5-4
  *
  * 檔案分區：
  *   1. 常數
@@ -908,7 +908,7 @@ public class PidfLiveTuner extends LinearOpMode {
 
     /**
      * Heading hold 調參值 JSON（GET /api/heading/gains、測試結果用）
-     * * 只有 kP 可調；其他三個欄位是 OIConstants 鎖死的值，照舊輸出給電腦端顯示
+     * 只有 kP 可調；其他三個欄位是 OIConstants 鎖死的值，照舊輸出給電腦端顯示
      */
     private static String buildHoldGainsJson(double kP) {
         return String.format(Locale.US,

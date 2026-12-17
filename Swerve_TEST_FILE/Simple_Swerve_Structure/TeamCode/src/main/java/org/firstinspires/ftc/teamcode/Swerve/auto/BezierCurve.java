@@ -4,24 +4,27 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import java.util.Arrays;
 
 /**
- * 距離參數化的 Bézier 曲線（計畫 2-1），init 時建好，之後只查表
+ * 距離參數化的 Bézier 曲線，init 時建好，之後只查表
  *
- *   輸入：pointsMeters[0] = 起點（上一段終點）、中間任意數量控制點、最後一個 = 終點（單位 m）
- *   建立時算一次取樣表（N = AutoConstants.kCurveSampleCount 點）：
- *     位置、切線單位向量、曲率、累積弧長 s、速度上限 vMax
- *   之後所有查詢都用 sMeters（沿曲線走了多遠的弧長，單位 m）在取樣表裡內插，不用時間。
- *   注意：查詢參數是弧長（m），不是 Bézier 的 t 參數（0 ~ 1），也不是 in
+ * 輸入：pointsMeters[0] = 起點（上一段終點）、中間任意數量控制點、最後一個 = 終點（單位 m）
  *
+ * 取樣表（建立時算一次，N = AutoConstants.kCurveSampleCount 點）：
+ *   位置、切線單位向量、曲率、累積弧長 s、速度上限 vMax
+ *   之後所有查詢都用 sMeters（沿曲線走了多遠的弧長）在取樣表裡內插，不用時間
+ * ! 查詢參數是弧長（m），不是 Bézier 的 t 參數（0 ~ 1），也不是 in
+ *
+ * 數學：
  *   算點：de Casteljau（任意階數）
  *   切線：de Casteljau 最後一層兩點相減（= B'(t) / n）
- *   曲率：κ = (x'·y'' − y'·x'') / |B'|³，B' 與 B'' 都用「導數控制多邊形」再跑一次 de Casteljau 算
- *     - 選解析解而不是有限差分：不受取樣點數影響，也不會在取樣點附近放大雜訊
- *     注意：|B'| 接近 0（控制點跟端點重合）時解析曲率不可靠 → 改抄最近一個可靠取樣點的曲率
- *   速度表（L8）：
- *     1. 彎道上限 vMax[i] = √(maxLateralAccel / |κ|)；|κ| < 1e-3 時不限制
- *     2. 終點 vMax[N−1] = 0
- *     3. 反向掃描 vMax[i] = min(vMax[i], √(vMax[i+1]² + 2 × maxDecel × Δs))
- *     - 反向掃描讓車子在進急彎「之前」就開始減速，不會衝進彎道才煞車
+ *   曲率：κ = (x'·y'' − y'·x'') / |B'|³，B' 與 B'' 都用「導數控制多邊形」再跑一次 de Casteljau
+ *         選解析解而不是有限差分：不受取樣點數影響，也不會在取樣點附近放大雜訊
+ * ! |B'| 接近 0（控制點跟端點重合）時解析曲率不可靠 → 改抄最近一個可靠取樣點的曲率
+ *
+ * 速度表：
+ *   1. 彎道上限 vMax[i] = √(maxLateralAccel / |κ|)；|κ| < 1e-3 時不限制
+ *   2. 終點 vMax[N−1] = 0
+ *   3. 反向掃描 vMax[i] = min(vMax[i], √(vMax[i+1]² + 2 × maxDecel × Δs))
+ *      讓車子在進急彎「之前」就開始減速，不會衝進彎道才煞車
  *
  * 檔案分區：
  *   1. 欄位
@@ -126,7 +129,7 @@ public final class BezierCurve {
      *
      *   只在 [lastSMeters, lastSMeters + closestSearchWindowMeters] 範圍找，
      *   對範圍內每一段「相鄰兩取樣點之間的線段」做投影，進度才平滑。
-     *   注意：只往前找：避免 S / U 形曲線上跳到另一段彎，或往回跳
+     *   ! 只往前找：避免 S / U 形曲線上跳到另一段彎，或往回跳
      *
      * @param xMeters     目前位置 x，單位 m
      * @param yMeters     目前位置 y，單位 m
@@ -336,7 +339,7 @@ public final class BezierCurve {
 
     /**
      * |B'| ≈ 0 的取樣點：切線用相鄰取樣點的弦方向，曲率抄最近一個可靠的取樣點
-     * 注意：全部都退化（所有點重合）時切線當 +x、曲率 0
+     * ! 全部都退化（所有點重合）時切線當 +x、曲率 0
      */
     private void fillDegenerateSamples(boolean[] curvatureValid) {
         for (int i = 0; i < sampleCount; i++) {
@@ -375,7 +378,7 @@ public final class BezierCurve {
         }
     }
 
-    /** 速度表（L8）：彎道上限 → 終點 0 → 反向掃描提前減速 */
+    /** 速度表：彎道上限 → 終點 0 → 反向掃描提前減速 */
     private void buildSpeedTable() {
         // 7-6 彎道上限
         for (int i = 0; i < sampleCount; i++) {

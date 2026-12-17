@@ -11,19 +11,21 @@ import java.util.Map;
 /**
  * 電壓補償包裝：每次 drive() 只讀一次電池電壓，再交給 Pedro 的 Swerve
  *
- *   Pedro 的 Swerve.applyDrive() 開啟 voltageCompensation 時，每顆 pod 都讀一次電壓（每圈 4 次），
- *   而電壓讀取沒有 bulk 快取，每次都是獨立的 Hub 命令，會拖慢 loop。
- *   這裡改成：讀一次 → 算補償倍率 → 把 DrivePowers 三個分量都乘上倍率 → 交給 Swerve（Swerve 內建補償要關掉）。
+ * 為什麼要包：
+ *   - Pedro 的 Swerve.applyDrive() 開補償時，每顆 pod 都讀一次電壓（每圈 4 次）
+ *   - 電壓讀取沒有 bulk 快取，每次都是獨立的 Hub 命令，會拖慢 loop
  *
- * * Swerve 的 pod 向量 = 平移 + 旋轉，對 DrivePowers 是線性的，所以「先乘輸入」與 Pedro「乘 pod 向量」結果相同；
- * * 唯一差別：平移已飽和（長度 > 1 被 clip）又同時旋轉時，旋轉比例會略高，只在低電量全速邊走邊轉時出現
+ * 做法：讀一次電壓 → 算補償倍率 → DrivePowers 三個分量都乘上倍率 → 交給 Swerve
+ *   - Swerve 的 pod 向量 = 平移 + 旋轉，對 DrivePowers 是線性的，所以「先乘輸入」與「乘 pod 向量」結果相同
+ *   - 唯一差別：平移已飽和（長度 > 1 被 clip）又同時旋轉時，旋轉比例會略高（只在低電量全速邊走邊轉時出現）
+ *
  * ! 包住的 Swerve 必須設 voltageCompensation = false，否則會補償兩次
  * ! 補償公式照 Pedro revhub 3.0.2 的 Swerve.getVoltageNormalized() 寫，升級 Pedro 後要核對一次
  *
  * 檔案分區：
  *   1. 欄位
  *   2. 建構子
- *   3. 控制輸出（drive / stop）
+ *   3. 控制輸出
  *   4. 轉交給 Swerve 的方法
  *   5. 內部計算
  */
@@ -33,12 +35,14 @@ public class VoltageCompensatedDrivetrain implements Drivetrain {
     // 1. 欄位
     // =====================================================================
 
-    private final Drivetrain swerve;          // Pedro 的 Swerve（內建補償已關）
-    private final SwerveConfig config;        // 讀 nominalVoltage / staticFrictionCoefficient，不另外抄數字
+    // 1-1 包住的底盤與設定
+    private final Drivetrain swerve;            // Pedro 的 Swerve（內建補償已關）
+    private final SwerveConfig config;          // 讀 nominalVoltage / staticFrictionCoefficient，不另外抄數字
     private final VoltageSensor voltageSensor;
 
-    private double lastVolts = Double.NaN;    // 單位 V：最近一次讀到的電池電壓（debug 用）
-    private double lastScale = 1.0;           // 最近一次的補償倍率（debug 用）
+    // 1-2 最近一次的值（debug 用）
+    private double lastVolts = Double.NaN;      // 單位 V，電池電壓
+    private double lastScale = 1.0;             // 補償倍率
 
     // =====================================================================
     // 2. 建構子
@@ -64,6 +68,7 @@ public class VoltageCompensatedDrivetrain implements Drivetrain {
     // 3. 控制輸出
     // =====================================================================
 
+    /** 讀一次電壓 → 三個分量乘上補償倍率 → 交給 Swerve */
     @Override
     public void drive(DrivePowers powers, boolean manual) {
         // 3-1 每次 drive() 只讀一次電壓
@@ -88,10 +93,10 @@ public class VoltageCompensatedDrivetrain implements Drivetrain {
     }
 
     // =====================================================================
-    // 4. 轉交給 Swerve 的方法（行為不變）
+    // 4. 轉交給 Swerve 的方法
     // =====================================================================
 
-    // * Pedro 原本的 maxScaling 也不含電壓補償，直接轉交，語意相同
+    /** Pedro 原本的 maxScaling 也不含電壓補償，直接轉交，語意相同 */
     @Override
     public double maxScaling(DrivePowers current, DrivePowers delta) {
         return swerve.maxScaling(current, delta);
@@ -120,11 +125,11 @@ public class VoltageCompensatedDrivetrain implements Drivetrain {
     // =====================================================================
 
     /**
-     * 補償倍率（照 Pedro Swerve.getVoltageNormalized()）：
-     *   (V0 − V0·k) / (V − V0²/V · k)，V0 = nominalVoltage，k = staticFrictionCoefficient
-     * ! 分母 ≤ 0（電壓極低或讀到 0）時回傳 1，不補償，避免除以 0 或倍率變負
+     * 補償倍率（照 Pedro Swerve.getVoltageNormalized()）
+     *   倍率 = (V0 − V0·k) / (V − V0²/V · k)，V0 = nominalVoltage，k = staticFrictionCoefficient
+     * ! 分母 ≤ 0（電壓極低、讀到 0 或 NaN）時回傳 1，不補償，避免除以 0 或倍率變負
      *
-     * @param volts 單位 V：電池電壓
+     * @param volts 電池電壓 (V)
      */
     private double voltageScale(double volts) {
         double nominalVolts = config.nominalVoltage.get();

@@ -22,32 +22,34 @@ import java.util.List;
 /**
  * 自寫 Swerve 自動（不用 Pedro Pathing）
  *
- *   LinearOpMode 狀態機，每段自己呼叫 SegmentCommand 的 initialize() / execute() / isFinished() / end()
- *   每段 = 「速度上限 + 終點位置 + 終點車頭角度」；直線 = DriveToPose，曲線 = CurveFollower
- *   每段到點（停滿 settle，或尾端逾時，或段逾時）→ stopModules() → 做動作 → 等待（可選）→ 下一段
- *   - 段逾時 = 被擋住保護：超過這段的預估時間還沒到點就強制換段（見 AutoConstants.kSegmentTimeoutScale）
+ * 運作方式：
+ *   - LinearOpMode 狀態機，每段自己呼叫 SegmentCommand 的 initialize / execute / isFinished / end
+ *   - 每段 = 速度上限 + 終點位置 + 終點車頭角度；直線 = DriveToPose，曲線 = CurveFollower
+ *   - 每段到點（停滿 settle、尾端逾時或段逾時）→ stopModules() → 做動作 → 等待（可選）→ 下一段
+ *   - 段逾時 = 被擋住保護：超過預估時間還沒到點就強制換段（AutoConstants.kSegmentTimeoutScale）
  *
- *   座標：Pedro 場地座標（英寸 / deg，逆時針為正，heading 0 = 朝 +x），可直接從 Pedro Visualizer 抄點
- *   - 英寸 / deg → m / rad 只在 PathBuilder 換算一次
+ * 座標：Pedro 場地座標（in / deg，逆時針為正，heading 0 = 朝 +x），可直接從 Pedro Visualizer 抄點
+ *   - in / deg → m / rad 只在 PathBuilder 換算一次
  *   - 路徑寫在 4 區 buildPath()，起點寫在 1-1
  *
- *   流程：
- *     init   建 SwerveSubsystem、所有路徑段（曲線取樣、速度表都在這裡算好），設起點
- *     start  resetOdometry(起點)（清掉 init 期間的飄移）→ 第一段
- *     每圈   periodic() → 狀態機 → PoseStorage.save() → telemetry
+ * 流程：
+ *   init    建 SwerveSubsystem 和所有路徑段（曲線取樣、速度表都在這裡算好），設起點
+ *   start   resetOdometry(起點)（清掉 init 期間的飄移）→ 第一段
+ *   每圈    periodic() → 狀態機 → PoseStorage.save() → telemetry
+ *
+ * ! 不要同時跑 Pedro 的 Swerve_Autonomous（兩邊都會搶 Pinpoint）
+ * ! 位置準度完全依賴 Pinpoint（驅動馬達沒裝 encoder），先用 tests/_3_PinpointTest 確認方向
  *
  * 檔案分區：
- *   1. 欄位：起點、速度（給人改的常數）
+ *   1. 欄位：起點、速度
  *   2. 欄位：底盤 / 路徑 / 狀態機 / loop 計時
  *   3. 主流程 runOpMode
- *   4. 路徑設定（buildPath：在這裡寫路徑）
+ *   4. 路徑設定
  *   5. 狀態機
  *   6. Telemetry
  *   7. 工具方法
- *   8. 內部類別（AutoState、SegmentAction）
+ *   8. 內部類別
  */
-// ! 不要同時跑 Pedro 的 Swerve_Autonomous（兩邊都會搶 Pinpoint）；這個 OpMode 只建 SwerveSubsystem
-// ! Auto 位置準度完全依賴 Pinpoint（驅動馬達沒裝 encoder），Pinpoint 方向 / offset 要先用 Pedro Pinpoint Tuner 確認
 @Autonomous(name = "Swerve_PoseAuto", group = "Swerve")
 public class Swerve_PoseAuto extends LinearOpMode {
 
@@ -62,8 +64,8 @@ public class Swerve_PoseAuto extends LinearOpMode {
     private static final double kStartHeadingDeg = 0.0;     // 單位 deg，範圍 -180 ~ 180，逆時針為正
 
     // 1-2 每段速度上限（各段也可以各自填不同值）
-    // * 這裡固定 1.2 m/s（可達速度 ≈ 2.09 m/s 的 57%）；line() / curve() 不帶速度時才會用 AutoConstants.kDefaultSegmentSpeedMps
-    // * 24 in 的短段受加減速限制，實際最高只到 ≈ 1.16 m/s，再調高這個值也不會更快
+    //   1.2 m/s ≈ 可達速度 2.09 m/s 的 57%；line() / curve() 不帶速度時才用 AutoConstants.kDefaultSegmentSpeedMps
+    //   24 in 的短段受加減速限制，實際最高只到 ≈ 1.16 m/s，再調高也不會更快
     // ! 邊走邊轉的段建議 ≤ 可達速度 80%，留輪速給旋轉
     private static final double kSegmentSpeedMps = 1.2;     // 單位 m/s
 
@@ -73,16 +75,16 @@ public class Swerve_PoseAuto extends LinearOpMode {
 
     // 2-1 底盤、路徑
     private SwerveSubsystem swerve;
-    private Pose2d startPose;                                  // 起點（m, rad）
+    private Pose2d startPose;                                  // 起點，單位 m / rad
     private final List<SegmentCommand> commands = new ArrayList<>();
 
     // 2-2 狀態機
     private AutoState state = AutoState.RUN_SEGMENT;
     private int segmentIndex = 0;                              // 目前第幾段（從 0 開始）
     private final ElapsedTime actionTimer = new ElapsedTime(); // 動作做完後的等待計時
-    private double actionWaitSec = 0.0;                        // 這段動作做完後要等多久，單位 s
+    private double actionWaitSec = 0.0;                        // 單位 s：這段動作做完後要等多久
 
-    // 2-3 loop 計時
+    // 2-3 Loop 計時
     private final ElapsedTime loopTimer = new ElapsedTime();
     private double loopMs = 0.0;                               // 單位 ms：這一圈花的時間
     private double loopMaxMs = 0.0;                            // 單位 ms：start 後最慢的一圈
@@ -112,7 +114,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
                 updateInitTelemetry();
             }
             if (isStopRequested()) {
-                return;  // finally 會停車
+                return;   // finally 會停車
             }
 
             // 3-4 start：再重設一次起點，清掉 init 期間的飄移
@@ -123,7 +125,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
             // 3-5 主迴圈（Auto 完成後也留在這裡顯示 telemetry，直到按 STOP）
             while (opModeIsActive()) {
                 updateLoopTime();
-                swerve.periodic();          // ! 每圈自己呼叫，而且只呼叫一次
+                swerve.periodic();   // 每圈呼叫一次，而且只呼叫一次
                 updateStateMachine();
                 PoseStorage.save(swerve.getPose());
                 updateTelemetry();
@@ -140,9 +142,11 @@ public class Swerve_PoseAuto extends LinearOpMode {
 
     /**
      * 路徑：每段 = 終點 (x, y in)、終點車頭角度 (deg)、速度上限 (m/s)；起點 = 上一段終點
-     *   - 預設路徑 = 計畫「驗證 8」的 Pedro 座標確認：
-     *     起點 (0, 0, 0°) → 往 +x 24 in → 往 +y 24 in → 原地轉到 90°，方向要跟 Visualizer 畫面一致
-     *   - then(action(名稱, 等待秒數, 動作))：到點、停車後執行動作，再等待指定秒數才換下一段
+     *
+     * 預設路徑（確認 Pedro 座標方向用，跑起來要跟 Visualizer 畫面一致）：
+     *   起點 (0, 0, 0°) → 往 +x 24 in → 往 +y 24 in → 原地轉到 90°
+     *
+     * then(action(名稱, 等待秒數, 動作))：到點、停車後執行動作，再等待指定秒數才換下一段
      */
     private static PathBuilder buildPath(AutoGains gains) {
         return new PathBuilder(kStartXInches, kStartYInches, kStartHeadingDeg, gains)
@@ -162,7 +166,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
                     // TODO: 到點後的動作
                 }));
 
-        // * 曲線範例（從 Pedro Visualizer 抄點，見計畫 2-4），要用時接在上面的 .then(...) 後面：
+        // 4-4 曲線範例（從 Pedro Visualizer 抄點），要用時接在上面的 .then(...) 後面
         //   Visualizer 匯出：new BezierCurve(new Pose(24, 24), new Pose(48, 24), new Pose(48, 48))
         //   1. 起點 Pose(24, 24) 不抄（自動接上一段終點）
         //   2. 中間的 Pose 照順序抄成控制點：{{48.0, 24.0}}（可以有多個）
@@ -180,7 +184,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
      * 建立一段的動作
      *
      * @param name    telemetry 顯示的名稱
-     * @param waitSec 動作執行完後等待的時間，單位 s（0 = 不等，直接下一段）
+     * @param waitSec 動作執行完後等待的時間 (s)；0 = 不等，直接下一段
      * @param body    動作內容（在 stopModules() 之後執行）
      */
     private static SegmentAction action(String name, double waitSec, Runnable body) {
@@ -191,6 +195,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
     // 5. 狀態機
     // =====================================================================
 
+    /** 每圈依狀態分派 */
     private void updateStateMachine() {
         switch (state) {
             case RUN_SEGMENT:
@@ -201,7 +206,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
                 break;
             case DONE:
             default:
-                // * 完成後每圈都停車，留在迴圈裡顯示 telemetry
+                // 完成後每圈都停車，留在迴圈裡顯示 telemetry
                 swerve.stopModules();
                 break;
         }
@@ -223,7 +228,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
         }
 
         // 5-3 到點（含段逾時）：停車 → 執行動作 → 進入等待
-        // * 段逾時（沒到點，可能被擋住）時一樣執行這段的動作，再換下一段
+        // 段逾時（沒到點，可能被擋住）時一樣執行這段的動作，再換下一段
         // ! 動作執行時不會呼叫 periodic()，不要在動作裡阻塞太久；要等待請用 action() 的 waitSec
         command.end(false);
         Runnable segmentAction = command.segment.action;
@@ -240,6 +245,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
 
     /** ACTION_WAIT：動作做完後等待指定秒數，再換下一段 */
     private void updateActionWait() {
+        // 5-4 等待期間持續停車，時間到就換下一段（最後一段做完 → DONE）
         swerve.stopModules();
         if (actionTimer.seconds() < actionWaitSec) {
             return;
@@ -349,7 +355,7 @@ public class Swerve_PoseAuto extends LinearOpMode {
                 Math.toDegrees(pose.getHeading()));
     }
 
-    /** 更新 loop 時間：本圈、最大值 */
+    /** 更新 loop 時間（本圈、start 後最大值） */
     private void updateLoopTime() {
         loopMs = loopTimer.milliseconds();
         loopTimer.reset();
@@ -360,14 +366,14 @@ public class Swerve_PoseAuto extends LinearOpMode {
     // 8. 內部類別
     // =====================================================================
 
-    // 8-1 狀態機的狀態
+    /** 狀態機的狀態 */
     private enum AutoState {
         RUN_SEGMENT,   // 跑目前這段
         ACTION_WAIT,   // 到點後的動作 / 等待
         DONE           // 全部完成
     }
 
-    // 8-2 一段的動作：動作內容 + 做完後等待的秒數
+    /** 一段的動作：動作內容 + 做完後等待的秒數 */
     private static final class SegmentAction implements Runnable {
         final String name;
         final double waitSec;        // 單位 s

@@ -21,21 +21,23 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * FTC 版 Swerve 模組
+ * 單顆 Swerve 模組
  *
- *   驅動：DcMotor（! 沒有裝 encoder，只用 setPower 開迴路控制）
- *   轉向：CRServo（例如 Axon）+ AnalogInput 絕對編碼器，PIDF 追角度
+ * 硬體：
+ *   - 驅動：DcMotor，沒有 encoder，只用 setPower 開迴路控制
+ *   - 轉向：CRServo（例如 Axon）+ AnalogInput 絕對編碼器，PIDF 追角度
  *
- *   * 每個 loop 呼叫一次 update() 讀編碼器並快取角度，之後的控制都用快取值
- *   ! 誰負責呼叫 update()：SwerveSubsystem.periodic()、SwerveModulePod.move()、各測試 OpMode 的 loop
+ * 每個 loop：
+ *   1. update() 讀一次編碼器並快取角度，之後的控制都用快取值
+ *      ! 誰負責呼叫：SwerveSubsystem.periodic()、SwerveModulePod.move()、各測試 OpMode 的 loop
+ *   2. 輸出（setDesiredState / setDesiredPower / runTurnOnly …）
+ *   3. 功率變化太小就不寫入硬體（寫入快取），減少 loop 時間
  *
- *   速度 → 功率（setDesiredState）：
- *     功率 = (kS × sign(v) + kV × v) × 電壓倍率 × 四輪平均 |cos|（倍率都由 SwerveSubsystem 算好傳入）
- *   硬體寫入快取：功率變化太小就不寫入硬體，減少 loop 時間
+ * 速度 → 功率（setDesiredState）：
+ *   功率 = (kS × sign(v) + kV × v) × 電壓倍率 × 四輪平均 |cos|（兩個倍率由 SwerveSubsystem 傳入）
  *
- * 角度換算流程（全部 rad）：
- *   電壓 → (V - minV) / (maxV - minV) → 原始角度 0 ~ 2π
- *        → 扣 offset → 方向 → 包到 -π ~ π
+ * 角度換算（全部 rad）：
+ *   電壓 → (V − minV) / (maxV − minV) → 原始角度 0 ~ 2π → 扣 offset → 方向 → 包到 -π ~ π
  *
  * 零點 offset 讀取順序：
  *   1. Control Hub Saved Preferences 有這顆 pod 的 key → 用存檔（存的是 rad）
@@ -46,10 +48,10 @@ import java.util.Map;
  *   2. 欄位：狀態
  *   3. 建構子
  *   4. 感測器讀取
- *   5. 零點 offset（讀取 / 存檔 / 清除）
+ *   5. 零點 offset
  *   6. 控制輸出
  *   7. Telemetry / 除錯
- *   8. 內部計算（角度換算、轉向 PIDF、硬體寫入）
+ *   8. 內部計算
  */
 public class SwerveModule {
 
@@ -57,34 +59,38 @@ public class SwerveModule {
     // 1. 欄位：硬體與設定
     // =====================================================================
 
-    private final DcMotor driveMotor;      // 驅動馬達（沒有 encoder）
-    private final CRServo turnServo;       // 轉向伺服
-    private final AnalogInput turnEncoder; // 轉向絕對編碼器
+    // 1-1 硬體
+    private final DcMotor driveMotor;        // 驅動馬達（沒有 encoder）
+    private final CRServo turnServo;         // 轉向伺服
+    private final AnalogInput turnEncoder;   // 轉向絕對編碼器
 
-    private final String name;                     // pod 代號（telemetry 用，例如 "FL"）
+    // 1-2 設定（來自 PodConfig）
+    private final String name;                     // pod 代號，例如 "FL"
     private final boolean encoderReversed;         // 編碼器方向（跟轉向伺服一致）
-    private final double analogMinVolts;           // 單位 V：對應原始角度 0°
-    private final double analogMaxVolts;           // 單位 V：對應原始角度 360°
-    private final double fallbackOffsetDeg;        // 單位 deg：Constants 備用值（只在 loadOffset 換算）
+    private final double analogMinVolts;           // 單位 V，對應原始角度 0°
+    private final double analogMaxVolts;           // 單位 V，對應原始角度 360°
+    private final double fallbackOffsetDeg;        // 單位 deg，Constants 備用值（只在 loadOffset 換算）
     private final String offsetPrefKey;            // Saved Preferences 的 key（存 rad）
     private final SharedPreferences offsetPrefs;   // Control Hub Saved Preferences
 
-    private PidfGains turnPidf;                    // 轉向 PIDF（調參 OpMode 可即時更換）
+    // 1-3 轉向 PIDF（調參 OpMode 可即時更換）
+    private PidfGains turnPidf;
     private final PIDController turningPidController;
 
     // =====================================================================
     // 2. 欄位：狀態
     // =====================================================================
 
+    // 2-1 角度
     private double offsetRad;              // 單位 rad，範圍 0 ~ 2π：目前使用中的 offset
     private boolean offsetSaved;           // true = offset 來自 Saved Preferences
-    private double cachedAngleRad = 0.0;   // 單位 rad，-π ~ π：update() 讀到的角度
+    private double cachedAngleRad = 0.0;   // 單位 rad，範圍 -π ~ π：update() 讀到的角度
     private double lastTargetRad = 0.0;    // 單位 rad：最後一次的目標輪向（optimize 後）
 
-    // 2-1 硬體寫入快取（最後一次實際寫入硬體的值）
+    // 2-2 硬體寫入快取（最後一次實際寫入硬體的值）
     private double lastDrivePower = 0.0;
     private double lastTurnPower = 0.0;
-    private DcMotor.ZeroPowerBehavior lastZeroPowerBehavior = null; // null = 還沒寫過
+    private DcMotor.ZeroPowerBehavior lastZeroPowerBehavior = null;   // null = 還沒寫過
 
     // =====================================================================
     // 3. 建構子
@@ -99,7 +105,7 @@ public class SwerveModule {
         fallbackOffsetDeg = config.fallbackOffsetDeg;
         offsetPrefKey = config.offsetPrefKey;
         turnPidf = config.turnPidf;
-        // * F 不交給 SolversLib，見 calculateTurn()
+        // * F 不交給 SolversLib，在 calculateTurn() 自己加
         turningPidController = new PIDController(turnPidf.kP, turnPidf.kI, turnPidf.kD);
 
         // 3-2 取得硬體並設定方向
@@ -116,7 +122,7 @@ public class SwerveModule {
                 DriveConstants.kOffsetPrefsName, Context.MODE_PRIVATE);
         loadOffset();
 
-        // 3-4 其他設定
+        // 3-4 驅動馬達模式
         // ! 驅動馬達沒有接 encoder，只能用 RUN_WITHOUT_ENCODER（setPower 開迴路）
         driveMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
@@ -130,7 +136,7 @@ public class SwerveModule {
     // 4. 感測器讀取
     // =====================================================================
 
-    /** 讀一次編碼器並更新角度快取。每個 loop 呼叫一次，要在控制輸出之前。 */
+    /** 讀一次編碼器並更新角度快取；每個 loop 呼叫一次，要在控制輸出之前 */
     public void update() {
         cachedAngleRad = rawToModuleAngleRad(voltsToRawAngleRad(turnEncoder.getVoltage()));
     }
@@ -144,8 +150,8 @@ public class SwerveModule {
     }
 
     /**
-     * 原始角度 (rad, 0 ~ 2π)：只用 min/max 電壓換算，還沒扣 offset、沒套方向
-     * offset 就是「輪子朝正前方時」這個值
+     * 原始角度 (rad, 0 ~ 2π)：只用 min / max 電壓換算，還沒扣 offset、沒套方向
+     * offset 就是「輪子朝正前方時」的這個值
      * ! 直接讀硬體，只給校正畫面用
      */
     public double getRawAngleRad() {
@@ -153,7 +159,7 @@ public class SwerveModule {
     }
 
     // =====================================================================
-    // 5. 零點 offset（讀取 / 存檔 / 清除）
+    // 5. 零點 offset
     // =====================================================================
 
     /** 目前使用中的 offset (rad, 0 ~ 2π) */
@@ -226,14 +232,14 @@ public class SwerveModule {
     }
 
     /**
-     * 以功率設定模組目標（Pedro Pathing 的 SwervePod、測試 OpMode 用）
+     * 以功率設定模組目標（Pedro 的 SwerveModulePod、測試 OpMode 用）
+     * Pedro 的 Swerve.applyDrive() 已經乘上四輪平均 |cos(角度誤差)|，這裡不再乘一次
      *
      * @param angleRad    目標輪向 (rad，0 = 正前方，逆時針為正)
      * @param power       驅動功率 (-1 ~ 1)
      * @param ignoreAngle true = 轉向伺服不出力（停車時保持目前輪向）
      */
     public void setDesiredPower(double angleRad, double power, boolean ignoreAngle) {
-        // * Pedro 的 Swerve.applyDrive() 已經乘上四輪平均 |cos(角度誤差)|，這裡不再乘一次
         applyState(power, angleRad, ignoreAngle);
     }
 
@@ -272,6 +278,7 @@ public class SwerveModule {
         turningPidController.reset();
     }
 
+    /** 目前的轉向 PIDF */
     public PidfGains getTurnPidf() {
         return turnPidf;
     }
@@ -288,9 +295,9 @@ public class SwerveModule {
         turningPidController.reset();
     }
 
-    /** 設定驅動馬達的零功率行為（BRAKE / FLOAT） */
+    /** 設定驅動馬達的零功率行為（BRAKE / FLOAT）；設定沒變就不寫入硬體 */
     public void setZeroPowerBehavior(DcMotor.ZeroPowerBehavior behavior) {
-        // * Pedro 的 Swerve.drive() 每個 loop 都會呼叫這裡，設定沒變就不寫入硬體
+        // * Pedro 的 Swerve.drive() 每個 loop 都會呼叫這裡，所以要擋重複寫入
         if (behavior == lastZeroPowerBehavior) return;
         driveMotor.setZeroPowerBehavior(behavior);
         lastZeroPowerBehavior = behavior;
@@ -298,7 +305,7 @@ public class SwerveModule {
 
     /**
      * 共用輸出流程：最佳化 → 驅動功率 → 轉向 PIDF
-     * * 降速（四輪平均 |cos|）由呼叫端先乘進 power
+     * 降速（四輪平均 |cos|）由呼叫端先乘進 power
      */
     private void applyState(double power, double angleRad, boolean ignoreAngle) {
         // 6-3 最佳化：誤差超過 90° 就把目標轉 180°、功率反向，轉向最多只轉 90°
@@ -326,12 +333,12 @@ public class SwerveModule {
     // 7. Telemetry / 除錯
     // =====================================================================
 
-    /** pod 代號（例如 "FL"） */
+    /** pod 代號，例如 "FL" */
     public String getName() {
         return name;
     }
 
-    /** 除錯資料（給 Pedro 的 debug() 用），角度一律轉成 deg 顯示 */
+    /** 除錯資料（給 Pedro 的 debug() 用），角度一律轉成 deg */
     public Map<String, Object> getDebugMap() {
         Map<String, Object> map = new HashMap<>();
         map.put("angleDeg", Math.toDegrees(cachedAngleRad));
@@ -343,7 +350,7 @@ public class SwerveModule {
 
     /**
      * 對準程度 |cos(目標輪向 − 目前輪向)|，範圍 0 ~ 1（SwerveSubsystem 算四輪平均用）
-     * * 取絕對值後跟 optimize 無關：差 θ 或差 θ ± 180° 的結果相同
+     * 取絕對值後跟 optimize 無關：差 θ 或差 θ ± 180° 的結果相同
      */
     public double getAlignmentCos(double targetRad) {
         return Math.abs(Math.cos(angleWrap(targetRad - cachedAngleRad)));
@@ -370,12 +377,12 @@ public class SwerveModule {
         return angleWrap(encoderReversed ? -angle : angle);
     }
 
-    /** 連續輸入 (-π ~ π) 的 PIDF，回傳伺服功率 -1 ~ 1 */
+    /** 連續輸入 (-π ~ π) 的轉向 PIDF，回傳伺服功率 -1 ~ 1 */
     private double calculateTurn(double currentRad, double targetRad) {
         // 8-1 誤差先包到 -π ~ π（處理連續輸入）
         double errorRad = angleWrap(targetRad - currentRad);
 
-        // 8-2 死區：誤差夠小就不動
+        // 8-2 死區：誤差夠小就不動，積分一併清掉
         if (Math.abs(errorRad) < ModuleConstants.kTurningDeadbandRad) {
             turningPidController.reset();
             return 0.0;
@@ -388,7 +395,7 @@ public class SwerveModule {
         return MathUtils.clamp(output, -1.0, 1.0);
     }
 
-    // 8-4 硬體寫入快取：跟上次寫入的差距超過容許值才寫；要改成 0 時一定寫（確保能停下來）
+    /** 驅動馬達寫入（經過寫入快取，見 shouldWrite） */
     private void setDrivePower(double power) {
         if (shouldWrite(power, lastDrivePower)) {
             driveMotor.setPower(power);
@@ -396,6 +403,7 @@ public class SwerveModule {
         }
     }
 
+    /** 轉向伺服寫入（經過寫入快取，見 shouldWrite） */
     private void setTurnPower(double power) {
         if (shouldWrite(power, lastTurnPower)) {
             turnServo.setPower(power);
@@ -403,6 +411,7 @@ public class SwerveModule {
         }
     }
 
+    /** 寫入快取：跟上次寫入的差距超過容許值才寫；要改成 0 時一定寫（確保能停下來） */
     private static boolean shouldWrite(double power, double lastPower) {
         return Math.abs(power - lastPower) > ModuleConstants.kPowerCachingTolerance
                 || (power == 0 && lastPower != 0);

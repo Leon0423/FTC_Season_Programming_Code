@@ -11,19 +11,20 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.Swerve.JoystickDrive;
 
 /**
- * Swerve 手動駕駛（LinearOpMode）
+ * Swerve 手動駕駛
  *
- *   按鍵配置（gamepad1）：
- *     左搖桿     平移（往前 / 往左）
- *     右搖桿 X   旋轉
- *     A          重設駕駛視角（目前車頭方向 = 駕駛手的前方，朝向設成 kDriverForwardHeadingDeg）
- *     B          開 / 關 heading hold（放開右搖桿後自動鎖住車頭方向）
- *     LB         切換 Field-centric / Robot-centric
- *     dpad ↑ / ↓ 平移速度 ± 一格（OIConstants.kSpeedStepPercent）
- *     dpad → / ← 旋轉速度 ± 一格
+ * 按鍵配置（gamepad1）：
+ *   左搖桿       平移（往前 / 往左）
+ *   右搖桿 X     旋轉
+ *   A            重設駕駛視角（目前車頭 = 駕駛手的前方，朝向設成 kDriverForwardHeadingDeg）
+ *   B            開 / 關 heading hold（放開右搖桿後自動鎖住車頭方向）
+ *   LB           切換 Field-centric / Robot-centric
+ *   dpad ↑ / ↓   平移速度 ± 一格（OIConstants.kSpeedStepPercent）
+ *   dpad → / ←   旋轉速度 ± 一格
  *
- *   * Telemetry 每 100 ms 才組一次（Driver Station 本來就約 250 ms 才更新），其他圈省下字串處理，縮短 loop
- *   起始位置：Auto 有存位置（PoseStorage）且沒過期就從那裡開始，否則用 TeleOpStartConstants
+ * 其他：
+ *   - 起始位置：Auto 有存位置（PoseStorage）且沒過期就從那裡開始，否則用 TeleOpStartConstants
+ *   - Telemetry 每 100 ms 才組一次（Driver Station 本來就約 250 ms 才更新），縮短 loop 時間
  *
  * 檔案分區：
  *   1. 欄位
@@ -38,11 +39,15 @@ public class Swerve_TeleOp extends LinearOpMode {
     // 1. 欄位
     // =====================================================================
 
+    // 1-1 常數
     private static final double kTelemetryPeriodMs = 100.0;   // 單位 ms（鎖死，不調）
 
+    // 1-2 底盤與搖桿計算
     private SwerveSubsystem swerve;
     private final JoystickDrive drive = new JoystickDrive();
-    private boolean fieldRelative = true;   // * 預設 field-centric，按 LB 切換
+
+    // 1-3 狀態
+    private boolean fieldRelative = true;   // 預設 field-centric，按 LB 切換
     private final ElapsedTime telemetryTimer = new ElapsedTime();
 
     // =====================================================================
@@ -51,7 +56,7 @@ public class Swerve_TeleOp extends LinearOpMode {
 
     @Override
     public void runOpMode() throws InterruptedException {
-        // 2-1 初始化底盤（位置 / 朝向直接設成 Auto 結束的位置或 TeleOpStartConstants）
+        // 2-1 INIT：建立底盤（位置 / 朝向設成 Auto 結束的位置或 TeleOpStartConstants）
         swerve = new SwerveSubsystem(hardwareMap);
         swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
 
@@ -60,15 +65,16 @@ public class Swerve_TeleOp extends LinearOpMode {
                 ? "Auto 結束位置（PoseStorage）" : "TeleOpStartConstants");
         telemetry.update();
 
+        // 2-2 START：限制器歸零、loop 計時重新開始
         waitForStart();
         drive.reset();
 
         while (opModeIsActive()) {
-            // 2-2 先讀感測器（編碼器 / Pinpoint），再處理按鍵、輸出
+            // 2-3 每圈：先讀感測器（編碼器 / Pinpoint），再處理按鍵，最後輸出
             swerve.periodic();
             handleButtons();
 
-            // 2-2-1 搖桿 → 底盤速度 → 輸出
+            // 2-3-1 搖桿 → 底盤速度 → 輸出
             // ! FTC 搖桿：往前推 = 負值、往右推 = 正值，
             // ! 而底盤座標是「往前、往左、逆時針」為正，所以三個軸都要加負號
             drive.update(-gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x,
@@ -76,13 +82,14 @@ public class Swerve_TeleOp extends LinearOpMode {
             swerve.drive(drive.vxMps, drive.vyMps, drive.omegaRadPerSec, fieldRelative,
                     drive.getControlDtSec());
 
-            // 2-3 Telemetry 降頻
+            // 2-3-2 Telemetry 降頻
             if (telemetryTimer.milliseconds() >= kTelemetryPeriodMs) {
                 telemetryTimer.reset();
                 updateTelemetry();
             }
         }
 
+        // 2-4 結束：停車
         swerve.stopModules();
     }
 

@@ -4,23 +4,23 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.trajectory.TrapezoidProfile;
 
 /**
- * 朝向控制器（計畫共用規則 A）：梯形 profile + 連續朝向 + setpoint 速度前饋
+ * 朝向控制器：梯形 profile + 連續朝向 + setpoint 速度前饋
  *
- *   omega = setpoint.velocity（前饋，L5）+ kPTheta × (setpoint.position − 連續朝向)
+ * 輸出：
+ *   omega = setpoint.velocity（前饋）
+ *         + kPTheta × (setpoint.position − 連續朝向)
  *         + kFTheta × sign(goal − 連續朝向)（F 項，仿照 Pedro；死區內不加）
  *
- *   - 跟 ProfiledPIDController.calculate() 同一套數學（每圈用上一個 setpoint 當起點、
- *   - 建新的 TrapezoidProfile 再往前走一個週期），差別只在「週期」：
- *   - ProfiledPIDController 用 System.nanoTime() 量上一圈週期，DesktopSim 不能快轉、
- *   - 單元測試結果也會隨電腦速度改變；這裡改用呼叫端傳進來的 dt 步進，
- *   - 結果只跟輸入有關（deterministic），DesktopSim 可以快轉、可以重現。
+ * 跟 ProfiledPIDController.calculate() 同一套數學，差別只在「週期」：
+ *   - 每圈都用上一個 setpoint 當起點，建新的 TrapezoidProfile 再往前走一個週期
+ *   - ProfiledPIDController 用 System.nanoTime() 量週期，DesktopSim 不能快轉、結果隨電腦速度改變
+ *   - 這裡改用呼叫端傳進來的 dt，結果只跟輸入有關，DesktopSim 可以快轉、可以重現
  *
- *   注意：不能直接拿已 wrap 的朝向當 measurement：跨過 180° 時從 +π 跳到 −π，誤差瞬間變 2π，
- *   注意：所以內部維持一個「連續朝向」（每圈只加上 wrap 後的變化量）。
- *   注意：目標只在 start() / retarget() 展開一次（L6），每圈重新展開的話，
- *   注意：誤差接近 180° 時可能換到另一邊，車子半路反轉。
+ * ! 不能直接拿已 wrap 的朝向當量測值：跨過 180° 時從 +π 跳到 −π，誤差瞬間變 2π，
+ * ! 所以內部維持一個「連續朝向」（每圈只加上 wrap 後的變化量）
+ * ! 目標只在 start() / retarget() 展開一次；每圈重新展開的話，誤差接近 180° 時可能換到另一邊，車子半路反轉
  *
- * 單位：角度 rad、角速度 rad/s、時間 s。
+ * 單位：角度 rad、角速度 rad/s、時間 s
  *
  * 檔案分區：
  *   1. 欄位
@@ -85,11 +85,11 @@ public final class HeadingController {
     }
 
     /**
-     * 換目標但不 reset：保留連續朝向與 setpoint（位置與速度），角速度不會斷層（曲線交接用，L9）
+     * 換目標但不 reset：保留連續朝向與 setpoint（位置與速度），角速度不會斷層（曲線交接用）
      *
-     *   - 新目標跟目前 goal 是同一個角度（曲線交接 DriveToPose 的情況）→ goal 完全不動，
-     *   - 避免車頭還落後很多時重新展開換到另一邊（L6）。
-     *   - 不同角度 → 從目前連續朝向重新展開一次（走最短邊）。
+     *   - 新目標跟目前 goal 同角度（曲線交接 DriveToPose 的情況）→ goal 完全不動，
+     *     避免車頭還落後很多時重新展開換到另一邊
+     *   - 不同角度 → 從目前連續朝向重新展開一次（走最短邊）
      * ! 只能在 start() 之後呼叫（DriveToPoseController 已保證）
      */
     public void retarget(double targetRad) {
@@ -134,7 +134,7 @@ public final class HeadingController {
             return 0.0;
         }
 
-        // 4-5 setpoint 速度前饋 + P 追 setpoint 位置（L5：沒有前饋時轉動會落後 ω / kP）
+        // 4-5 setpoint 速度前饋 + P 追 setpoint 位置（沒有前饋時轉動會落後 ω / kP）
         double omegaRadPerSec = setpoint.velocity + gains.kPTheta * (setpoint.position - continuousHeadingRad);
 
         // 4-6 F 項（仿照 Pedro heading PIDF）：kF × sign(目標 − 目前)，推過靜摩擦
