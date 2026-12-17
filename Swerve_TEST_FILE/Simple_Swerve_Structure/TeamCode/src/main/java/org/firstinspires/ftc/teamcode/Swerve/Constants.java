@@ -1,11 +1,9 @@
 package org.firstinspires.ftc.teamcode.Swerve;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Translation2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveDriveKinematics;
-import org.firstinspires.ftc.teamcode.Swerve.SolversLib.trajectory.TrapezoidProfile;
 import org.firstinspires.ftc.teamcode.Swerve.config.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
 
@@ -13,11 +11,11 @@ import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
  * Swerve 常數
  *
  * 檔案分區：
- *   1. ModuleConstants：單一模組（輪徑 / 齒輪比、轉向死區、寫入快取、編碼器檢查）
+ *   1. ModuleConstants：單一模組（輪徑 / 齒輪比、轉向死區、寫入快取）
  *   2. DriveConstants：底盤（尺寸 / 速度上限、驅動前饋 / 電壓補償、四顆 pod 設定）
- *   3. GyroConstants：陀螺儀（Pinpoint / IMU）
+ *   3. GyroConstants：Pinpoint（定位 + 朝向）
  *   4. AutoConstants：自寫 Auto（速度 / 加減速、平移、朝向、到點判定、曲線）
- *   5. OIConstants：TeleOp 操作（搖桿、速度 / 加速度上限、dpad 調速、heading hold、起步對齊）
+ *   5. OIConstants：TeleOp 操作（搖桿、加速度上限、dpad 調速、heading hold）
  *   6. TeleOpStartConstants：TeleOp 起始位置、Auto 位置交接、駕駛視角
  *
  * 座標系：+x 往前、+y 往左、逆時針為正。
@@ -38,18 +36,12 @@ public class Constants {
         // * 目標輪速低於這個值就停止（鎖死，不調）；SwerveSubsystem 算平均 cos 時也用它判斷哪幾顆會出力
         public static final double kMinDriveSpeedMps = 0.001;              // 單位 m/s
 
-        // 1-2 轉向（PIDF 每顆 pod 各一組，見 DriveConstants 2-8）
+        // 1-2 轉向（PIDF 每顆 pod 各一組，見 DriveConstants 2-6）
         public static final double kTurningDeadbandRad = Math.toRadians(1.0); // 單位 rad（= 1°）
         public static final double kAnalogInputMaxVolts = 3.3;                // 單位 V，Control Hub 類比輸入上限
 
-        // 1-3 硬體寫入快取：新功率與上次差距小於此值就不寫入，省 loop 時間
-        public static final double kDriveCachingTolerance = 0.005;
-        public static final double kTurnCachingTolerance = 0.005;
-
-        // 1-4 編碼器合理檢查
-        public static final double kAnalogValidMarginVolts = 0.05;    // 單位 V，允許超出量測 min/max 的雜訊
-        public static final int kEncoderFaultSamples = 3;             // 連續幾筆無效 → FAULT
-        public static final int kEncoderRecoverSamples = 3;           // 連續幾筆有效 → 恢復 OK
+        // 1-3 硬體寫入快取：新功率與上次差距小於此值就不寫入，省 loop 時間（鎖死，不調）
+        public static final double kPowerCachingTolerance = 0.005;
     }
 
     // =====================================================================
@@ -96,114 +88,48 @@ public class Constants {
         public static final boolean kAutoVoltageCompensation = true;
         public static final double kNominalVoltageVolts = 12.0;             // 單位 V
 
-        // 2-5 硬體名稱（要跟 Robot Configuration 一致）
-        public static final String kFrontLeftDriveMotorName = "lf";
-        public static final String kFrontLeftTurnServoName = "lfTurn";
-        public static final String kFrontLeftTurnEncoderName = "lfTurnEncoder";
-
-        public static final String kFrontRightDriveMotorName = "rf";
-        public static final String kFrontRightTurnServoName = "rfTurn";
-        public static final String kFrontRightTurnEncoderName = "rfTurnEncoder";
-
-        public static final String kBackLeftDriveMotorName = "lb";
-        public static final String kBackLeftTurnServoName = "lbTurn";
-        public static final String kBackLeftTurnEncoderName = "lbTurnEncoder";
-
-        public static final String kBackRightDriveMotorName = "rb";
-        public static final String kBackRightTurnServoName = "rbTurn";
-        public static final String kBackRightTurnEncoderName = "rbTurnEncoder";
-
-        // 2-6 方向
-        // 2-6-1 驅動馬達反轉
-        public static final boolean kFrontLeftDriveMotorReversed = true;
-        public static final boolean kFrontRightDriveMotorReversed = false;
-        public static final boolean kBackLeftDriveMotorReversed = true;
-        public static final boolean kBackRightDriveMotorReversed = false;
-
-        // 2-6-2 轉向伺服反轉：從上往下看逆時針為正角度，這台車編碼器原本順時針為正，所以預設 true
-        // TODO: 換機器要重新校正
-        public static final boolean kFrontLeftTurnServoReversed = true;
-        public static final boolean kFrontRightTurnServoReversed = true;
-        public static final boolean kBackLeftTurnServoReversed = true;
-        public static final boolean kBackRightTurnServoReversed = true;
-
-        // 2-6-3 編碼器反轉：跟著同模組的伺服
-        // ! 不要在這裡直接改，編碼器和伺服方向不一致時 PID 回授相反會一直轉
-        public static final boolean kFrontLeftAbsoluteEncoderReversed = kFrontLeftTurnServoReversed;
-        public static final boolean kFrontRightAbsoluteEncoderReversed = kFrontRightTurnServoReversed;
-        public static final boolean kBackLeftAbsoluteEncoderReversed = kBackLeftTurnServoReversed;
-        public static final boolean kBackRightAbsoluteEncoderReversed = kBackRightTurnServoReversed;
-
-        // 2-7 絕對編碼器
-        // 2-7-1 電壓範圍（單位 V）：用 Test_1_ServoDirection_Voltage 轉一圈以上抄 minV / maxV
-        // ! 一定要 0 ≤ min < max ≤ 3.3，否則建構子會丟錯
-        // TODO: 換機器要重新量測
-        public static final double kFrontLeftAnalogMinVolts = 0.004;
-        public static final double kFrontLeftAnalogMaxVolts = 3.197;
-        public static final double kFrontRightAnalogMinVolts = 0.002;
-        public static final double kFrontRightAnalogMaxVolts = 3.185;
-        public static final double kBackLeftAnalogMinVolts = 0.006;
-        public static final double kBackLeftAnalogMaxVolts = 3.184;
-        public static final double kBackRightAnalogMinVolts = 0.001;
-        public static final double kBackRightAnalogMaxVolts = 3.192;
-
-        // 2-7-2 零點 offset 備用值（Saved Preferences 沒有存檔時才用）
-        // 單位 deg，範圍 0 ~ 360，直接抄 Test_2_AutoSetOffset 顯示的 FallbackOffsetDeg
-        // TODO: 換機器要重新校正
-        public static final double kFrontLeftFallbackOffsetDeg = 134.7;
-        public static final double kFrontRightFallbackOffsetDeg = 178.2;
-        public static final double kBackLeftFallbackOffsetDeg = 148.1;
-        public static final double kBackRightFallbackOffsetDeg = 244.0;
-
-        // 2-7-3 Saved Preferences 檔名與 key（存 rad）
-        // ! 改了檔名或 key，舊存檔就讀不到，會退回 2-7-2 的備用值
+        // 2-5 Saved Preferences 檔名（各 pod 的 key 寫在 2-6）
+        // ! 改了檔名或 key，Control Hub 上的舊存檔就讀不到，會退回 fallbackOffsetDeg
         public static final String kOffsetPrefsName = "SimpleSwerveOffsets";
-        public static final String kFrontLeftOffsetPrefKey = "front_left_offset_rad";
-        public static final String kFrontRightOffsetPrefKey = "front_right_offset_rad";
-        public static final String kBackLeftOffsetPrefKey = "back_left_offset_rad";
-        public static final String kBackRightOffsetPrefKey = "back_right_offset_rad";
 
-        // 2-8 轉向 PIDF：每顆 pod 各一組 new PidfGains(P, I, D, F)，誤差以 rad 計
-        // 輪子在目標附近來回抖 → 先降 P，或加一點 D
-        // TODO: 換機器要重新調
-        public static final PidfGains kFrontLeftTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);
-        public static final PidfGains kFrontRightTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);
-        public static final PidfGains kBackLeftTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);
-        public static final PidfGains kBackRightTurnPidf = new PidfGains(0.27, 0.0, 0.02, 0.5);
-
-        // 2-9 四顆 pod 的完整設定（只是組合上面的常數，調參請改上面各區）
-        // ! 要放在 DriveConstants 最後面，Java 不允許往後引用 static final
+        // 2-6 四顆 pod 的設定（順序 FL, FR, BL, BR，跟 kDriveKinematics 一致）
+        //   驅動反轉：Test_2_AutoSetOffset 往後滾的那顆就反過來
+        //   轉向反轉：從上往下看逆時針為正角度；絕對編碼器方向自動跟著轉向伺服
+        //   電壓範圍：單位 V，用 Test_1_ServoDirection_Voltage 轉一圈以上抄 minV / maxV
+        //   fallbackOffsetDeg：單位 deg，範圍 0 ~ 360，抄 Test_2_AutoSetOffset 顯示的值（Saved Preferences 沒有存檔時才用）
+        //   轉向 PIDF：new PidfGains(P, I, D, F)，誤差以 rad 計；輪子在目標附近來回抖 → 先降 P，或加一點 D
+        // TODO: 換機器要重新量測電壓範圍、校正方向與 offset、重新調轉向 PIDF
         public static final PodConfig kFrontLeftPod = new PodConfig("FL",
-                kFrontLeftDriveMotorName, kFrontLeftTurnServoName, kFrontLeftTurnEncoderName,
-                kFrontLeftDriveMotorReversed, kFrontLeftTurnServoReversed,
-                kFrontLeftAbsoluteEncoderReversed,
-                kFrontLeftAnalogMinVolts, kFrontLeftAnalogMaxVolts,
-                kFrontLeftFallbackOffsetDeg, kFrontLeftOffsetPrefKey,
-                kFrontLeftTurnPidf);
+                "lf", "lfTurn", "lfTurnEncoder",
+
+                true,true,
+
+                0.004, 3.197,
+
+                134.7, "front_left_offset_rad",
+
+                new PidfGains(0.27, 0.0, 0.02, 0.5));
 
         public static final PodConfig kFrontRightPod = new PodConfig("FR",
-                kFrontRightDriveMotorName, kFrontRightTurnServoName, kFrontRightTurnEncoderName,
-                kFrontRightDriveMotorReversed, kFrontRightTurnServoReversed,
-                kFrontRightAbsoluteEncoderReversed,
-                kFrontRightAnalogMinVolts, kFrontRightAnalogMaxVolts,
-                kFrontRightFallbackOffsetDeg, kFrontRightOffsetPrefKey,
-                kFrontRightTurnPidf);
+                "rf", "rfTurn", "rfTurnEncoder",
+                /* 驅動反轉 */ false, /* 轉向反轉 */ true,
+                /* minV, maxV */ 0.002, 3.185,
+                /* fallbackOffsetDeg */ 178.2, "front_right_offset_rad",
+                new PidfGains(0.27, 0.0, 0.02, 0.5));
 
         public static final PodConfig kBackLeftPod = new PodConfig("BL",
-                kBackLeftDriveMotorName, kBackLeftTurnServoName, kBackLeftTurnEncoderName,
-                kBackLeftDriveMotorReversed, kBackLeftTurnServoReversed,
-                kBackLeftAbsoluteEncoderReversed,
-                kBackLeftAnalogMinVolts, kBackLeftAnalogMaxVolts,
-                kBackLeftFallbackOffsetDeg, kBackLeftOffsetPrefKey,
-                kBackLeftTurnPidf);
+                "lb", "lbTurn", "lbTurnEncoder",
+                /* 驅動反轉 */ true, /* 轉向反轉 */ true,
+                /* minV, maxV */ 0.006, 3.184,
+                /* fallbackOffsetDeg */ 148.1, "back_left_offset_rad",
+                new PidfGains(0.27, 0.0, 0.02, 0.5));
 
         public static final PodConfig kBackRightPod = new PodConfig("BR",
-                kBackRightDriveMotorName, kBackRightTurnServoName, kBackRightTurnEncoderName,
-                kBackRightDriveMotorReversed, kBackRightTurnServoReversed,
-                kBackRightAbsoluteEncoderReversed,
-                kBackRightAnalogMinVolts, kBackRightAnalogMaxVolts,
-                kBackRightFallbackOffsetDeg, kBackRightOffsetPrefKey,
-                kBackRightTurnPidf);
+                "rb", "rbTurn", "rbTurnEncoder",
+                /* 驅動反轉 */ false, /* 轉向反轉 */ true,
+                /* minV, maxV */ 0.001, 3.192,
+                /* fallbackOffsetDeg */ 244.0, "back_right_offset_rad",
+                new PidfGains(0.27, 0.0, 0.02, 0.5));
 
         // 順序固定 FL, FR, BL, BR（跟 kDriveKinematics 一致）
         public static final PodConfig[] kAllPods = {
@@ -211,18 +137,14 @@ public class Constants {
     }
 
     // =====================================================================
-    // 3. GyroConstants：陀螺儀
+    // 3. GyroConstants：Pinpoint（定位 + 朝向）
     // =====================================================================
 
     public static final class GyroConstants {
-        // 3-1 選擇：true = 先用 Pinpoint，找不到才改用 IMU；false = 只用 IMU
-        public static final boolean kUsePinpoint = true;
-
-        // 3-2 硬體名稱
+        // 3-1 硬體名稱
         public static final String kPinpointName = "pinpoint";
-        public static final String kImuName = "imu";
 
-        // 3-3 Pinpoint 設定（SwerveSubsystem 與 pedro/Constants 共用）
+        // 3-2 Pinpoint 設定（SwerveSubsystem 與 pedro/Constants 共用）
         // TODO: 換機器要重新確認輪型、offset、方向
         public static final GoBildaPinpointDriver.GoBildaOdometryPods kPinpointPodType =
                 GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD;
@@ -230,17 +152,11 @@ public class Constants {
         // ! Pedro Pinpoint Tuner 的結果單位是 in，填到這裡要 × 25.4
         public static final double kPinpointXPodOffsetMm = 62.6;
         public static final double kPinpointYPodOffsetMm = -46.0;
-        // 方向：用 Test_3_Pinpoint 推前 / 推左，位移是負的就改 REVERSED
+        // 方向：用 Pedro Pinpoint Tuner 確認（推前 / 推左位移是負的就改 REVERSED）
         public static final GoBildaPinpointDriver.EncoderDirection kPinpointXPodDirection =
                 GoBildaPinpointDriver.EncoderDirection.FORWARD;
         public static final GoBildaPinpointDriver.EncoderDirection kPinpointYPodDirection =
                 GoBildaPinpointDriver.EncoderDirection.FORWARD;
-
-        // 3-4 Control Hub 安裝方向（只有用 IMU 時才會用到）
-        public static final RevHubOrientationOnRobot.LogoFacingDirection kHubLogoDirection =
-                RevHubOrientationOnRobot.LogoFacingDirection.RIGHT;
-        public static final RevHubOrientationOnRobot.UsbFacingDirection kHubUsbDirection =
-                RevHubOrientationOnRobot.UsbFacingDirection.FORWARD;
     }
 
     // =====================================================================
@@ -268,10 +184,6 @@ public class Constants {
         // 4-4 朝向：梯形 profile + P 追 setpoint，F 推過靜摩擦（死區內不加）
         public static final double kPThetaController = 3.0;                // 單位 (rad/s) / rad
         public static final double kFThetaRadPerSec = 0.0;                 // 單位 rad/s，範圍 0 ~ 1，太大會在目標附近抖
-        public static final TrapezoidProfile.Constraints kThetaControllerConstraints =
-                new TrapezoidProfile.Constraints(
-                        kMaxAngularSpeedRadiansPerSecond,
-                        kMaxAngularAccelerationRadiansPerSecondSquared);
 
         // 4-5 到點判定：誤差在容許內並維持 kSettleTimeSec 才算到點
         public static final double kPositionToleranceMeters = 0.02;        // 單位 m
@@ -297,9 +209,8 @@ public class Constants {
         public static final int kCurveSampleCount = 100;                   // 曲線取樣點數
         public static final double kClosestSearchWindowMeters = 0.3;       // 單位 m，findClosest 往前找的範圍
 
-        // 4-7 控制迴圈與安全
+        // 4-7 控制迴圈
         public static final double kMaxControlDtSec = 0.05;                // 單位 s，dt 上限，避免卡頓時一口氣跳太多
-        public static final int kPinpointFaultSamples = 3;                 // 連續幾圈 Pinpoint 不是 READY 才停止 Auto
     }
 
     // =====================================================================
@@ -310,20 +221,14 @@ public class Constants {
         // 5-1 搖桿死區：絕對值小於此值視為 0
         public static final double kDeadband = 0.08;
 
-        // 5-2 速度上限
-        public static final double kTeleDriveMaxSpeedMetersPerSecond =
-                DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
-        public static final double kTeleDriveMaxAngularSpeedRadiansPerSecond =
-                DriveConstants.kPhysicalMaxAngularSpeedRadiansPerSecond;
-
-        // 5-3 平移加速度限制（單位「搖桿值 / 秒」，0 到全速時間 = 1 / 此值）
-        // * 只限制起步加速；放開搖桿、反向、轉彎都立刻生效（見 VectorSlewRateLimiter）
+        // 5-2 平移加速度限制（單位「搖桿值 / 秒」，0 到全速時間 = 1 / 此值）
+        // * 只限制起步加速；放開搖桿、反向、轉彎都立刻生效（見 JoystickDrive）
         // * 旋轉不限制：搖桿推多少就轉多快
         // * 8.0 = 0 → 全速 0.125 s（約 16.7 m/s²，已超過地墊抓地力，實際由輪胎限制）
         // ! 實車起步空轉、翹車頭、Control Hub 斷電重開 → 降回 6.0 或 4.0
         public static final double kTeleDriveMaxAccelerationUnitsPerSecond = 8.0;         // 平移，建議 4.0 ~ 8.0
 
-        // 5-4 dpad 調速：速度 = 搖桿 × (百分比 / 100) × 速度上限
+        // 5-3 dpad 調速：速度 = 搖桿 × (百分比 / 100) × 物理最高速度（DriveConstants 2-1、2-2-2）
         // dpad 上 / 下：平移 ± 一格；dpad 右 / 左：旋轉 ± 一格
         public static final double kDriveSpeedStartPercent = 100.0;  // 平移開場百分比
         public static final double kTurnSpeedStartPercent = 100.0;   // 旋轉開場百分比
@@ -331,21 +236,16 @@ public class Constants {
         public static final double kSpeedMinPercent = 10.0;          // 最低 %
         public static final double kSpeedMaxPercent = 100.0;         // 最高 %
 
-        // 5-5 Heading hold：放開旋轉搖桿後鎖住當下車頭方向（Swerve_PIDF_LiveTuner 可自動搜尋 kP）
+        // 5-4 Heading hold：放開旋轉搖桿後鎖住當下車頭方向（Swerve_PIDF_LiveTuner 可自動搜尋 kP）
         // 車頭左右擺 → 降 kP；被撞歪拉不回來 → 升 kP
+        // * 只調 kP；最大角速度、容許誤差、延遲鎖死
         public static final boolean kHeadingHoldEnabledDefault = false;      // 開場預設關閉，按 B 開啟
         public static final double kHeadingHoldP = 3.0;                      // 單位 (rad/s) / rad
         public static final double kHeadingHoldMaxAngularSpeedRadiansPerSecond = Math.PI; // 單位 rad/s
         public static final double kHeadingHoldToleranceDeg = 1.5;           // 單位 deg，誤差小於此值不修正
+        public static final double kHeadingHoldToleranceRad = Math.toRadians(kHeadingHoldToleranceDeg); // deg → rad 只在這裡換算
         public static final double kHeadingHoldDelaySec = 0.15;              // 單位 s，旋轉減速到 0 後再等多久才鎖
 
-        // 5-6 起步對齊：輪向誤差超過此值時平移不再加速，等輪子轉到位
-        // 預設關閉（轉向 PIDF 沒調好時會明顯變慢）；關閉時換 90° 方向起步路線會稍微變圓弧
-        public static final boolean kDriveAlignEnabled = false;
-        public static final double kDriveAlignToleranceDeg = 30.0;  // 單位 deg，範圍 0 ~ 90
-
-        // 5-7 loop 時間超過此值 telemetry 顯示警告
-        public static final double kLoopWarningMs = 50.0;            // 單位 ms
     }
 
     // =====================================================================
@@ -366,5 +266,6 @@ public class Constants {
         // 6-3 駕駛視角：搖桿往前對應的場地朝向；TeleOp 按 A 時朝向設成此值
         // ? 紅 / 藍聯盟駕駛站位置不同時，要分成兩個值，還是在 TeleOp init 時用按鍵選？
         public static final double kDriverForwardHeadingDeg = 0.0;  // TODO: 依駕駛站位置設定，單位 deg，範圍 -180 ~ 180
+        public static final double kDriverForwardHeadingRad = Math.toRadians(kDriverForwardHeadingDeg); // deg → rad 只在這裡換算
     }
 }

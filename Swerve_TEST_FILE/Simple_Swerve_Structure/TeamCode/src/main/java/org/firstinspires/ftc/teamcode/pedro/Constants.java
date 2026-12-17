@@ -12,13 +12,13 @@ import com.pedropathing.revhub.drivetrains.Swerve;
 import com.pedropathing.revhub.drivetrains.SwerveConfig;
 import com.pedropathing.revhub.localizers.PinpointConfig;
 import com.pedropathing.revhub.localizers.PinpointLocalizer;
-import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
+import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 
 /**
  * Pedro Pathing 設定（Follower = 定位 Localizer + 底盤 Drivetrain + 演算法 Foresight）
@@ -107,9 +107,7 @@ public class Constants {
     /** 底盤：四顆自己的 SwerveModule 包成 SwerveModulePod，交給 Pedro 的 Swerve，再包電壓補償 */
     public static Drivetrain createDrivetrain(HardwareMap hardwareMap) {
         // 4-1 Bulk read 自動快取（跟 SwerveSubsystem 一樣）
-        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
-            hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
-        }
+        SwerveSubsystem.enableBulkRead(hardwareMap);
 
         // 4-2 模組到中心的距離 (in)
         double halfBase = metersToInches(DriveConstants.kWheelBaseMeters / 2.0);   // 前後

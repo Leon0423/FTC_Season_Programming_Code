@@ -6,8 +6,9 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
-import org.firstinspires.ftc.teamcode.Swerve.SwerveJoystickCmd;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
+import org.firstinspires.ftc.teamcode.Swerve.JoystickDrive;
 
 /**
  * Swerve 手動駕駛（LinearOpMode）
@@ -21,164 +22,111 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
  *     dpad ↑ / ↓ 平移速度 ± 一格（OIConstants.kSpeedStepPercent）
  *     dpad → / ← 旋轉速度 ± 一格
  *
- *   Telemetry 會顯示 loop 時間（ms / Hz），超過 OIConstants.kLoopWarningMs 會警告
+ *   * Telemetry 每 100 ms 才組一次（Driver Station 本來就約 250 ms 才更新），其他圈省下字串處理，縮短 loop
  *   起始位置：Auto 有存位置（PoseStorage）且沒過期就從那裡開始，否則用 TeleOpStartConstants
  *
  * 檔案分區：
- *   1. 欄位：底盤 / 駕駛
- *   2. 欄位：模式與按鍵狀態、loop 計時
- *   3. 主流程 runOpMode
- *   4. 按鍵處理
- *   5. Telemetry
- *   6. 工具方法（loop 計時、起始位置文字）
+ *   1. 欄位
+ *   2. 主流程 runOpMode
+ *   3. 按鍵處理
+ *   4. Telemetry
  */
 @TeleOp(name = "Swerve_TeleOp", group = "Swerve")
 public class Swerve_TeleOp extends LinearOpMode {
 
     // =====================================================================
-    // 1. 欄位：底盤 / 駕駛
+    // 1. 欄位
     // =====================================================================
+
+    private static final double kTelemetryPeriodMs = 100.0;   // 單位 ms（鎖死，不調）
 
     private SwerveSubsystem swerve;
-    private SwerveJoystickCmd joystickCmd;
+    private final JoystickDrive drive = new JoystickDrive();
+    private boolean fieldRelative = true;   // * 預設 field-centric，按 LB 切換
+    private final ElapsedTime telemetryTimer = new ElapsedTime();
 
     // =====================================================================
-    // 2. 欄位：模式與按鍵狀態
-    // =====================================================================
-
-    // * 預設 field-centric，按 LB 切換
-    private boolean fieldRelative = true;
-
-    // 2-1 loop 計時
-    private final ElapsedTime loopTimer = new ElapsedTime();
-    private double loopMs = 0.0;      // 單位 ms：這一圈花的時間
-    private double loopAvgMs = 0.0;   // 單位 ms：平滑後的平均（看趨勢用）
-    private double loopMaxMs = 0.0;   // 單位 ms：START 後最慢的一圈
-
-    // =====================================================================
-    // 3. 主流程
+    // 2. 主流程
     // =====================================================================
 
     @Override
     public void runOpMode() throws InterruptedException {
-        // 3-1 初始化底盤與搖桿駕駛
-        // * 建立 SwerveSubsystem 時，位置 / 朝向直接設成 Auto 結束的位置（PoseStorage）
-        // * 或 TeleOpStartConstants（不歸零、不校正 Pinpoint）
+        // 2-1 初始化底盤（位置 / 朝向直接設成 Auto 結束的位置或 TeleOpStartConstants）
         swerve = new SwerveSubsystem(hardwareMap);
-
-        // 3-1-1 TeleOp 用自己的電壓補償設定（預設關：全推 = 功率 1.0）
         swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
 
-        // ! FTC 搖桿：往前推 = 負值、往右推 = 正值，
-        // ! 而底盤座標是「往前、往左、逆時針」為正，所以三個軸都要加負號
-        joystickCmd = new SwerveJoystickCmd(swerve,
-                () -> (double) -gamepad1.left_stick_y,   // 往前
-                () -> (double) -gamepad1.left_stick_x,   // 往左
-                () -> (double) -gamepad1.right_stick_x,  // 逆時針
-                () -> fieldRelative);
-
         telemetry.addData("Status", "Initialized");
-        telemetry.addData("Gyro", swerve.getGyroType());
-        telemetry.addData("Start Pose", getStartPoseText());
+        telemetry.addData("Start Pose", swerve.wasStartPoseFromAuto()
+                ? "Auto 結束位置（PoseStorage）" : "TeleOpStartConstants");
         telemetry.update();
 
         waitForStart();
-
-        // 3-2 開始駕駛：重設加速度限制器
-        joystickCmd.initialize();
-        loopTimer.reset();
+        drive.reset();
 
         while (opModeIsActive()) {
-            // 3-2-1 量這一圈的時間（上一圈開始 → 這一圈開始）
-            updateLoopTime();
-
-            // 3-3 先更新陀螺儀 / 里程計
+            // 2-2 先讀感測器（編碼器 / Pinpoint），再處理按鍵、輸出
             swerve.periodic();
-
-            // 3-4 處理按鍵（重設陀螺儀、切換模式）
             handleButtons();
 
-            // 3-5 搖桿駕駛輸出
-            joystickCmd.execute();
+            // 2-2-1 搖桿 → 底盤速度 → 輸出
+            // ! FTC 搖桿：往前推 = 負值、往右推 = 正值，
+            // ! 而底盤座標是「往前、往左、逆時針」為正，所以三個軸都要加負號
+            drive.update(-gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x,
+                    fieldRelative, swerve.getHeading());
+            swerve.drive(drive.vxMps, drive.vyMps, drive.omegaRadPerSec, fieldRelative,
+                    drive.getControlDtSec());
 
-            // 3-6 顯示資料
-            updateTelemetry();
+            // 2-3 Telemetry 降頻
+            if (telemetryTimer.milliseconds() >= kTelemetryPeriodMs) {
+                telemetryTimer.reset();
+                updateTelemetry();
+            }
         }
 
-        // 3-7 結束時停止所有模組
-        joystickCmd.end(false);
+        swerve.stopModules();
     }
 
     // =====================================================================
-    // 4. 按鍵處理
+    // 3. 按鍵處理
     // =====================================================================
 
     private void handleButtons() {
-        // 4-1 A：重設駕駛視角，目前車頭方向變成 kDriverForwardHeadingDeg（預設 0° = 跟舊版 zeroHeading 相同）
+        // 3-1 A：重設駕駛視角
         // ! heading hold 的目標要一起清掉，不然車子會轉回舊座標系的目標角度
         if (gamepad1.aWasPressed()) {
             swerve.resetDriverForward();
-            joystickCmd.resetHeadingHold();
+            drive.resetHeadingHold();
         }
 
-        // 4-1-1 B：heading hold 開 / 關
-        if (gamepad1.bWasPressed()) joystickCmd.toggleHeadingHold();
-
-        // 4-2 LB：切換 Field-centric / Robot-centric
+        // 3-2 B：heading hold 開 / 關；LB：切換 Field-centric / Robot-centric
+        if (gamepad1.bWasPressed()) drive.toggleHeadingHold();
         if (gamepad1.leftBumperWasPressed()) fieldRelative = !fieldRelative;
 
-        // 4-3 dpad ↑ / ↓：平移速度 ± 一格
-        if (gamepad1.dpadUpWasPressed()) joystickCmd.changeDriveSpeedPercent(+OIConstants.kSpeedStepPercent);
-        if (gamepad1.dpadDownWasPressed()) joystickCmd.changeDriveSpeedPercent(-OIConstants.kSpeedStepPercent);
-
-        // 4-4 dpad → / ←：旋轉速度 ± 一格
-        if (gamepad1.dpadRightWasPressed()) joystickCmd.changeTurnSpeedPercent(+OIConstants.kSpeedStepPercent);
-        if (gamepad1.dpadLeftWasPressed()) joystickCmd.changeTurnSpeedPercent(-OIConstants.kSpeedStepPercent);
+        // 3-3 dpad ↑ / ↓：平移速度 ± 一格；dpad → / ←：旋轉速度 ± 一格
+        if (gamepad1.dpadUpWasPressed()) drive.changeDriveSpeedPercent(+OIConstants.kSpeedStepPercent);
+        if (gamepad1.dpadDownWasPressed()) drive.changeDriveSpeedPercent(-OIConstants.kSpeedStepPercent);
+        if (gamepad1.dpadRightWasPressed()) drive.changeTurnSpeedPercent(+OIConstants.kSpeedStepPercent);
+        if (gamepad1.dpadLeftWasPressed()) drive.changeTurnSpeedPercent(-OIConstants.kSpeedStepPercent);
     }
 
     // =====================================================================
-    // 5. Telemetry
+    // 4. Telemetry
     // =====================================================================
 
     private void updateTelemetry() {
+        double loopMs = drive.getLoopMs();
         telemetry.addData("Mode", fieldRelative
-                ? String.format("FIELD-centric（駕駛視角 %.0f°）", joystickCmd.getDriverForwardDeg())
+                ? String.format("FIELD-centric（駕駛視角 %.0f°）", TeleOpStartConstants.kDriverForwardHeadingDeg)
                 : "ROBOT-centric");
-        telemetry.addData("Start Pose", getStartPoseText());
         telemetry.addData("Speed", "平移 %.0f%%   旋轉 %.0f%%",
-                joystickCmd.getDriveSpeedPercent(), joystickCmd.getTurnSpeedPercent());
-        telemetry.addData("Heading Hold", !joystickCmd.isHeadingHoldEnabled() ? "OFF"
-                : joystickCmd.isHoldingHeading()
-                        ? String.format("鎖定 %.1f°", joystickCmd.getHeadingHoldTargetDeg())
+                drive.getDriveSpeedPercent(), drive.getTurnSpeedPercent());
+        telemetry.addData("Heading Hold", !drive.isHeadingHoldEnabled() ? "OFF"
+                : drive.isHoldingHeading()
+                        ? String.format("鎖定 %.1f°", Math.toDegrees(drive.getHoldTargetRad()))
                         : "等待（旋轉中）");
-        telemetry.addData("Loop", "%.1f ms（%.0f Hz）  平均 %.1f ms  最慢 %.1f ms",
-                loopMs, loopMs > 0 ? 1000.0 / loopMs : 0.0, loopAvgMs, loopMaxMs);
-        if (loopAvgMs > OIConstants.kLoopWarningMs) {
-            telemetry.addLine("! loop 太慢：轉向會抖、反應變慢（檢查 telemetry 數量、I2C 裝置）");
-        }
+        telemetry.addData("Loop", "%.1f ms（%.0f Hz）", loopMs, loopMs > 0 ? 1000.0 / loopMs : 0.0);
         telemetry.addLine("A = 重設駕駛視角   B = Heading hold   LB = 切換模式   dpad ↑↓ 平移速度 / →← 旋轉速度");
         swerve.addTelemetry(telemetry);
         telemetry.update();
-    }
-
-    // =====================================================================
-    // 6. 工具方法
-    // =====================================================================
-
-    /** 更新 loop 時間：本圈、平滑平均、最大值 */
-    private void updateLoopTime() {
-        loopMs = loopTimer.milliseconds();
-        loopTimer.reset();
-
-        // 6-1 平均用指數平滑（新值佔 10%），第一圈直接用本圈
-        loopAvgMs = (loopAvgMs == 0.0) ? loopMs : loopAvgMs * 0.9 + loopMs * 0.1;
-        loopMaxMs = Math.max(loopMaxMs, loopMs);
-    }
-
-    /** 起始位置來源文字（telemetry 用） */
-    private String getStartPoseText() {
-        return swerve.wasStartPoseFromAuto()
-                ? "Auto 結束位置（PoseStorage）"
-                : "TeleOpStartConstants";
     }
 }

@@ -172,14 +172,14 @@ const MOD_FAULTS = [
 ];
 const GLOBAL_FAULTS = [
   { k: 'gyroReversed', label: '陀螺儀方向反（Hub 方向 / Pinpoint 設錯）', type: 'bool' },
-  { k: 'gyroMissing',  label: '找不到陀螺儀（名稱打錯 → 朝向固定 0）', type: 'bool' },
+  { k: 'gyroMissing',  label: '朝向讀值固定 0（Pinpoint 朝向讀不到）', type: 'bool' },
   { k: 'gyroDrift',    label: '陀螺儀漂移 (deg/s)', type: 'num', def: 0, step: 1 },
   { k: 'swap',         label: '硬體名稱對調', type: 'sel', opts: ['無', 'FL ↔ FR', 'FL ↔ BL', 'FL ↔ BR', 'FR ↔ BR'] },
   { k: 'loopMs',       label: 'OpMode 一圈時間 (ms)', type: 'num', def: 15, step: 5 },
   { k: 'servoSpeed',   label: '伺服最高轉速 (rad/s，power 1.0 時；Axon MAX MK2：5V 7.66 / 6V 8.7 / 7.4V 10.5)', type: 'num', def: Math.PI / 3 / 0.12, step: 0.5 }, // * 跟 Java 的 kServoDefaultRadPerSec 相同（≈ 8.7266）
   { k: 'servoDeadband', label: '伺服死區 (power，低於此值不轉；實車約 0.45，kF 要略大於它)', type: 'num', def: 0.45, step: 0.05 },
   { k: 'batteryVolts', label: '電池電壓 (V)（低電量：可達速度變低，方向不可歪）', type: 'num', def: 12, step: 0.5 },
-  { k: 'pinpointDropout', label: 'Pinpoint 掉線（AUTO 應在 N 圈內停止）', type: 'bool' },
+  { k: 'pinpointDropout', label: 'Pinpoint 掉線（位置凍結，程式不偵測，車子照舊位置繼續跑）', type: 'bool' },
 ];
 
 // 預設情境：[模組 index（-1 = 全車）, key, 值]
@@ -410,7 +410,7 @@ function render(s) {
       row('控制器輸出（場地座標）', f(st.fx) + ' m/s', f(st.fy) + ' m/s', f(st.fomega) + ' rad/s') +
       fieldRow(`field → robot（朝向 ${d(s.robot.odomDeg)} + ω·dt/2，dt ${(st.dt * 1000).toFixed(1)} ms）`) + tail;
   } else {
-    document.getElementById('pipeTitle').textContent = `SwerveJoystickCmd → SwerveSubsystem.drive(…, dt ${(st.dt * 1000).toFixed(1)} ms)`;
+    document.getElementById('pipeTitle').textContent = `JoystickDrive → SwerveSubsystem.drive(…, dt ${(st.dt * 1000).toFixed(1)} ms)`;
     document.getElementById('pipe').innerHTML =
       head('步驟', 'x 往前', 'y 往左', '旋轉 逆時針') +
       row('搖桿原始 (ly, lx, rx)', f(s.input.ly), f(s.input.lx), f(s.input.rx)) +
@@ -577,7 +577,6 @@ const AUTO_GAINS = [
   { k: 'kPTranslation',       label: 'kPTranslation ((m/s)/m)：最後幾公分收斂', step: 0.5 },
   { k: 'kPTheta',             label: 'kPTheta ((rad/s)/rad)：朝向追 profile', step: 0.5 },
   { k: 'kFThetaRadPerSec',    label: 'kFTheta (rad/s)：朝向 F 項，推過靜摩擦', step: 0.05 },
-  { k: 'pathEndTimeoutSec',   label: '尾端逾時 (s)：到尾端後最多等多久', step: 0.1 },
   { k: 'maxDecelMps2',        label: '最大減速度 (m/s²)：√(2ad) 減速曲線 + 曲線速度表', step: 0.1 },
   { k: 'kPCrossTrack',        label: 'kPCrossTrack ((m/s)/m)：偏離曲線拉回', step: 0.5 },
   { k: 'maxLateralAccelMps2', label: '最大側向加速度 (m/s²)：彎道降速', step: 0.1 },
@@ -651,7 +650,7 @@ function syncAuto(s) {
     h += row('尾端逾時計時', `${(+a.endSec).toFixed(2)} / ${(+g.pathEndTimeoutSec).toFixed(2)} s${a.endTimedOut ? '（已逾時）' : ''}`);
     h += row('段逾時計時', `${(+a.segTimerSec).toFixed(1)} / ${a.segTimeoutSec == null ? '∞' : (+a.segTimeoutSec).toFixed(1)} s${a.segTimedOut ? '<span class="bad">（段逾時，被擋住？）</span>' : ''}`);
   }
-  h += row('Pinpoint（規則 C）', `<span class="${a.pinReady ? 'ok' : 'bad'}">${a.pinStatus}</span>｜連續異常 ${a.wdBad} / ${a.wdSamples} 圈｜${a.wdFaulted ? '<span class="bad">已判定掉線</span>' : '正常'}`);
+  h += row('Pinpoint', `<span class="${a.pinReady ? 'ok' : 'bad'}">${a.pinStatus}</span>`);
   h += row('動作 / 時間', `已做 ${a.actionsRun} 次動作｜總 ${(+a.elapsed).toFixed(1)} s｜這段 ${(+a.segElapsed).toFixed(1)} s`);
   document.getElementById('autoStat').innerHTML = h;
 }

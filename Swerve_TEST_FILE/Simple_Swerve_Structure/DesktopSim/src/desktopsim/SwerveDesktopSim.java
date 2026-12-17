@@ -9,16 +9,13 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.PIDController;
-import org.firstinspires.ftc.teamcode.Swerve.SolversLib.controller.wpilibcontroller.SimpleMotorFeedforward;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Rotation2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.ChassisSpeeds;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveDriveKinematics;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveModuleState;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.util.MathUtils;
-import org.firstinspires.ftc.teamcode.Swerve.HeadingHoldGains;
-import org.firstinspires.ftc.teamcode.Swerve.VectorSlewRateLimiter;
-import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
+import org.firstinspires.ftc.teamcode.Swerve.JoystickDrive;
 import org.firstinspires.ftc.teamcode.Swerve.auto.AutoGains;
 import org.firstinspires.ftc.teamcode.Swerve.auto.AutoMath;
 import org.firstinspires.ftc.teamcode.Swerve.auto.BezierCurve;
@@ -28,7 +25,6 @@ import org.firstinspires.ftc.teamcode.Swerve.auto.FieldSpeeds;
 import org.firstinspires.ftc.teamcode.Swerve.auto.HeadingController;
 import org.firstinspires.ftc.teamcode.Swerve.auto.PathBuilder;
 import org.firstinspires.ftc.teamcode.Swerve.auto.PathSegment;
-import org.firstinspires.ftc.teamcode.Swerve.auto.PinpointWatchdog;
 import org.firstinspires.ftc.teamcode.Swerve.config.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
 
@@ -53,11 +49,11 @@ import java.util.Random;
  *   直接使用 TeamCode 裡的真實類別：
  *     Constants（尺寸、速度上限、PIDF、死區、加速度限制、前饋、Auto 常數）
  *     SolversLib：ChassisSpeeds / SwerveDriveKinematics /
- *                 SwerveModuleState.optimize / PIDController / SimpleMotorFeedforward
- *     Swerve/auto：PathBuilder / DriveToPoseController / CurveFollower / BezierCurve /
- *                  PinpointWatchdog（AUTO 模式，純計算類別原封不動拿來跑）
+ *                 PIDController
+ *     Swerve/auto：PathBuilder / DriveToPoseController / CurveFollower / BezierCurve
+ *                  （AUTO 模式，純計算類別原封不動拿來跑）
  *   無法直接使用的（需要硬體）就照抄邏輯，並註明對應原始檔：
- *     SwerveJoystickCmd.execute() / applyHeadingHold()、SwerveSubsystem.drive() / setModuleStates()、
+ *     Swerve_TeleOp 主迴圈（計算直接用 JoystickDrive）、SwerveSubsystem.drive() / setModuleStates()、
  *     SwerveModule.setDesiredState() / applyState() / calculateTurn()、
  *     Swerve_PoseAuto 每圈流程（計畫 1-5）
  *   ! 修改上面這些方法時，這裡要一起改，否則模擬結果跟實車不同
@@ -75,8 +71,7 @@ import java.util.Random;
  *   4. 欄位：AUTO 模式
  *   5. 主程式 / HTTP
  *   6. 主迴圈（對應 Swerve_TeleOp / Swerve_PoseAuto 的 while 迴圈）
- *   7. 搖桿駕駛（對應 SwerveJoystickCmd.execute）
- *   7-5 Heading hold（對應 SwerveJoystickCmd 7. applyHeadingHold）
+ *   7. 搖桿駕駛（對應 Swerve_TeleOp 主迴圈，heading hold 在 JoystickDrive 裡）
  *   8. AUTO 模式（對應 Swerve_PoseAuto 每圈流程）
  *   9. 示範路徑（PathBuilder，Pedro 座標 in / deg）
  *  10. 底盤輸出（對應 SwerveSubsystem.drive / setModuleStates）
@@ -118,14 +113,8 @@ public class SwerveDesktopSim {
     // * 實際輪速 = 功率 × 電壓 換算成 12 V 功率，再用 Constants 的 kS / kV 反推（假設前饋量得準）
     private double simBatteryVolts = DriveConstants.kNominalVoltageVolts;
 
-    // 1-2 駕駛視角（對應 SwerveSubsystem.kDriverForwardHeadingRad）
-    // ! 真實程式的換算在 SwerveSubsystem（private），模擬器無法拿到，只能在這裡再換算一次
-    private static final double kDriverForwardHeadingRad =
-            Math.toRadians(TeleOpStartConstants.kDriverForwardHeadingDeg);
-    private static final double kDriverForwardCos = Math.cos(kDriverForwardHeadingRad);
-    // * 起步對齊門檻（對應 SwerveJoystickCmd 2-0-1，deg → rad 只在這裡換算一次）
-    private static final double kDriveAlignToleranceRad = Math.toRadians(OIConstants.kDriveAlignToleranceDeg);
-    private static final double kDriverForwardSin = Math.sin(kDriverForwardHeadingRad);
+    // 1-2 駕駛視角（跟 SwerveSubsystem.resetDriverForward() 用同一個常數）
+    private static final double kDriverForwardHeadingRad = TeleOpStartConstants.kDriverForwardHeadingRad;
 
     // 1-3 AUTO 模式設定
     private static final double kFakeActionSec = 0.3;     // 單位 s：每段到點後「做動作」的假等待時間
@@ -137,8 +126,8 @@ public class SwerveDesktopSim {
 
     private boolean gyroReversed = false;       // 陀螺儀方向反（例如 Hub 方向設錯）
     private double gyroDriftDegPerSec = 0.0;    // 陀螺儀漂移（deg/s）
-    private boolean gyroMissing = false;        // 找不到陀螺儀（GyroType.NONE，朝向固定 0）
-    private boolean pinpointDropout = false;    // Pinpoint 掉線（狀態不是 READY，位置 / 朝向凍結）
+    private boolean gyroMissing = false;        // 朝向讀值固定 0（模擬 Pinpoint 朝向讀不到）
+    private boolean pinpointDropout = false;    // Pinpoint 掉線（位置 / 朝向凍結；程式不再偵測，車子會照凍結的位置繼續跑）
     private int swapMode = 0;                   // 硬體名稱對調：0 無、1 FL↔FR、2 FL↔BL、3 FL↔BR、4 FR↔BR
     private long loopPeriodMs = 15;             // OpMode 一圈的時間（太慢時 PID 容易振盪）
 
@@ -156,19 +145,9 @@ public class SwerveDesktopSim {
 
     // 3-2 駕駛狀態
     private boolean fieldRelative = true;               // 對應 Swerve_TeleOp.fieldRelative
-    // * 平移用 VectorSlewRateLimiter（跟 SwerveJoystickCmd 同一個類別，只限起步加速），旋轉不限制
-    private final VectorSlewRateLimiter translationLimiter =
-            new VectorSlewRateLimiter(OIConstants.kTeleDriveMaxAccelerationUnitsPerSecond);
-
-    // 3-2-1 Heading hold 狀態（對應 SwerveJoystickCmd 2-2，B 鍵切換）
-    // * 調參值用 HeadingHoldGains.defaults()（= OIConstants 5-5），跟 TeleOp 同一份來源
-    // * 計時用模擬時間 simTimeSec（實車用 ElapsedTime，模擬器正常速度下兩者相同）
-    private final HeadingHoldGains holdGains = HeadingHoldGains.defaults();
-    private boolean headingHoldEnabled = OIConstants.kHeadingHoldEnabledDefault;
-    private boolean holdingHeading = false;     // true = 正在鎖方向
-    private double holdTargetRad = 0.0;         // 單位 rad：要鎖住的車頭方向
-    private double releaseStartSec = 0.0;       // 單位 s：放開旋轉搖桿的模擬時間
-    private double holdOmegaRadPerSec = 0.0;    // 單位 rad/s：heading hold 之後送給 drive() 的旋轉速度（顯示用）
+    // * 搖桿計算用 JoystickDrive（跟 Swerve_TeleOp 同一個類別：死區、加速限制、速度百分比、heading hold、駕駛視角）
+    // * heading hold 計時用每圈 dt 累加（實車也是），模擬器正常速度下跟實車相同
+    private final JoystickDrive teleDrive = new JoystickDrive();
 
     // 3-3 假機器人（場地座標：+x 往前遠離聯盟牆，+y 往左，逆時針為正）
     private double poseX, poseY, trueHeadingRad;
@@ -186,9 +165,7 @@ public class SwerveDesktopSim {
     private int[] physicalIndex = {0, 1, 2, 3};         // 程式的第 i 顆模組，實際裝在哪個位置
 
     // 3-6 中間計算結果（給畫面顯示）
-    private double dbX, dbY, dbT;                       // 死區後
-    private double slX, slY, slT;                       // SlewRateLimiter 後（-1 ~ 1）
-    private double cmdVx, cmdVy, cmdOmega;              // 搖桿換算的速度（駕駛視角轉換前）
+    private double cmdVx, cmdVy, cmdOmega;              // 搖桿換算後送進 drive() 的速度（Auto 模式歸 0）
     private double driveVx, driveVy, driveOmega;        // 實際送進 drive() 的速度（場地或機器人座標）
     private double driveDtSec;                          // 送進 drive() 的 dt（TeleOp / Auto 都 clamp 到 kMaxControlDtSec）
     private ChassisSpeeds robotSpeeds = new ChassisSpeeds();
@@ -226,7 +203,7 @@ public class SwerveDesktopSim {
         ACTION,     // 到點，停車做動作（假等待 kFakeActionSec）
         DONE,       // 全部跑完
         STOPPED,    // 使用者按 Stop
-        ABORTED     // Pinpoint 掉線，Auto 結束（規則 C）
+        ABORTED     // 路徑建立失敗
     }
 
     // 4-1 模式與狀態
@@ -239,8 +216,6 @@ public class SwerveDesktopSim {
     private final AutoGains autoGains = AutoGains.defaults();
     private DriveToPoseController driveToPose = new DriveToPoseController(autoGains);
     private CurveFollower curveFollower = new CurveFollower(autoGains);
-    // * 對應 Swerve_PoseAuto 的 autoWatchdog：整場 Auto 共用一個，只在 Start 時 reset
-    private final PinpointWatchdog watchdog = new PinpointWatchdog(AutoConstants.kPinpointFaultSamples);
 
     // 4-3 路徑
     private int demoIndex = 0;
@@ -453,7 +428,6 @@ public class SwerveDesktopSim {
             case "kPTranslation": autoGains.kPTranslation = clamp(val, 0.0, 50.0); break;
             case "kPTheta": autoGains.kPTheta = clamp(val, 0.0, 30.0); break;
             case "kFThetaRadPerSec": autoGains.kFThetaRadPerSec = clamp(val, 0.0, 1.0); break;
-            case "pathEndTimeoutSec": autoGains.pathEndTimeoutSec = clamp(val, 0.1, 3.0); break;
             case "maxDecelMps2":
                 autoGains.maxDecelMps2 = clamp(val, 0.05, 10.0);
                 curveTableChanged = true;
@@ -523,17 +497,14 @@ public class SwerveDesktopSim {
         // * A 跟 TeleOp 一樣要一起清掉 heading hold 目標，不然會轉回舊座標系的角度
         if (inA && !prevA) {
             resetDriverForward();
-            resetHeadingHold();
+            teleDrive.resetHeadingHold();
         }
         // 6-4-1 B：heading hold 開 / 關（對應 toggleHeadingHold）
-        if (inB && !prevB) {
-            headingHoldEnabled = !headingHoldEnabled;
-            resetHeadingHold();
-        }
+        if (inB && !prevB) teleDrive.toggleHeadingHold();
         if (inLb && !prevLb) fieldRelative = !fieldRelative;
         prevA = inA; prevLb = inLb; prevB = inB;
 
-        // 6-5 joystickCmd.execute()，搖桿符號跟 Swerve_TeleOp 一樣全部加負號
+        // 6-5 對應 Swerve_TeleOp 2-2-1，搖桿符號跟 Swerve_TeleOp 一樣全部加負號
         execute(-inLy, -inLx, -inRx, fieldRelative, dt);
     }
 
@@ -556,98 +527,19 @@ public class SwerveDesktopSim {
     }
 
     // =====================================================================
-    // 7. 搖桿駕駛（照抄 SwerveJoystickCmd.execute）
+    // 7. 搖桿駕駛（對應 Swerve_TeleOp 主迴圈，計算直接用 JoystickDrive）
     // =====================================================================
 
     private void execute(double xIn, double yIn, double turnIn, boolean fieldOriented, double dtSec) {
-        // 7-1 死區
-        dbX = applyDeadband(xIn);
-        dbY = applyDeadband(yIn);
-        dbT = applyDeadband(turnIn);
-        boolean rawTurningIsZero = (dbT == 0.0);
-
-        // 7-1-1 平移向量長度限制在 1
-        double[] clamped = VectorSlewRateLimiter.clampToUnitCircle(dbX, dbY);
-
-        // 7-2 平移只限起步加速（真實類別 VectorSlewRateLimiter），旋轉不限制，再乘上速度上限
-        // * 起步對齊（對應 SwerveJoystickCmd 4-3）：任一顆輪向誤差 > 門檻時速度不再變大
-        double maxAlignErrorRad = 0.0;
-        for (SimModule m : modules) {
-            maxAlignErrorRad = Math.max(maxAlignErrorRad, Math.abs(angleWrap(m.optAngleRad - m.measuredRad)));
-        }
-        boolean wheelsMisaligned = OIConstants.kDriveAlignEnabled && maxAlignErrorRad > kDriveAlignToleranceRad;
-        translationLimiter.calculate(clamped[0], clamped[1], dtSec, wheelsMisaligned);
-        slX = translationLimiter.getX();
-        slY = translationLimiter.getY();
-        slT = dbT;
-        cmdVx = slX * OIConstants.kTeleDriveMaxSpeedMetersPerSecond;
-        cmdVy = slY * OIConstants.kTeleDriveMaxSpeedMetersPerSecond;
-        cmdOmega = slT * OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond;
-
-        // 7-2-1 Heading hold：旋轉搖桿在死區內 → 自動修正車頭方向（對應 SwerveJoystickCmd 4-4）
-        holdOmegaRadPerSec = applyHeadingHold(cmdOmega, rawTurningIsZero);
-
-        // 7-3 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標（robot-centric 不轉）
-        // * kDriverForwardHeadingDeg = 0 時 cos = 1、sin = 0，跟舊版完全相同
-        double vx = cmdVx;
-        double vy = cmdVy;
-        if (fieldOriented) {
-            vx = cmdVx * kDriverForwardCos - cmdVy * kDriverForwardSin;
-            vy = cmdVx * kDriverForwardSin + cmdVy * kDriverForwardCos;
-        }
-
-        // 7-4 輸出到底盤（SwerveJoystickCmd 傳 clamp 過的 dt，做邊轉邊走補償）
-        drive(vx, vy, holdOmegaRadPerSec, fieldOriented, AutoMath.clampDtSec(dtSec));
-    }
-
-    private static double applyDeadband(double value) {
-        return Math.abs(value) > OIConstants.kDeadband ? value : 0.0;
+        teleDrive.calculate(xIn, yIn, turnIn, fieldOriented, getRobotHeadingRad(), dtSec);
+        cmdVx = teleDrive.vxMps;
+        cmdVy = teleDrive.vyMps;
+        cmdOmega = teleDrive.omegaRadPerSec;
+        drive(cmdVx, cmdVy, cmdOmega, fieldOriented, AutoMath.clampDtSec(dtSec));
     }
 
     private void createLimiters() {
-        translationLimiter.reset();
-        resetHeadingHold();   // * 對應 SwerveJoystickCmd.initialize()
-    }
-
-    // =====================================================================
-    // 7-5 Heading hold（照抄 SwerveJoystickCmd 7. applyHeadingHold）
-    // ! SwerveJoystickCmd 的 heading hold 改了，這裡要一起改
-    // =====================================================================
-
-    /** 對應 resetHeadingHold()：清掉鎖定目標，等下一次放開搖桿重新抓 */
-    private void resetHeadingHold() {
-        holdingHeading = false;
-        releaseStartSec = simTimeSec;
-    }
-
-    /**
-     * @param turningSpeedRadPerSec 搖桿換算的旋轉速度（不經限制器），單位 rad/s
-     * @param turnStickReleased     旋轉搖桿是否在死區內
-     * @return 送給 drive() 的旋轉速度，單位 rad/s
-     */
-    private double applyHeadingHold(double turningSpeedRadPerSec, boolean turnStickReleased) {
-        double headingRad = getRobotHeadingRad();
-
-        // 7-5-1 關閉，或駕駛正在轉：不鎖，照搖桿輸出
-        if (!headingHoldEnabled || !turnStickReleased) {
-            holdingHeading = false;
-            holdTargetRad = headingRad;
-            releaseStartSec = simTimeSec;
-            return turningSpeedRadPerSec;
-        }
-
-        // 7-5-2 剛放開：等延遲時間，期間目標一直跟著目前朝向
-        if (!holdingHeading) {
-            holdTargetRad = headingRad;
-            if (simTimeSec - releaseStartSec < holdGains.delaySec) return turningSpeedRadPerSec;
-            holdingHeading = true;
-        }
-
-        // 7-5-3 鎖住：P 控制，誤差小於容許值不修正
-        double errorRad = angleWrap(holdTargetRad - headingRad);
-        if (Math.abs(errorRad) < holdGains.toleranceRad) return 0.0;
-        double maxOmega = holdGains.maxOmegaRadPerSec;
-        return Math.max(-maxOmega, Math.min(maxOmega, holdGains.kP * errorRad));
+        teleDrive.reset();   // * 對應 Swerve_TeleOp 的 drive.reset()
     }
 
     // =====================================================================
@@ -730,7 +622,6 @@ public class SwerveDesktopSim {
         // 8-2 控制器重新建立：上一次跑到一半留下的「上次速度」不帶進新的一次
         driveToPose = new DriveToPoseController(autoGains);
         curveFollower = new CurveFollower(autoGains);
-        watchdog.reset();
 
         segIndex = 0;
         actionsRun = 0;
@@ -778,16 +669,11 @@ public class SwerveDesktopSim {
         lastAutoSpeeds = FieldSpeeds.zero();
     }
 
-    /** 每圈：規則 C 檢查 → 算速度 → drive() → 到點換段 */
+    /** 每圈：算速度 → drive() → 到點換段 */
     private void autoLoop(double dt) {
-        // 8-3 規則 C：Pinpoint 連續 N 圈不是 READY → 停車、Auto 結束
-        // * 跑路徑與動作等待時都檢查、整場不 reset（對應 Swerve_PoseAuto.checkPinpoint()）
+        // 8-3 總時間（跑路徑與動作等待時都算）
         if (isAutoRunning()) {
             autoElapsedSec += dt;
-            if (watchdog.update(isPinpointReady())) {
-                autoState = AutoState.ABORTED;
-                autoMessage = "Pinpoint 掉線：狀態 = " + getPinpointStatus() + "，Auto 已停止";
-            }
         }
 
         switch (autoState) {
@@ -885,7 +771,7 @@ public class SwerveDesktopSim {
         autoMessage = String.format(Locale.US, "車子被往%s推 %.0f cm", dir > 0 ? "左" : "右", kPushMeters * 100);
     }
 
-    /** 對應 SwerveSubsystem.isPinpointReady() */
+    /** Pinpoint 狀態是否 READY（網頁顯示用，程式不再依此停車） */
     private boolean isPinpointReady() {
         return !gyroMissing && !pinpointDropout;
     }
@@ -1064,9 +950,10 @@ public class SwerveDesktopSim {
         }
         driveScale = count == 0 ? 1.0 : sum / count;
 
-        // 10-6 每顆模組 setDesiredState(state, 補償電壓, 平均 cos)
+        // 10-6 每顆模組 setDesiredState(state, 電壓倍率, 平均 cos)
+        double voltageScale = DriveConstants.kNominalVoltageVolts / compVolts;
         for (int i = 0; i < 4; i++) {
-            modules[i].setDesiredState(states[i], compVolts, driveScale);
+            modules[i].setDesiredState(states[i], voltageScale, driveScale);
         }
     }
 
@@ -1238,16 +1125,16 @@ public class SwerveDesktopSim {
         kv(sb, "lx", inLx); kv(sb, "ly", inLy); kv(sb, "rx", inRx);
         kv(sb, "a", inA); kv(sb, "b", inB); kvLast(sb, "lb", inLb);
         sb.append("},\"hh\":{");
-        kv(sb, "enabled", headingHoldEnabled);
-        kv(sb, "holding", holdingHeading);
-        kv(sb, "targetDeg", Math.toDegrees(holdTargetRad));
-        kv(sb, "errDeg", Math.toDegrees(angleWrap(holdTargetRad - getRobotHeadingRad())));
-        kv(sb, "kP", holdGains.kP);
-        kvLast(sb, "omega", holdOmegaRadPerSec);
+        kv(sb, "enabled", teleDrive.isHeadingHoldEnabled());
+        kv(sb, "holding", teleDrive.isHoldingHeading());
+        kv(sb, "targetDeg", Math.toDegrees(teleDrive.getHoldTargetRad()));
+        kv(sb, "errDeg", Math.toDegrees(angleWrap(teleDrive.getHoldTargetRad() - getRobotHeadingRad())));
+        kv(sb, "kP", teleDrive.headingHoldKp);
+        kvLast(sb, "omega", teleDrive.omegaRadPerSec);
         sb.append("},\"stage\":{");
         kv(sb, "x", -inLy); kv(sb, "y", -inLx); kv(sb, "t", -inRx);
-        kv(sb, "dbX", dbX); kv(sb, "dbY", dbY); kv(sb, "dbT", dbT);
-        kv(sb, "slX", slX); kv(sb, "slY", slY); kv(sb, "slT", slT);
+        kv(sb, "dbX", teleDrive.deadbandX); kv(sb, "dbY", teleDrive.deadbandY); kv(sb, "dbT", teleDrive.deadbandTurn);
+        kv(sb, "slX", teleDrive.limitedX); kv(sb, "slY", teleDrive.limitedY); kv(sb, "slT", teleDrive.deadbandTurn);
         kv(sb, "vx", cmdVx); kv(sb, "vy", cmdVy); kv(sb, "omega", cmdOmega);
         kv(sb, "fx", driveVx); kv(sb, "fy", driveVy); kv(sb, "fomega", driveOmega);
         kv(sb, "dt", driveDtSec);
@@ -1273,8 +1160,8 @@ public class SwerveDesktopSim {
         kvLast(sb, "fvy", actualFieldVy);
         sb.append("},\"consts\":{");
         kv(sb, "maxSpeed", DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
-        kv(sb, "teleSpeed", OIConstants.kTeleDriveMaxSpeedMetersPerSecond);
-        kv(sb, "teleOmega", OIConstants.kTeleDriveMaxAngularSpeedRadiansPerSecond);
+        kv(sb, "teleSpeed", DriveConstants.kPhysicalMaxSpeedMetersPerSecond);
+        kv(sb, "teleOmega", DriveConstants.kPhysicalMaxAngularSpeedRadiansPerSecond);
         kv(sb, "track", DriveConstants.kTrackWidthMeters);
         kv(sb, "base", DriveConstants.kWheelBaseMeters);
         kv(sb, "wheelD", ModuleConstants.kWheelDiameterMeters);
@@ -1418,7 +1305,7 @@ public class SwerveDesktopSim {
         HeadingController hc = dtp.getHeadingController();
         if (seg != null) {
             kvStr(sb, "segLabel", seg.label);
-            kvStr(sb, "segType", seg.type.name());
+            kvStr(sb, "segType", (seg.isCurve() ? "CURVE" : "LINE"));
             kv(sb, "segLimit", seg.maxSpeedMps);
             kv(sb, "tx", seg.targetPose.getX());
             kv(sb, "ty", seg.targetPose.getY());
@@ -1459,28 +1346,25 @@ public class SwerveDesktopSim {
             kv(sb, "cy", p[1]);
         }
 
-        // 13-3 Pinpoint 健康檢查（規則 C）
+        // 13-3 Pinpoint 狀態（只顯示，程式不再因掉線停車）
         kv(sb, "pinReady", isPinpointReady());
         kvStr(sb, "pinStatus", getPinpointStatus());
-        kv(sb, "wdBad", watchdog.getBadCount());
-        kv(sb, "wdFaulted", watchdog.isFaulted());
-        kv(sb, "wdSamples", AutoConstants.kPinpointFaultSamples);
 
         // 13-4 調參值
         sb.append("\"gains\":{");
         kv(sb, "kPTranslation", autoGains.kPTranslation);
         kv(sb, "kPTheta", autoGains.kPTheta);
         kv(sb, "kFThetaRadPerSec", autoGains.kFThetaRadPerSec);
-        kv(sb, "pathEndTimeoutSec", autoGains.pathEndTimeoutSec);
+        kv(sb, "pathEndTimeoutSec", AutoConstants.kPathEndTimeoutSec);
         kv(sb, "maxDecelMps2", autoGains.maxDecelMps2);
         kv(sb, "kPCrossTrack", autoGains.kPCrossTrack);
         kv(sb, "maxLateralAccelMps2", autoGains.maxLateralAccelMps2);
         kv(sb, "maxAccelMps2", autoGains.maxAccelMps2);
-        kv(sb, "posTolCm", autoGains.positionToleranceMeters * 100);
-        kv(sb, "headTolDeg", Math.toDegrees(autoGains.headingToleranceRad));
-        kv(sb, "posDeadbandCm", autoGains.positionDeadbandMeters * 100);
-        kv(sb, "headDeadbandDeg", Math.toDegrees(autoGains.headingDeadbandRad));
-        kvLast(sb, "settleTimeSec", autoGains.settleTimeSec);
+        kv(sb, "posTolCm", AutoConstants.kPositionToleranceMeters * 100);
+        kv(sb, "headTolDeg", Math.toDegrees(AutoConstants.kHeadingToleranceRad));
+        kv(sb, "posDeadbandCm", AutoConstants.kPositionDeadbandMeters * 100);
+        kv(sb, "headDeadbandDeg", Math.toDegrees(AutoConstants.kHeadingDeadbandRad));
+        kvLast(sb, "settleTimeSec", AutoConstants.kSettleTimeSec);
         sb.append('}');
         sb.append('}');
     }
@@ -1500,7 +1384,7 @@ public class SwerveDesktopSim {
             PathSegment seg = segments.get(i);
             if (i > 0) sb.append(',');
             sb.append('{');
-            kvStr(sb, "type", seg.type.name());
+            kvStr(sb, "type", (seg.isCurve() ? "CURVE" : "LINE"));
             kvStr(sb, "label", seg.label);
             kv(sb, "x", seg.targetPose.getX());
             kv(sb, "y", seg.targetPose.getY());
@@ -1661,10 +1545,6 @@ public class SwerveDesktopSim {
     // =====================================================================
 
     static class SimModule {
-        // 16-1 驅動前饋（對應 SwerveModule.kDriveFeedforward，真實類別）
-        private static final SimpleMotorFeedforward kDriveFeedforward =
-                new SimpleMotorFeedforward(DriveConstants.kDriveKsPower, DriveConstants.kDriveKvPowerPerMps);
-
         final String name;
         final PidfGains turnPidf;
         final PIDController turningPidController;
@@ -1699,7 +1579,7 @@ public class SwerveDesktopSim {
             this.name = config.podName;
             this.turnPidf = config.turnPidf;
             this.fault = fault;
-            turningPidController = new PIDController(turnPidf.kP, turnPidf.kI, turnPidf.kD);
+            turningPidController = new PIDController(turnPidf.kP, 0.0, turnPidf.kD);
         }
 
         /**
@@ -1745,10 +1625,11 @@ public class SwerveDesktopSim {
             wheelSpeedMps = Math.signum(power12) * magnitudeMps * fault.driveScale;
         }
 
-        /** 對應 SwerveModule.setDesiredState(state, batteryVolts, driveScale) */
-        void setDesiredState(SwerveModuleState state, double batteryVolts, double driveScale) {
+        /** 對應 SwerveModule.setDesiredState(state, voltageScale, driveScale) */
+        void setDesiredState(SwerveModuleState state, double voltageScale, double driveScale) {
             // 16-11 速度太小就停止
-            if (Math.abs(state.speedMetersPerSecond) < ModuleConstants.kMinDriveSpeedMps) {
+            double speedMps = state.speedMetersPerSecond;
+            if (Math.abs(speedMps) < ModuleConstants.kMinDriveSpeedMps) {
                 active = false;
                 cosFactor = 0;
                 preClampPower = 0;
@@ -1757,34 +1638,31 @@ public class SwerveDesktopSim {
             }
             active = true;
 
-            // 16-12 速度 (m/s) → 12 V 下的功率（前饋）→ 電壓補償
-            // ! 電壓讀不到（≤ 0 或 NaN）時當成標稱電壓，避免除以 0
-            double volts = (batteryVolts > 0.0 && !Double.isInfinite(batteryVolts) && !Double.isNaN(batteryVolts))
-                    ? batteryVolts : DriveConstants.kNominalVoltageVolts;
-            double power12 = kDriveFeedforward.calculate(state.speedMetersPerSecond);
-            double power = power12 * (DriveConstants.kNominalVoltageVolts / volts);
-
-            // 16-12-1 乘上四輪共用的降速倍率（夾在 0 ~ 1，NaN 當成 1）
-            cosFactor = Double.isNaN(driveScale) ? 1.0 : clamp(driveScale, 0.0, 1.0);
+            // 16-12 速度 → 12 V 下的功率（前饋）→ 電壓補償 → 四輪共用降速
+            double power12 = DriveConstants.kDriveKsPower * Math.signum(speedMps)
+                    + DriveConstants.kDriveKvPowerPerMps * speedMps;
+            cosFactor = driveScale;
+            double power = power12 * voltageScale;
             applyState(power * cosFactor, state.angle.getRadians());
             // * optimize 只會翻正負號：功率被翻了，目標輪速也跟著翻
-            targetMps = (Math.signum(optPower) == Math.signum(power))
-                    ? state.speedMetersPerSecond : -state.speedMetersPerSecond;
+            targetMps = (Math.signum(optPower) == Math.signum(power)) ? speedMps : -speedMps;
         }
 
         /** 對應 SwerveModule.applyState（ignoreAngle = false；平均 cos 已乘進 power） */
         void applyState(double power, double angleRad) {
+            // 16-13 最佳化：誤差超過 90° 就把目標轉 180°、功率反向
             double current = measuredRad;
-            SwerveModuleState state = SwerveModuleState.optimize(
-                    new SwerveModuleState(power, new Rotation2d(angleRad)), new Rotation2d(current));
-            optAngleRad = state.angle.getRadians();
-            optPower = state.speedMetersPerSecond;
+            double targetRad = angleWrap(angleRad);
+            if (Math.abs(angleWrap(targetRad - current)) > Math.PI / 2.0) {
+                targetRad = angleWrap(targetRad + Math.PI);
+                power = -power;
+            }
+            optAngleRad = targetRad;
+            optPower = power;
 
-            double drivePower = state.speedMetersPerSecond;
-            preClampPower = drivePower;
-            setDrivePower(clamp(drivePower, -1.0, 1.0));
-
-            setTurnPower(calculateTurn(current, state.angle.getRadians()));
+            preClampPower = power;
+            setDrivePower(clamp(power, -1.0, 1.0));
+            setTurnPower(calculateTurn(current, targetRad));
         }
 
         /** 對應 SwerveModule.calculateTurn */
@@ -1809,19 +1687,20 @@ public class SwerveDesktopSim {
 
         // 對應 SwerveModule 的硬體快取寫入
         void setDrivePower(double power) {
-            if (shouldWrite(power, lastDrivePower, ModuleConstants.kDriveCachingTolerance)) {
+            if (shouldWrite(power, lastDrivePower)) {
                 lastDrivePower = power;
             }
         }
 
         void setTurnPower(double power) {
-            if (shouldWrite(power, lastTurnPower, ModuleConstants.kTurnCachingTolerance)) {
+            if (shouldWrite(power, lastTurnPower)) {
                 lastTurnPower = power;
             }
         }
 
-        static boolean shouldWrite(double power, double lastPower, double tolerance) {
-            return Math.abs(power - lastPower) > tolerance || (power == 0 && lastPower != 0);
+        static boolean shouldWrite(double power, double lastPower) {
+            return Math.abs(power - lastPower) > ModuleConstants.kPowerCachingTolerance
+                    || (power == 0 && lastPower != 0);
         }
     }
 }

@@ -81,7 +81,7 @@ public final class PathBuilder {
         Pose2d target = toPose(xInches, yInches, headingDeg);
         String label = String.format("#%d line → (%.1f, %.1f in, %.1f°) ≤ %.2f m/s",
                 segments.size() + 1, xInches, yInches, headingDeg, maxSpeedMps);
-        segments.add(new PathSegment(PathSegment.Type.LINE, target, maxSpeedMps, null, label));
+        segments.add(new PathSegment(target, maxSpeedMps, null, label));
         return this;
     }
 
@@ -133,7 +133,7 @@ public final class PathBuilder {
         BezierCurve bezier = new BezierCurve(pointsMeters, gains);
         String label = String.format("#%d curve(%d cp) → (%.1f, %.1f in, %.1f°) ≤ %.2f m/s",
                 segments.size() + 1, controlCount, xInches, yInches, headingDeg, maxSpeedMps);
-        segments.add(new PathSegment(PathSegment.Type.CURVE, target, maxSpeedMps, bezier, label));
+        segments.add(new PathSegment(target, maxSpeedMps, bezier, label));
         return this;
     }
 

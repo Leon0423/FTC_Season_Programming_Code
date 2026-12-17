@@ -1,12 +1,13 @@
 package org.firstinspires.ftc.teamcode.Swerve.auto;
 
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import java.util.Arrays;
 
 /**
  * 距離參數化的 Bézier 曲線（計畫 2-1），init 時建好，之後只查表
  *
  *   輸入：pointsMeters[0] = 起點（上一段終點）、中間任意數量控制點、最後一個 = 終點（單位 m）
- *   建立時算一次取樣表（N = gains.curveSampleCount 點）：
+ *   建立時算一次取樣表（N = AutoConstants.kCurveSampleCount 點）：
  *     位置、切線單位向量、曲率、累積弧長 s、速度上限 vMax
  *   之後所有查詢都用 sMeters（沿曲線走了多遠的弧長，單位 m）在取樣表裡內插，不用時間。
  *   注意：查詢參數是弧長（m），不是 Bézier 的 t 參數（0 ~ 1），也不是 in
@@ -67,7 +68,7 @@ public final class BezierCurve {
 
     /**
      * @param pointsMeters pointsMeters[i] = {x, y}（單位 m）；[0] = 起點、最後 = 終點、中間 = 控制點
-     * @param gains        讀 curveSampleCount、maxLateralAccelMps2、maxDecelMps2、closestSearchWindowMeters
+     * @param gains        讀 maxLateralAccelMps2、maxDecelMps2（取樣點數、搜尋範圍讀 AutoConstants）
      */
     public BezierCurve(double[][] pointsMeters, AutoGains gains) {
         // 2-1 檢查輸入
@@ -87,10 +88,10 @@ public final class BezierCurve {
         }
 
         // 2-2 讀調參值
-        sampleCount = Math.max(2, gains.curveSampleCount);
+        sampleCount = Math.max(2, AutoConstants.kCurveSampleCount);
         maxLateralAccelMps2 = gains.maxLateralAccelMps2;
         maxDecelMps2 = gains.maxDecelMps2;
-        closestSearchWindowMeters = Math.max(0.0, gains.closestSearchWindowMeters);
+        closestSearchWindowMeters = Math.max(0.0, AutoConstants.kClosestSearchWindowMeters);
 
         // 2-3 建取樣表
         sampleXMeters = new double[sampleCount];

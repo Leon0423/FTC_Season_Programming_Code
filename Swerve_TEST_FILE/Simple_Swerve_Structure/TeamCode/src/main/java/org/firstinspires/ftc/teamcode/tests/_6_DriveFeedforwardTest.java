@@ -12,18 +12,20 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
+import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 
 /**
- * 測試 6：驅動前饋 kS / kV 量測（計畫 0-b）
+ * 測試 6：驅動前饋 kS / kV 量測 + 全速測速（原測試 5 併入這裡）
  *
  *   四輪朝前，直接給驅動馬達「原始功率」（不經過前饋、不乘 cos、沒有電壓補償），
  *   等速度穩定後用 Pinpoint 量平均速度，同時記錄電池電壓。
  *   每筆換算成等效 12 V 功率：p12 = |p| × V / 12，
  *   再做線性回歸 p12 = kS + kV · v，結果抄回 DriveConstants 2-3。
+ *   最後一段是功率 1.0（全速）：畫面另外顯示最高速度、實測 / 理論速度比。
  *
- *   ! 要先跑完測試 1 ~ 4（方向、offset、轉向 PID、Pinpoint 方向都要正確）。
+ *   ! 要先跑完測試 1、2，轉向 PID 與 Pinpoint 方向也要先確認（PIDF_LiveTuner、Pedro Pinpoint Tuner）。
  *   ! 場地 144 in ≈ 3.66 m：每段最多跑 kMaxTravelMeters，方向每段交替（前 → 後 → 前 …），
- *   ! 車子放在場地中間、前後都要留空間。
+ *   ! 車子放在場地一端、前方至少留 3 m。
  *
  *   按鍵（START 之後）：
  *     A：跑下一個功率（第一次按 = 開始）
@@ -58,7 +60,8 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
     // =====================================================================
 
     // * 要測的原始功率（範圍 0 ~ 1），可自行增減；高功率跑不到穩定就刪掉
-    private static final double[] kPowers = {0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8};
+    // * 最後一個 1.0 = 全速測速（原測試 5）
+    private static final double[] kPowers = {0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 1.0};
 
     private static final double kAlignSec = 0.5;             // 單位 s：開跑前輪子對齊 0° 的時間
     private static final double kIgnoreSec = 0.4;            // 單位 s：加速初期不判斷穩定
@@ -66,7 +69,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
     private static final double kSteadyToleranceMps = 0.03;  // 單位 m/s：相鄰兩區間平均速度差小於此值算穩定
     private static final double kMeasureSec = 0.5;           // 單位 s：穩定後的量測時間
     private static final double kMinMeasureSec = 0.2;        // 單位 s：撞到距離上限時，量測至少要這麼久才記錄
-    private static final double kMaxTravelMeters = 1.5;      // 單位 m：每段最多行走距離（場地 3.66 m）
+    private static final double kMaxTravelMeters = 3.0;      // 單位 m：每段最多行走距離（場地 3.66 m）
     private static final double kMaxRunSec = 5.0;            // 單位 s：每段最長時間（卡住沒前進時的保險）
     private static final double kMinRSquared = 0.95;         // 回歸 R² 低於此值顯示警告
 
@@ -76,12 +79,11 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
 
     // 硬體
     private final SwerveModule[] modules = new SwerveModule[4];   // 順序 FL, FR, BL, BR
-    private GoBildaPinpointDriver pinpoint = null;
-    private VoltageSensor voltageSensor = null;
+    private GoBildaPinpointDriver pinpoint;
+    private VoltageSensor voltageSensor;
 
     // 感測器快取（每個 loop 讀一次）
     private double batteryVolts = 0.0;
-    private boolean pinpointReady = false;
     private double xMeters = 0.0;
     private double yMeters = 0.0;
     private double headingRad = 0.0;
@@ -100,6 +102,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
     private double startXMeters = 0.0;
     private double startYMeters = 0.0;
     private double travelMeters = 0.0;
+    private double peakSpeedMps = 0.0;        // 這段 |前方速度| 的最大值
     private String message = "按 A 開始第一段";
 
     // 穩定判斷
@@ -119,6 +122,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
     private final double[] sampleVolts = new double[kPowers.length];       // 平均電池電壓
     private final double[] samplePower12 = new double[kPowers.length];     // 等效 12 V 功率
     private final boolean[] sampleForward = new boolean[kPowers.length];
+    private final double[] samplePeakSpeedMps = new double[kPowers.length]; // 這段最高速度
     private double[] fit = null;              // {kS, kV, R²}；樣本不足時為 null
 
     // 按鍵邊緣偵測
@@ -141,9 +145,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
         }
 
         // 3-3 START：Pinpoint 位置 / 朝向歸零（heading 0 = 車頭方向）
-        if (pinpoint != null) {
-            pinpoint.setPosition(new Pose2D(DistanceUnit.METER, 0.0, 0.0, AngleUnit.RADIANS, 0.0));
-        }
+        pinpoint.setPosition(new Pose2D(DistanceUnit.METER, 0.0, 0.0, AngleUnit.RADIANS, 0.0));
         loopTimer.reset();
 
         // 3-4 主迴圈
@@ -170,22 +172,21 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
 
     private void initHardware() {
         // 4-1 Bulk read 自動快取
-        TestUtil.enableBulkRead(hardwareMap);
+        SwerveSubsystem.enableBulkRead(hardwareMap);
 
         // 4-2 四顆模組（直接用 DriveConstants.kAllPods，不建 SwerveSubsystem）
         for (int i = 0; i < 4; i++) {
             modules[i] = new SwerveModule(hardwareMap, DriveConstants.kAllPods[i]);
         }
 
-        // 4-3 Pinpoint：設定跟 SwerveSubsystem.initGyro() 9-1-1 完全相同
-        pinpoint = hardwareMap.tryGet(GoBildaPinpointDriver.class, GyroConstants.kPinpointName);
-        if (pinpoint != null) {
-            pinpoint.setEncoderResolution(GyroConstants.kPinpointPodType);
-            pinpoint.setOffsets(GyroConstants.kPinpointXPodOffsetMm,
-                    GyroConstants.kPinpointYPodOffsetMm, DistanceUnit.MM);
-            pinpoint.setEncoderDirections(GyroConstants.kPinpointXPodDirection,
-                    GyroConstants.kPinpointYPodDirection);
-        }
+        // 4-3 Pinpoint：設定跟 SwerveSubsystem 建構子相同
+        // * 要讀 Pinpoint 速度（getVelX / getVelY），SwerveSubsystem 沒有提供，所以這裡直接用 driver
+        pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, GyroConstants.kPinpointName);
+        pinpoint.setEncoderResolution(GyroConstants.kPinpointPodType);
+        pinpoint.setOffsets(GyroConstants.kPinpointXPodOffsetMm,
+                GyroConstants.kPinpointYPodOffsetMm, DistanceUnit.MM);
+        pinpoint.setEncoderDirections(GyroConstants.kPinpointXPodDirection,
+                GyroConstants.kPinpointYPodDirection);
 
         // 4-4 電壓感測器（跟 SwerveSubsystem 一樣取第一個）
         voltageSensor = hardwareMap.voltageSensor.iterator().next();
@@ -196,34 +197,22 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
     // =====================================================================
 
     private void readSensors() {
-        // 5-1 轉向編碼器（含合理檢查），每圈一次
+        // 5-1 轉向編碼器，每圈一次
         for (SwerveModule m : modules) m.update();
 
         // 5-2 電池電壓
         batteryVolts = voltageSensor.getVoltage();
 
-        // 5-3 Pinpoint
-        pinpointReady = false;
-        if (pinpoint == null) return;
+        // 5-3 Pinpoint（距離一律用 METER，速度單位 m/s）
         pinpoint.update();
-        if (pinpoint.getDeviceStatus() != GoBildaPinpointDriver.DeviceStatus.READY) return;
-
-        double x = pinpoint.getPosX(DistanceUnit.METER);
-        double y = pinpoint.getPosY(DistanceUnit.METER);
-        double h = pinpoint.getHeading(AngleUnit.RADIANS);
+        xMeters = pinpoint.getPosX(DistanceUnit.METER);
+        yMeters = pinpoint.getPosY(DistanceUnit.METER);
+        headingRad = pinpoint.getHeading(AngleUnit.RADIANS);
         double vxFieldMps = pinpoint.getVelX(DistanceUnit.METER);
         double vyFieldMps = pinpoint.getVelY(DistanceUnit.METER);
-        // ! I2C 讀取失敗可能出現 NaN，這圈當成 Pinpoint 不可用
-        if (!isFinite(x) || !isFinite(y) || !isFinite(h)
-                || !isFinite(vxFieldMps) || !isFinite(vyFieldMps)) return;
-
-        xMeters = x;
-        yMeters = y;
-        headingRad = h;
 
         // 5-4 場地速度轉到機器人座標（旋轉 -heading），取前方分量
-        forwardSpeedMps = vxFieldMps * Math.cos(h) + vyFieldMps * Math.sin(h);
-        pinpointReady = true;
+        forwardSpeedMps = vxFieldMps * Math.cos(headingRad) + vyFieldMps * Math.sin(headingRad);
     }
 
     // =====================================================================
@@ -264,17 +253,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
 
     /** 開始一段：先進入對齊階段（還不會動） */
     private void startRun(int index) {
-        // 7-1 開始前檢查
-        if (anyEncoderFault()) {
-            message = "! 有 pod 編碼器 FAULT，不能開始";
-            return;
-        }
-        if (!pinpointReady) {
-            message = "! Pinpoint 不是 READY，不能開始";
-            return;
-        }
-
-        // 7-2 進入對齊
+        // 7-1 進入對齊
         runIndex = index;
         phase = Phase.ALIGN;
         phaseTimer.reset();
@@ -308,6 +287,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
             startXMeters = xMeters;
             startYMeters = yMeters;
             travelMeters = 0.0;
+            peakSpeedMps = 0.0;
             resetAccumulators();
             phase = Phase.ACCEL;
             phaseTimer.reset();
@@ -325,6 +305,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
     private void updateDrive() {
         // 7-4-1 距離上限：跑太遠就結束（量測時間夠才記錄）
         travelMeters = Math.hypot(xMeters - startXMeters, yMeters - startYMeters);
+        peakSpeedMps = Math.max(peakSpeedMps, Math.abs(forwardSpeedMps));
         if (travelMeters >= kMaxTravelMeters) {
             double measuredSec = phase == Phase.MEASURE ? phaseTimer.seconds() : 0.0;
             if (measuredSec >= kMinMeasureSec && measureCount > 0) {
@@ -387,6 +368,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
             samplePower12[runIndex] =
                     Math.abs(runPower) * avgVolts / DriveConstants.kNominalVoltageVolts;
             sampleForward[runIndex] = runPower > 0;
+            samplePeakSpeedMps[runIndex] = peakSpeedMps;
 
             // ! 速度方向跟功率相反：馬達方向或 Pinpoint 方向設定有問題
             if (avgSpeedMps * runPower < 0) {
@@ -410,19 +392,7 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
     private void checkSafety() {
         if (phase == Phase.IDLE) return;
 
-        // 7-6-1 編碼器 FAULT：輪向不可信
-        if (anyEncoderFault()) {
-            abortRun("pod 編碼器 FAULT");
-            return;
-        }
-
-        // 7-6-2 Pinpoint 不可用：速度與距離都量不到
-        if (!pinpointReady) {
-            abortRun("Pinpoint 不是 READY");
-            return;
-        }
-
-        // 7-6-3 跑太久（卡住、打滑）
+        // 7-6-1 跑太久（卡住、打滑）
         if ((phase == Phase.ACCEL || phase == Phase.MEASURE) && driveTimer.seconds() > kMaxRunSec) {
             abortRun("超過最長時間（是否卡住？）");
         }
@@ -508,24 +478,32 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
         // 9-2 即時量測
         telemetry.addLine();
         telemetry.addLine(String.format("電池 %.2f V   Pinpoint %s",
-                batteryVolts, pinpoint == null ? "! 找不到" : pinpoint.getDeviceStatus().toString()));
+                batteryVolts, pinpoint.getDeviceStatus()));
         telemetry.addLine(String.format("前方速度 %.3f m/s   朝向 %.1f°   本段距離 %.2f / %.2f m",
                 forwardSpeedMps, Math.toDegrees(headingRad), travelMeters, kMaxTravelMeters));
-        if (anyEncoderFault()) {
-            telemetry.addLine("! 有 pod 編碼器 FAULT：" + faultNames());
-        }
 
         // 9-3 樣本表
         telemetry.addLine();
-        telemetry.addLine("功率  方向  速度 m/s  電壓 V   p12");
+        telemetry.addLine("功率  方向  速度 m/s  最高 m/s  電壓 V   p12");
         for (int i = 0; i < kPowers.length; i++) {
             if (sampleValid[i]) {
-                telemetry.addLine(String.format("%.2f  %s  %.3f  %.2f  %.3f",
-                        kPowers[i], sampleForward[i] ? "前" : "後",
-                        sampleSpeedMps[i], sampleVolts[i], samplePower12[i]));
+                telemetry.addLine(String.format("%.2f  %s  %.3f  %.3f  %.2f  %.3f",
+                        kPowers[i], sampleForward[i] ? "前" : "後", sampleSpeedMps[i],
+                        samplePeakSpeedMps[i], sampleVolts[i], samplePower12[i]));
             } else {
                 telemetry.addLine(String.format("%.2f  --", kPowers[i]));
             }
+        }
+
+        // 9-3-1 全速（最後一個功率）：實測 / 理論
+        // * 理論速度 = 功率 × kPhysicalMaxSpeedMetersPerSecond × (電池電壓 / 12 V)；正常約 75 ~ 85%
+        int fullIndex = kPowers.length - 1;
+        if (sampleValid[fullIndex]) {
+            double theoryMps = kPowers[fullIndex] * DriveConstants.kPhysicalMaxSpeedMetersPerSecond
+                    * sampleVolts[fullIndex] / DriveConstants.kNominalVoltageVolts;
+            telemetry.addLine(String.format("全速 %.2f：穩定 %.3f / 理論 %.3f m/s = %.0f%%（明顯更低 → 齒輪比 / RPM 設錯或機構太緊）",
+                    kPowers[fullIndex], sampleSpeedMps[fullIndex], theoryMps,
+                    100.0 * sampleSpeedMps[fullIndex] / theoryMps));
         }
 
         // 9-4 回歸結果
@@ -593,21 +571,6 @@ public class _6_DriveFeedforwardTest extends LinearOpMode {
         measureSpeedSumMps = 0.0;
         measureVoltsSum = 0.0;
         measureCount = 0;
-    }
-
-    private boolean anyEncoderFault() {
-        for (SwerveModule m : modules) {
-            if (m.getEncoderHealth() == SwerveModule.EncoderHealth.FAULT) return true;
-        }
-        return false;
-    }
-
-    private String faultNames() {
-        StringBuilder sb = new StringBuilder();
-        for (SwerveModule m : modules) {
-            if (m.getEncoderHealth() == SwerveModule.EncoderHealth.FAULT) sb.append(m.getName()).append(' ');
-        }
-        return sb.toString().trim();
     }
 
     private static boolean isFinite(double value) {

@@ -13,8 +13,7 @@ import org.firstinspires.ftc.teamcode.Swerve.auto.AutoGains;
 import org.firstinspires.ftc.teamcode.Swerve.auto.FieldSpeeds;
 import org.firstinspires.ftc.teamcode.Swerve.auto.PathBuilder;
 import org.firstinspires.ftc.teamcode.Swerve.auto.PathSegment;
-import org.firstinspires.ftc.teamcode.Swerve.auto.PinpointWatchdog;
-import org.firstinspires.ftc.teamcode.Swerve.auto.SegmentRunner;
+import org.firstinspires.ftc.teamcode.Swerve.auto.SegmentCommand;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -28,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 自寫 Auto 實車即時調參（計畫 1-7，電腦透過 HTTP 控制）
  *
- *   跟 Swerve_PoseAuto 用同一套 SegmentRunner / DriveToPoseCommand / FollowCurveCommand，
+ *   跟 Swerve_PoseAuto 用同一個 SegmentCommand，
  *   差別是：路徑由電腦送過來、調參值可以在兩次測試之間即時改、每段跑完回報誤差與速度統計。
  *
  *   用法：
@@ -43,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *     每段的位置 / 角度都是相對「起點」，不是相對上一段
  *
  *   HTTP API：
- *     GET  /api/state                目前模式、Pinpoint、位置、調參值、執行中這段的即時誤差
+ *     GET  /api/state                目前模式、位置、調參值、執行中這段的即時誤差
  *     GET  /api/gains                目前調參值
  *     POST /api/gains                {"kPTranslation":6, "kPTheta":3, "maxAccelMps2":1, "maxDecelMps2":0.8,
  *                                     "kPCrossTrack":3, "maxLateralAccelMps2":1}（沒給的不改）或 {"reset":true}
@@ -93,27 +92,25 @@ public class AutoLiveTuner extends LinearOpMode {
     private static final double[] kRangeKP = {0.0, 30.0};           // kPTranslation / kPTheta / kPCrossTrack
     private static final double[] kRangeAccelMps2 = {0.1, 5.0};     // 加速度 / 減速度 / 側向加速度，單位 m/s²
     private static final double[] kRangeFThetaRadPerSec = {0.0, 1.0}; // 朝向 F 項，單位 rad/s
-    private static final double[] kRangeEndTimeoutSec = {0.1, 3.0};   // 尾端逾時，單位 s
 
     // =====================================================================
     // 2. 欄位：底盤與調參值
     // =====================================================================
 
     private SwerveSubsystem swerve;
-    // * 唯一一份 AutoGains：所有 Command 都讀它，只在主迴圈改
-    private final AutoGains gains = AutoGains.defaults();
+    // * 所有 Command 都讀這一份，只在主迴圈改；reset 時換成新的一份（執行中不能 reset）
+    private AutoGains gains = AutoGains.defaults();
 
     // =====================================================================
     // 3. 欄位：執行狀態（只有主迴圈改）
     // =====================================================================
 
     private Mode mode = Mode.IDLE;
-    private final List<SegmentRunner> runners = new ArrayList<>();
+    private final List<SegmentCommand> runners = new ArrayList<>();
     private final List<SegmentStats> stats = new ArrayList<>();
     private int runId = 0;
     private int segmentIndex = 0;
     private boolean pausing = false;                       // true = 這段到點了，正在段間停頓
-    private final PinpointWatchdog watchdog = new PinpointWatchdog(AutoConstants.kPinpointFaultSamples);
     private final ElapsedTime segmentTimer = new ElapsedTime();
     private final ElapsedTime pauseTimer = new ElapsedTime();
     private final ElapsedTime loopTimer = new ElapsedTime();
@@ -144,7 +141,7 @@ public class AutoLiveTuner extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        // 5-1 底盤（建構子會設 bulk read AUTO、陀螺儀、電壓）
+        // 5-1 底盤
         swerve = new SwerveSubsystem(hardwareMap);
         gainsJson = buildGainsJson();
 
@@ -245,7 +242,7 @@ public class AutoLiveTuner extends LinearOpMode {
                 builder.line(x0Inches, y0Inches, h0Deg, kReturnSpeedMps);
             }
             for (PathSegment segment : builder.build()) {
-                runners.add(new SegmentRunner(segment, swerve, gains));
+                runners.add(new SegmentCommand(swerve, segment, gains));
                 stats.add(new SegmentStats(segment));
             }
         } catch (IllegalArgumentException e) {
@@ -259,7 +256,6 @@ public class AutoLiveTuner extends LinearOpMode {
         runId = id;
         segmentIndex = 0;
         pausing = false;
-        watchdog.reset();
         lastPose = startPose;
         lastMessage = "";
         setMode(Mode.RUNNING);
@@ -267,12 +263,6 @@ public class AutoLiveTuner extends LinearOpMode {
 
     /** RUNNING 時每圈呼叫一次 */
     private void runStep(double dtSec) {
-        // 6-4 規則 C：Pinpoint 連續 N 圈不是 READY → 中止（不退回輪子 encoder）
-        if (watchdog.update(swerve.isPinpointReady())) {
-            abortRun("Pinpoint 掉線：狀態 = " + swerve.getPinpointStatus());
-            return;
-        }
-
         // 6-5 段間停頓：停車，時間到才換下一段
         if (pausing) {
             swerve.stopModules();
@@ -288,7 +278,7 @@ public class AutoLiveTuner extends LinearOpMode {
         }
 
         // 6-6 跑目前這段
-        SegmentRunner runner = runners.get(segmentIndex);
+        SegmentCommand runner = runners.get(segmentIndex);
         SegmentStats segmentStats = stats.get(segmentIndex);
         if (!runner.isStarted()) {
             runner.initialize();
@@ -299,15 +289,9 @@ public class AutoLiveTuner extends LinearOpMode {
         segmentStats.update(runner, swerve.getPose(), lastPose, dtSec, gains);
         lastPose = swerve.getPose();
 
-        // 6-7 到點或中止
+        // 6-7 到點
         if (runner.isFinished()) {
-            boolean aborted = runner.wasAborted();
-            runner.end(aborted);
-            swerve.stopModules();
-            if (aborted) {
-                abortRun(runner.getAbortReason());
-                return;
-            }
+            runner.end(false);
             segmentStats.finish(runner, segmentTimer.seconds());
             pausing = true;
             pauseTimer.reset();
@@ -323,7 +307,6 @@ public class AutoLiveTuner extends LinearOpMode {
     /** 中止：結束目前這段的 Command、停車、回報 */
     private void abortRun(String reason) {
         if (segmentIndex < runners.size()) {
-            runners.get(segmentIndex).end(true);
             // * 段間停頓時中止：這段已經到點，結果保留 OK
             if (!pausing) stats.get(segmentIndex).result = "ABORTED：" + reason;
         }
@@ -389,7 +372,7 @@ public class AutoLiveTuner extends LinearOpMode {
         JSONObject json = new JSONObject(body.isEmpty() ? "{}" : body);
         if (json.optBoolean("reset", false)) {
             commands.add(() -> {
-                copyGains(AutoGains.defaults(), gains);
+                gains = AutoGains.defaults();
                 gainsJson = buildGainsJson();
             });
             return TunerHttpServer.Response.ok("{\"ok\":true,\"reset\":true}");
@@ -403,7 +386,6 @@ public class AutoLiveTuner extends LinearOpMode {
         final Double maxDecelMps2 = readValue(json, "maxDecelMps2", kRangeAccelMps2);
         final Double maxLateralAccelMps2 = readValue(json, "maxLateralAccelMps2", kRangeAccelMps2);
         final Double kFThetaRadPerSec = readValue(json, "kFThetaRadPerSec", kRangeFThetaRadPerSec);
-        final Double pathEndTimeoutSec = readValue(json, "pathEndTimeoutSec", kRangeEndTimeoutSec);
 
         commands.add(() -> {
             if (kPTranslation != null) gains.kPTranslation = kPTranslation;
@@ -413,7 +395,6 @@ public class AutoLiveTuner extends LinearOpMode {
             if (maxDecelMps2 != null) gains.maxDecelMps2 = maxDecelMps2;
             if (maxLateralAccelMps2 != null) gains.maxLateralAccelMps2 = maxLateralAccelMps2;
             if (kFThetaRadPerSec != null) gains.kFThetaRadPerSec = kFThetaRadPerSec;
-            if (pathEndTimeoutSec != null) gains.pathEndTimeoutSec = pathEndTimeoutSec;
             gainsJson = buildGainsJson();
         });
         return TunerHttpServer.Response.ok("{\"ok\":true}");
@@ -518,18 +499,16 @@ public class AutoLiveTuner extends LinearOpMode {
         StringBuilder sb = new StringBuilder(512);
         sb.append(String.format(Locale.US,
                 "{\"ok\":true,\"mode\":\"%s\",\"started\":%b,\"loopHz\":%.1f,\"voltage\":%.2f,"
-                        + "\"pinpoint\":%s,\"pinpointBad\":%d,"
                         + "\"pose\":{\"xIn\":%.2f,\"yIn\":%.2f,\"headingDeg\":%.2f},"
                         + "\"runId\":%d,\"lastRunId\":%d,\"message\":%s,\"gains\":%s",
                 mode, started, loopHz, swerve.getBatteryVolts(),
-                TunerHttpServer.quote(swerve.getPinpointStatus()), watchdog.getBadCount(),
                 DistanceUnit.METER.toInches(pose.getX()), DistanceUnit.METER.toInches(pose.getY()),
                 Math.toDegrees(pose.getHeading()),
                 runId, lastRunId, TunerHttpServer.quote(lastMessage), gainsJson));
 
         // 8-1 執行中：這段的即時誤差
         if (mode == Mode.RUNNING && segmentIndex < runners.size()) {
-            SegmentRunner runner = runners.get(segmentIndex);
+            SegmentCommand runner = runners.get(segmentIndex);
             FieldSpeeds output = runner.getLastOutput();
             sb.append(String.format(Locale.US,
                     ",\"segment\":{\"index\":%d,\"count\":%d,\"label\":%s,\"pausing\":%b,"
@@ -550,10 +529,10 @@ public class AutoLiveTuner extends LinearOpMode {
         return String.format(Locale.US,
                 "{\"kPTranslation\":%.4f,\"kPTheta\":%.4f,\"kPCrossTrack\":%.4f,"
                         + "\"maxAccelMps2\":%.4f,\"maxDecelMps2\":%.4f,\"maxLateralAccelMps2\":%.4f,"
-                        + "\"kFThetaRadPerSec\":%.4f,\"pathEndTimeoutSec\":%.4f}",
+                        + "\"kFThetaRadPerSec\":%.4f}",
                 gains.kPTranslation, gains.kPTheta, gains.kPCrossTrack,
                 gains.maxAccelMps2, gains.maxDecelMps2, gains.maxLateralAccelMps2,
-                gains.kFThetaRadPerSec, gains.pathEndTimeoutSec);
+                gains.kFThetaRadPerSec);
     }
 
     /** 一次測試的完整結果 */
@@ -578,9 +557,8 @@ public class AutoLiveTuner extends LinearOpMode {
                 ? "http://192.168.43.1:" + kHttpPort : "伺服器啟動失敗：" + serverError);
         telemetry.addData("模式", "%s%s", mode, started ? "" : "（按 START 才能跑）");
         telemetry.addData("迴圈", "%.0f Hz", loopHz);
-        telemetry.addData("Pinpoint", swerve.getPinpointStatus());
         if (mode == Mode.RUNNING && segmentIndex < runners.size()) {
-            SegmentRunner runner = runners.get(segmentIndex);
+            SegmentCommand runner = runners.get(segmentIndex);
             telemetry.addData("段", "%d / %d：%s", segmentIndex + 1, runners.size(), runner.segment.label);
             telemetry.addData("誤差", "%.1f cm / %.1f°",
                     DistanceUnit.METER.toCm(runner.getDistanceErrorMeters()),
@@ -628,18 +606,6 @@ public class AutoLiveTuner extends LinearOpMode {
 
     private static boolean isFinite(double value) {
         return !Double.isNaN(value) && !Double.isInfinite(value);
-    }
-
-    /** 只複製調參工具會改的欄位（其他欄位本來就跟 defaults 相同） */
-    private static void copyGains(AutoGains from, AutoGains to) {
-        to.kPTranslation = from.kPTranslation;
-        to.kPTheta = from.kPTheta;
-        to.kPCrossTrack = from.kPCrossTrack;
-        to.maxAccelMps2 = from.maxAccelMps2;
-        to.maxDecelMps2 = from.maxDecelMps2;
-        to.maxLateralAccelMps2 = from.maxLateralAccelMps2;
-        to.kFThetaRadPerSec = from.kFThetaRadPerSec;
-        to.pathEndTimeoutSec = from.pathEndTimeoutSec;
     }
 
     // =====================================================================
@@ -711,7 +677,7 @@ public class AutoLiveTuner extends LinearOpMode {
             }
         }
 
-        void update(SegmentRunner runner, Pose2d pose, Pose2d lastPose, double dtSec, AutoGains gains) {
+        void update(SegmentCommand runner, Pose2d pose, Pose2d lastPose, double dtSec, AutoGains gains) {
             // 10-2-1 速度
             FieldSpeeds output = runner.getLastOutput();
             if (output != null) maxCmdSpeedMps = Math.max(maxCmdSpeedMps, output.getSpeedMps());
@@ -727,7 +693,7 @@ public class AutoLiveTuner extends LinearOpMode {
 
             // 10-2-3 朝向過衝：誤差變號（往反方向）就是轉過頭
             double headingErrorRad = runner.getHeadingErrorRad();
-            if (headingSign == 0 && Math.abs(headingErrorRad) > gains.headingDeadbandRad) {
+            if (headingSign == 0 && Math.abs(headingErrorRad) > AutoConstants.kHeadingDeadbandRad) {
                 headingSign = headingErrorRad > 0 ? 1 : -1;
             }
             if (headingSign != 0) {
@@ -762,7 +728,7 @@ public class AutoLiveTuner extends LinearOpMode {
             }
         }
 
-        void finish(SegmentRunner runner, double elapsedSec) {
+        void finish(SegmentCommand runner, double elapsedSec) {
             // * END_TIMEOUT = 尾端逾時才換段（沒停穩），調 kP / kF 時要看這個
             // * SEGMENT_TIMEOUT = 超過預估時間還沒到點（被擋住，或速度 / 加速度設太低）
             if (runner.endedBySegmentTimeout()) {

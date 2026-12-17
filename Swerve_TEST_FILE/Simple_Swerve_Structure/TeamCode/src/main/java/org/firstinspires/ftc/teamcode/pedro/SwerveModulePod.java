@@ -102,8 +102,7 @@ public class SwerveModulePod implements SwervePod {
      */
     @Override
     public void move(double targetAngleRad, double drivePower, boolean ignoreAngleChanges) {
-        // 4-1 讀一次轉向編碼器（含合理檢查）；FAULT 時 setDesiredPower 會自己停
-        // ? Pedro 不會「四顆一起停」，只停壞掉那一顆；比賽前若要更保守需另外處理
+        // 4-1 讀一次轉向編碼器
         module.update();
 
         // 4-2 輸出

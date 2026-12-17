@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.Swerve.auto;
 
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.trajectory.TrapezoidProfile;
 
 /**
@@ -34,8 +35,11 @@ public final class HeadingController {
     // 1. 欄位
     // =====================================================================
 
-    // 1-1 調參值（每圈直接讀，調參工具改了立即生效）
+    // 1-1 調參值（每圈直接讀，調參工具改了立即生效）與 profile 上限（鎖死常數）
     private final AutoGains gains;
+    private static final TrapezoidProfile.Constraints kConstraints = new TrapezoidProfile.Constraints(
+            AutoConstants.kMaxAngularSpeedRadiansPerSecond,
+            AutoConstants.kMaxAngularAccelerationRadiansPerSecondSquared);
 
     // 1-2 連續朝向（不 wrap，可超過 ±π）
     private double continuousHeadingRad = 0.0;
@@ -47,8 +51,6 @@ public final class HeadingController {
 
     // 1-4 狀態
     private boolean started = false;
-    private boolean startPending = false;      // retarget() 在 start() 之前被呼叫：等下一圈用量到的朝向 start
-    private double pendingTargetRad = 0.0;
 
     // =====================================================================
     // 2. 建構子
@@ -80,7 +82,6 @@ public final class HeadingController {
         // 3-3 profile 從目前朝向、角速度 0 開始
         setpoint = new TrapezoidProfile.State(continuousHeadingRad, 0.0);
         started = true;
-        startPending = false;
     }
 
     /**
@@ -89,14 +90,9 @@ public final class HeadingController {
      *   - 新目標跟目前 goal 是同一個角度（曲線交接 DriveToPose 的情況）→ goal 完全不動，
      *   - 避免車頭還落後很多時重新展開換到另一邊（L6）。
      *   - 不同角度 → 從目前連續朝向重新展開一次（走最短邊）。
-     *   注意：還沒 start() 過時不知道目前朝向，改成下一圈 calculate() 用量到的朝向 start()
+     * ! 只能在 start() 之後呼叫（DriveToPoseController 已保證）
      */
     public void retarget(double targetRad) {
-        if (!started) {
-            startPending = true;
-            pendingTargetRad = targetRad;
-            return;
-        }
         if (Math.abs(AutoMath.angleWrapRad(targetRad - goalRad)) < 1e-9) {
             return;
         }
@@ -113,10 +109,7 @@ public final class HeadingController {
      * @return 角速度命令，單位 rad/s（逆時針為正）
      */
     public double calculate(double headingRad, double dtSec) {
-        // 4-1 還沒開始：retarget() 先呼叫的話，用這圈量到的朝向開始
-        if (startPending) {
-            start(headingRad, pendingTargetRad);
-        }
+        // 4-1 還沒開始：輸出 0
         if (!started) {
             return 0.0;
         }
@@ -127,11 +120,8 @@ public final class HeadingController {
         lastHeadingRad = headingRad;
 
         // 4-3 profile 往前走 dt（跟 ProfiledPIDController.calculate 同樣的數學，週期改用 dt）
-        TrapezoidProfile.Constraints constraints = new TrapezoidProfile.Constraints(
-                Math.max(1e-6, gains.maxOmegaRadPerSec),
-                Math.max(1e-6, gains.maxAlphaRadPerSec2));
         TrapezoidProfile profile = new TrapezoidProfile(
-                constraints, new TrapezoidProfile.State(goalRad, 0.0), setpoint);
+                kConstraints, new TrapezoidProfile.State(goalRad, 0.0), setpoint);
         TrapezoidProfile.State next = profile.calculate(dtClampedSec);
         // * 複製一份：calculate() 走完時會回傳 profile 內部物件
         setpoint = new TrapezoidProfile.State(next.position, next.velocity);
@@ -139,7 +129,7 @@ public final class HeadingController {
         // 4-4 到達：誤差在死區內，而且 profile 已經走到 goal → 輸出 0
         // * 用死區（headingDeadbandRad）不用到點容許（headingToleranceRad），車頭才會繼續收斂，不會停在容許邊緣
         double goalErrorRad = goalRad - continuousHeadingRad;
-        boolean inDeadband = Math.abs(goalErrorRad) < gains.headingDeadbandRad;
+        boolean inDeadband = Math.abs(goalErrorRad) < AutoConstants.kHeadingDeadbandRad;
         if (isProfileDone() && inDeadband) {
             return 0.0;
         }
@@ -170,11 +160,6 @@ public final class HeadingController {
     /** 目標 − 連續朝向，單位 rad（不 wrap；還沒開始時為 0） */
     public double getErrorRad() {
         return started ? goalRad - continuousHeadingRad : 0.0;
-    }
-
-    /** 目標（連續朝向座標，可能超過 ±π），單位 rad */
-    public double getGoalRad() {
-        return goalRad;
     }
 
     /** profile 目前的 setpoint 位置（連續朝向座標），單位 rad */

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.Swerve.auto;
 
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Pose2d;
 
 /**
@@ -75,7 +76,7 @@ public final class CurveFollower {
      * @param endHeadingRad 終點車頭角度，單位 rad
      * @param maxSpeedMps   這段的速度上限，單位 m/s
      *   - s 歸 0；朝向控制器在第一圈 calculate() 用量到的朝向重新 start
-     *   - 上次速度沿用內部 DriveToPose 的值（不歸零，跟 DriveToPose.setTarget 一致）
+     *   - 上次速度歸 0：新的一段一定從靜止開始
      */
     public void setPath(BezierCurve curve, double endHeadingRad, double maxSpeedMps) {
         if (curve == null) {
@@ -93,7 +94,7 @@ public final class CurveFollower {
         this.endPose = new Pose2d(endPoint[0], endPoint[1], endHeadingRad);
 
         sMeters = 0.0;
-        lastSpeedMps = driveToPose.getLastSpeedMps();
+        lastSpeedMps = 0.0;
         crossTrackErrorMeters = 0.0;
         handedOff = false;
         headingStartPending = true;
@@ -144,7 +145,7 @@ public final class CurveFollower {
 
         // 4-4 交接：剩餘 < curveHandoffMeters → DriveToPose 停穩
         // * 朝向控制器不 reset、上次速度沿用 → 速度與角速度都連續（L9）
-        if (remainingMeters < gains.curveHandoffMeters) {
+        if (remainingMeters < AutoConstants.kCurveHandoffMeters) {
             driveToPose.setTarget(endPose, maxSpeedMps, true);
             driveToPose.setLastSpeedMps(lastSpeedMps);
             handedOff = true;

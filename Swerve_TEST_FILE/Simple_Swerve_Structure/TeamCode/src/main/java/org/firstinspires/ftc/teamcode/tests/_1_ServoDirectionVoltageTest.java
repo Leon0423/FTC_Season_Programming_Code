@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
+import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
 
 /**
@@ -25,7 +26,7 @@ import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
  *     5. Y：重設電壓紀錄
  *
  *   判斷：
- *     - 方向：按 RB 時從上往下看，逆時針 = 維持，順時針 = 把 TurnServoReversed 反過來
+ *     - 方向：按 RB 時從上往下看，逆時針 = 維持，順時針 = 把 turnServoReversed 反過來
  *     - 回授：程式自動判斷「正功率時角度是否變大」，顯示錯誤代表編碼器跟伺服方向不一致
  *
  * 檔案分區：
@@ -75,8 +76,8 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        // 3-1 取得硬體、設定伺服方向（跟 SwerveModule 一樣用 TurnServoReversed）
-        TestUtil.enableBulkRead(hardwareMap);
+        // 3-1 取得硬體、設定伺服方向（跟 SwerveModule 一樣用 turnServoReversed）
+        SwerveSubsystem.enableBulkRead(hardwareMap);
         for (int i = 0; i < 4; i++) {
             podNames[i] = pods[i].podName;
             servos[i] = hardwareMap.get(CRServo.class, pods[i].turnServoName);
@@ -151,11 +152,11 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
             maxVolts[i] = Math.max(maxVolts[i], volts);
 
             // 6-2 回授方向：只在這顆 pod 有出力時累積
-            // * 編碼器方向跟著 TurnServoReversed，反轉時電壓變化要乘 -1
+            // * 編碼器方向跟著 turnServoReversed，反轉時電壓變化要乘 -1
             double deltaVolts = volts - lastVolts[i];
             boolean powered = TestUtil.isSelected(selectIndex, i) && commandPower != 0.0;
             if (powered && Math.abs(deltaVolts) < kWrapJumpVolts) {
-                double encoderSign = pods[i].absoluteEncoderReversed ? -1.0 : 1.0;
+                double encoderSign = pods[i].turnServoReversed ? -1.0 : 1.0;
                 feedbackSumVolts[i] += deltaVolts * encoderSign * Math.signum(commandPower);
             }
             lastVolts[i] = volts;
@@ -166,7 +167,7 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
         for (int i = 0; i < 4; i++) {
             minVolts[i] = Double.MAX_VALUE;
             maxVolts[i] = -Double.MAX_VALUE;
-            lastVolts[i] = encoders[i] == null ? 0.0 : encoders[i].getVoltage();
+            lastVolts[i] = encoders[i].getVoltage();
             feedbackSumVolts[i] = 0.0;
         }
     }
@@ -188,18 +189,18 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
 
         for (int i = 0; i < 4; i++) {
             if (!TestUtil.isSelected(selectIndex, i)) continue;
-            String prefix = TestUtil.constPrefix(podNames[i]);
             boolean reversed = pods[i].turnServoReversed;
             boolean measured = maxVolts[i] >= minVolts[i];
 
             telemetry.addLine();
             telemetry.addLine("[" + podNames[i] + "]  回授：" + feedbackText(i));
-            telemetry.addLine(String.format("%sAnalogMinVolts = %s",
-                    prefix, measured ? String.format("%.3f", minVolts[i]) : "--"));
-            telemetry.addLine(String.format("%sAnalogMaxVolts = %s",
-                    prefix, measured ? String.format("%.3f", maxVolts[i]) : "--"));
-            telemetry.addLine(String.format("%sTurnServoReversed = %b（順時針就改 %b）",
-                    prefix, reversed, !reversed));
+            // * 對應 Constants 裡這顆 PodConfig 的 analogMinVolts / analogMaxVolts / turnServoReversed
+            telemetry.addLine(String.format("analogMinVolts = %s",
+                    measured ? String.format("%.3f", minVolts[i]) : "--"));
+            telemetry.addLine(String.format("analogMaxVolts = %s",
+                    measured ? String.format("%.3f", maxVolts[i]) : "--"));
+            telemetry.addLine(String.format("turnServoReversed = %b（順時針就改 %b）",
+                    reversed, !reversed));
         }
         telemetry.update();
     }

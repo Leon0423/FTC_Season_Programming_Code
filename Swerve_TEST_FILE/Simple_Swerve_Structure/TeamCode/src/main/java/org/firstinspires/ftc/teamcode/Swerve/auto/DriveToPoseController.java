@@ -85,7 +85,7 @@ public final class DriveToPoseController {
      * @param maxSpeedMps           這段的速度上限，單位 m/s
      * @param keepHeadingController true = 不 reset 朝向控制器（曲線交接用，角速度連續）；
      *                              false = 下一圈用量到的朝向重新 start
-     *   - 上次速度一律沿用，不歸零（曲線交接時速度才連續）
+     *   - keep = true（曲線交接）：上次速度沿用，速度才連續；keep = false（新的一段）：上次速度歸 0
      *   - 段逾時：keep = false 時下一圈估計並開始計時；keep = true（曲線交接）時關閉
      */
     public void setTarget(Pose2d targetMetersRad, double maxSpeedMps, boolean keepHeadingController) {
@@ -102,6 +102,8 @@ public final class DriveToPoseController {
             headingStartPending = false;
         } else {
             headingStartPending = true;
+            // ! 新的一段一定從靜止開始：上一段若是逾時結束，留下的速度不能帶進來
+            lastSpeedMps = 0.0;
         }
         settleSec = 0.0;
         reachedEnd = false;
@@ -154,7 +156,7 @@ public final class DriveToPoseController {
         // 4-4 平移速度
         double vxMps = 0.0;
         double vyMps = 0.0;
-        if (distanceErrorMeters < gains.positionDeadbandMeters) {
+        if (distanceErrorMeters < AutoConstants.kPositionDeadbandMeters) {
             // ! 死區內直接輸出 0，避免 kS 在目標附近來回推（死區比到點容許小，見 4-6）
             lastSpeedMps = 0.0;
         } else {
@@ -169,8 +171,8 @@ public final class DriveToPoseController {
         headingErrorRad = headingController.getErrorRad();
 
         // 4-6 到點判定：dt 累加的 settle 計時（用容許值，不是死區）
-        if (distanceErrorMeters < gains.positionToleranceMeters
-                && Math.abs(headingErrorRad) < gains.headingToleranceRad) {
+        if (distanceErrorMeters < AutoConstants.kPositionToleranceMeters
+                && Math.abs(headingErrorRad) < AutoConstants.kHeadingToleranceRad) {
             settleSec += dtClampedSec;
         } else {
             settleSec = 0.0;
@@ -180,7 +182,7 @@ public final class DriveToPoseController {
         // * 到尾端 = 位置在容許內 + 朝向 profile 走完；原地轉的段要先轉完才開始計時
         // * 開始後不歸 0：在容許邊緣來回晃、或車頭差一點轉不過去，時間到也會換段
         if (!reachedEnd
-                && distanceErrorMeters < gains.positionToleranceMeters
+                && distanceErrorMeters < AutoConstants.kPositionToleranceMeters
                 && headingController.isProfileDone()) {
             reachedEnd = true;
         }
@@ -197,7 +199,7 @@ public final class DriveToPoseController {
 
     /** 換段條件：在容許範圍內連續停滿 settleTimeSec，或尾端逾時，或段逾時 */
     public boolean atTarget() {
-        return target != null && (settleSec >= gains.settleTimeSec || isEndTimedOut() || isSegmentTimedOut());
+        return target != null && (settleSec >= AutoConstants.kSettleTimeSec || isEndTimedOut() || isSegmentTimedOut());
     }
 
     /**
@@ -223,12 +225,12 @@ public final class DriveToPoseController {
      * ! 已經停穩時也可能同時為 true，判斷時先看 isSettled()
      */
     public boolean isEndTimedOut() {
-        return reachedEnd && endSec >= gains.pathEndTimeoutSec;
+        return reachedEnd && endSec >= AutoConstants.kPathEndTimeoutSec;
     }
 
     /** true = 在容許範圍內連續停滿 settleTimeSec */
     public boolean isSettled() {
-        return target != null && settleSec >= gains.settleTimeSec;
+        return target != null && settleSec >= AutoConstants.kSettleTimeSec;
     }
 
     /** 到尾端後經過的時間，單位 s（還沒到尾端時為 0） */
@@ -257,14 +259,6 @@ public final class DriveToPoseController {
 
     public HeadingController getHeadingController() {
         return headingController;
-    }
-
-    public Pose2d getTarget() {
-        return target;
-    }
-
-    public double getMaxSpeedMps() {
-        return maxSpeedMps;
     }
 
     public double getSettleSec() {
@@ -330,14 +324,12 @@ public final class DriveToPoseController {
         double headingSec = 0.0;
         double absHeadingRad = Math.abs(headingDeltaRad);
         if (absHeadingRad > 0.0) {
-            if (g.maxOmegaRadPerSec > 0.0 && g.maxAlphaRadPerSec2 > 0.0) {
-                headingSec = absHeadingRad / g.maxOmegaRadPerSec + g.maxOmegaRadPerSec / g.maxAlphaRadPerSec2;
-            } else {
-                headingSec = Double.POSITIVE_INFINITY;
-            }
+            double maxOmegaRadPerSec = AutoConstants.kMaxAngularSpeedRadiansPerSecond;
+            headingSec = absHeadingRad / maxOmegaRadPerSec
+                    + maxOmegaRadPerSec / AutoConstants.kMaxAngularAccelerationRadiansPerSecondSquared;
         }
         // 7-3 加上尾端逾時，再乘倍數加寬限
-        double estimateSec = Math.max(translationSec, headingSec) + Math.max(0.0, g.pathEndTimeoutSec);
+        double estimateSec = Math.max(translationSec, headingSec) + AutoConstants.kPathEndTimeoutSec;
         double timeoutSec = estimateSec * AutoConstants.kSegmentTimeoutScale + AutoConstants.kSegmentTimeoutExtraSec;
         return Double.isNaN(timeoutSec) ? Double.POSITIVE_INFINITY : timeoutSec;
     }

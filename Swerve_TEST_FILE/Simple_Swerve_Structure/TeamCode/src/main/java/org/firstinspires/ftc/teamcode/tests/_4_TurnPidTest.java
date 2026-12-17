@@ -6,12 +6,14 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
+import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.Swerve.config.PidfGains;
 
 /**
  * 測試 4：轉向 PIDF（用手把調）
  *
  *   只轉向、驅動馬達不出力。初始值從 Constants 讀，調好再抄回 Constants。
+ *   * 備用：Swerve_PIDF_LiveTuner（網頁調參）不能用時，用手把在這裡調
  *   ! 要先跑完測試 1、2（方向、電壓、offset 都要正確），PID 才有意義。
  *
  *   按鍵：
@@ -82,7 +84,7 @@ public class _4_TurnPidTest extends LinearOpMode {
     @Override
     public void runOpMode() {
         // 3-1 建立模組，增益從 Constants 讀
-        TestUtil.enableBulkRead(hardwareMap);
+        SwerveSubsystem.enableBulkRead(hardwareMap);
         for (int i = 0; i < 4; i++) {
             modules[i] = new SwerveModule(hardwareMap, DriveConstants.kAllPods[i]);
             podNames[i] = modules[i].getName();
@@ -243,11 +245,11 @@ public class _4_TurnPidTest extends LinearOpMode {
 
         // 7-3 要填的值
         telemetry.addLine();
-        telemetry.addLine("== 填進 Constants ==");
+        telemetry.addLine("== 填進 Constants DriveConstants 2-6 ==");
         for (int i = 0; i < 4; i++) {
             if (!TestUtil.isSelected(selectIndex, i)) continue;
-            telemetry.addLine(String.format("%sTurnPidf = new PidfGains(%.4f, %.4f, %.4f, %.4f);",
-                    TestUtil.constPrefix(podNames[i]),
+            telemetry.addLine(String.format("%s：new PidfGains(%.4f, %.4f, %.4f, %.4f)",
+                    podNames[i],
                     gains[i][0], gains[i][1], gains[i][2], gains[i][3]));
         }
         telemetry.update();
@@ -257,7 +259,7 @@ public class _4_TurnPidTest extends LinearOpMode {
     // 8. 工具方法
     // =====================================================================
 
-    /** 每個 loop 讀一次四顆轉向編碼器（含合理檢查），要在控制和量測之前 */
+    /** 每個 loop 讀一次四顆轉向編碼器，要在控制和量測之前 */
     private void updateModules() {
         for (SwerveModule m : modules) m.update();
     }

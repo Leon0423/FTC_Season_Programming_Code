@@ -5,6 +5,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
+import org.firstinspires.ftc.teamcode.Swerve.SwerveSubsystem;
 
 /**
  * 測試 2：自動設定零點 offset（存進 Control Hub SharedPreferences）
@@ -17,14 +18,14 @@ import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
  *     1. INIT（不用按 START）
  *     2. 四顆輪子都擺正朝前
  *     3. A：存成 offset（SharedPreferences，單位 rad，重開機也在）
- *        X：清除存檔，改回 Constants 的 FallbackOffsetDeg
+ *        X：清除存檔，改回 Constants（PodConfig 的 fallbackOffsetDeg）
  *     4. 存完後「角度」應接近 0°
- *     5. 想要備用值：把畫面上的 FallbackOffsetDeg 抄進 Constants
+ *     5. 想要備用值：把畫面上的 fallbackOffsetDeg 抄進 Constants 那顆 PodConfig
  *        （存檔存 rad、Constants 寫 deg；讀取時只在 SwerveModule.loadOffset() 換算一次）
  *   * 原本的 SwerveOffsetCalibration 已合併到這裡；電壓範圍 min / max 請用測試 1 量
  *     6. 按 START 後，按住 B：四顆驅動馬達一起正轉（放開就停）
  *        → 每顆輪子都應該「往前滾」；往後滾的那顆，
- *          把 Constants 的 kXxxDriveMotorReversed 反過來
+ *          把 Constants 那顆 PodConfig 的 driveMotorReversed 反過來
  *
  * 檔案分區：
  *   1. 欄位
@@ -55,14 +56,14 @@ public class _2_AutoSetOffset extends LinearOpMode {
     @Override
     public void runOpMode() {
         // 2-1 建立模組（會自動讀 offset：SharedPreferences 優先，沒有就用 Constants）
-        TestUtil.enableBulkRead(hardwareMap);
+        SwerveSubsystem.enableBulkRead(hardwareMap);
         for (int i = 0; i < 4; i++) {
             modules[i] = new SwerveModule(hardwareMap, DriveConstants.kAllPods[i]);
         }
 
         // 2-2 INIT 和 START 後都能存 / 清 offset；馬達測試只在 START 後
         while (!isStopRequested()) {
-            for (SwerveModule m : modules) m.update(); // 更新角度快取（含合理檢查）
+            for (SwerveModule m : modules) m.update(); // 更新角度快取
             handleButtons();
             runDriveTest();
             showTelemetry();
@@ -126,8 +127,7 @@ public class _2_AutoSetOffset extends LinearOpMode {
         telemetry.addLine();
         // * 顯示目前使用中的 offset 與來源：有存檔時 Constants 的備用值完全不會被讀
         for (SwerveModule m : modules) {
-            String source = m.getOffsetSource() == SwerveModule.OffsetSource.PREFERENCES
-                    ? "存檔" : "Constants";
+            String source = m.isOffsetSaved() ? "存檔" : "Constants";
             telemetry.addLine(String.format("%s 角度 %.1f°  offset %.1f°（%s）",
                     m.getName(), Math.toDegrees(m.getTurningPosition()),
                     Math.toDegrees(m.getOffsetRad()), source));
@@ -137,8 +137,8 @@ public class _2_AutoSetOffset extends LinearOpMode {
         telemetry.addLine();
         telemetry.addLine("== 備用值（可填 Constants）==");
         for (SwerveModule m : modules) {
-            telemetry.addLine(String.format("%sFallbackOffsetDeg = %.1f",
-                    TestUtil.constPrefix(m.getName()), Math.toDegrees(m.getRawAngleRad())));
+            telemetry.addLine(String.format("%s fallbackOffsetDeg = %.1f",
+                    m.getName(), Math.toDegrees(m.getRawAngleRad())));
         }
 
         // 5-3 馬達方向測試
@@ -152,7 +152,7 @@ public class _2_AutoSetOffset extends LinearOpMode {
             telemetry.addLine(String.format("%s Reversed=%b",
                     m.getName(), DriveConstants.kAllPods[i].driveMotorReversed));
         }
-        telemetry.addLine("往後滾的那顆 → 把 kXxxDriveMotorReversed 反過來");
+        telemetry.addLine("往後滾的那顆 → 把 PodConfig 的 driveMotorReversed 反過來");
         telemetry.update();
     }
 }

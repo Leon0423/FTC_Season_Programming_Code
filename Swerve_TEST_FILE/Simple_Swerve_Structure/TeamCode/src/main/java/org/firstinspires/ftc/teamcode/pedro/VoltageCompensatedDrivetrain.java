@@ -122,23 +122,15 @@ public class VoltageCompensatedDrivetrain implements Drivetrain {
     /**
      * 補償倍率（照 Pedro Swerve.getVoltageNormalized()）：
      *   (V0 − V0·k) / (V − V0²/V · k)，V0 = nominalVoltage，k = staticFrictionCoefficient
-     * ! 電壓讀不到（≤ 0、NaN）或分母 ≤ 0（電壓極低）時回傳 1，不補償，避免除以 0 或倍率變負
+     * ! 分母 ≤ 0（電壓極低或讀到 0）時回傳 1，不補償，避免除以 0 或倍率變負
      *
      * @param volts 單位 V：電池電壓
      */
     private double voltageScale(double volts) {
-        // 5-1 電壓無效 → 不補償
-        if (!(volts > 0.0) || Double.isInfinite(volts)) return 1.0;
-
-        // 5-2 套公式
         double nominalVolts = config.nominalVoltage.get();
         double friction = config.staticFrictionCoefficient.get();
-        double numerator = nominalVolts - nominalVolts * friction;
         double denominator = volts - (nominalVolts * nominalVolts / volts) * friction;
-
-        // 5-3 分母異常 → 不補償
         if (!(denominator > 0.0)) return 1.0;
-        double scale = numerator / denominator;
-        return (Double.isNaN(scale) || Double.isInfinite(scale)) ? 1.0 : scale;
+        return (nominalVolts - nominalVolts * friction) / denominator;
     }
 }
