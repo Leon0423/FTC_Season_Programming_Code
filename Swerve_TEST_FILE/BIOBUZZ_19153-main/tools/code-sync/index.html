@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC #19153 — 程式碼自動更新插件（Code Sync）</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root {
+    --dragon-dark: #284459;
+    --dragon-mid: #4a7490;
+    --dragon-light: #7fb2d1;
+    --dragon-ice: #b7dcf2;
+    --sticker-red: #dc2626;
+    --tongue-pink: #f8b6d8;
+    --tongue-pink-strong: #f472b6;
+    --tool-accent: #7fb2d1;
+    --tool-accent-rgb: 127, 178, 209;
+  }
+
+  .sync-grid {
+    display: grid; grid-template-columns: 1fr 1.05fr; gap: 18px;
+    width: 100%; max-width: 1380px; margin: 0 auto; padding: 18px 24px 56px;
+  }
+  @media (max-width: 1040px) { .sync-grid { grid-template-columns: 1fr; } }
+
+  .paste-area {
+    width: 100%; min-height: 310px; resize: vertical;
+    background: var(--code-bg); color: #e2e8f0;
+    border: 1.5px solid rgba(127, 178, 209, 0.28); border-radius: 10px;
+    padding: 12px 14px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 12.5px; line-height: 1.55; outline: none;
+  }
+  .paste-area:focus { border-color: var(--dragon-light); box-shadow: 0 0 0 2px rgba(127, 178, 209, 0.22); }
+  html[data-theme="light"] .paste-area { background: #f8fafc; color: #0f172a; border-color: rgba(74, 116, 144, 0.28); }
+
+  .apply-btn {
+    height: 44px; padding: 0 20px; font-size: 14.5px; font-weight: 800;
+    border-radius: 10px; border: 2px solid #0f1720 !important;
+    background: linear-gradient(180deg, #22c55e 0%, #15803d 100%); color: #fff;
+    box-shadow: 0 3px 0 #0f1720;
+  }
+  .apply-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #0f1720; }
+
+  .diff-file-card {
+    background: var(--panel-2); border: 1px solid rgba(127, 178, 209, 0.25);
+    border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .diff-file-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; font-weight: 700;
+    color: var(--dragon-ice);
+  }
+  html[data-theme="light"] .diff-file-head { color: var(--dragon-dark); }
+
+  .diff-item {
+    border-radius: 8px; overflow: hidden; border: 1px solid var(--border);
+    font-family: Consolas, "JetBrains Mono", monospace; font-size: 11.8px; line-height: 1.48;
+  }
+  .diff-key {
+    background: rgba(74, 116, 144, 0.18); padding: 4px 10px; font-weight: 700;
+    color: var(--text-dim); display: flex; justify-content: space-between;
+  }
+  .diff-old {
+    background: rgba(239, 68, 68, 0.13); color: #fca5a5;
+    padding: 5px 10px; white-space: pre-wrap; word-break: break-all;
+  }
+  .diff-new {
+    background: rgba(34, 197, 94, 0.14); color: #86efac;
+    padding: 5px 10px; white-space: pre-wrap; word-break: break-all;
+  }
+  html[data-theme="light"] .diff-old { background: rgba(220, 38, 38, 0.08); color: #b91c1c; }
+  html[data-theme="light"] .diff-new { background: rgba(22, 163, 74, 0.09); color: #15803d; }
+
+  .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .helper-banner {
+    padding: 10px 13px; border-radius: 10px; font-size: 12.5px; line-height: 1.55;
+    background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35);
+    color: #fde68a; display: none;
+  }
+  html[data-theme="light"] .helper-banner { color: #92400e; background: rgba(245, 158, 11, 0.1); }
+  .helper-banner.show { display: block; }
+
+  .supported-list {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px;
+  }
+  @media (max-width: 640px) { .supported-list { grid-template-columns: 1fr; } }
+  .sup-chip {
+    padding: 7px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--muted);
+  }
+  .sup-chip strong { color: var(--text); display: block; font-size: 12px; margin-bottom: 2px; }
+</style>
+</head>
+<body data-tool="code-sync" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div>
+      <div style="font-size:10px; font-weight:800; letter-spacing:0.1em; color:var(--tongue-pink); font-family:ui-monospace,monospace;">FTC #19153 · AUTO CODE SYNC</div>
+      <h1 style="margin:0; font-size:15.5px;">程式碼自動更新插件</h1>
+    </div>
+    <span id="srvBadge" class="badge"><span class="dot"></span>偵測本機服務...</span>
+  </div>
+  <div class="conn-bar">
+    <button class="secondary sm" onclick="checkLocalServer()">重新偵測服務</button>
+    <button id="btnPickDir" class="secondary sm" onclick="pickDirectoryFallback()" title="未啟動本機服務時，可用 Chrome/Edge 直接選資料夾">📂 瀏覽器選資料夾</button>
+    <button id="btnUndo" class="amber sm" onclick="undoLastWrite()" disabled>↺ 還原上次更新</button>
+  </div>
+</header>
+
+<main class="sync-grid">
+  <!-- LEFT: PASTE INPUT -->
+  <div class="col">
+    <div id="helperBanner" class="helper-banner">
+      未連線 <code>:8765</code>：請執行 <code>code-sync\啟動程式碼自動更新.bat</code> 或點「📂 瀏覽器選資料夾」。
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">1</span>專案路徑</h2>
+        <button class="secondary xs" onclick="redetectProject()">🔍 自動偵測</button>
+      </div>
+      <div class="field">
+        <input id="projectRoot" value="" placeholder="自動偵測中..." oninput="manualPathEdited=true; scheduleAnalyze();" />
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">2</span>貼上 Java 程式碼</h2>
+        <div class="pill-row">
+          <button class="secondary xs" onclick="pasteFromClipboard()">📋 貼上</button>
+          <button class="secondary xs" onclick="clearInput()">清除</button>
+        </div>
+      </div>
+
+      <textarea id="snippetInput" class="paste-area" placeholder="貼上各插件輸出的 Java 程式碼（支援同時貼入多個插件輸出與自動 OpMode）..." oninput="scheduleAnalyze()"></textarea>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:12px;">
+        <div class="pill-row">
+          <button class="secondary xs" onclick="loadSample('swerve')">範例: Swerve</button>
+          <button class="secondary xs" onclick="loadSample('turret')">範例: Turret</button>
+          <button class="secondary xs" onclick="loadSample('flywheel')">範例: 飛輪+查表</button>
+          <button class="secondary xs" onclick="loadSample('intake')">範例: Intake</button>
+        </div>
+        <button id="btnApply" class="apply-btn" onclick="applyUpdates()" disabled>⚡ 一鍵更新程式碼</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>支援檔案</h2></div>
+      <div class="supported-list">
+        <div class="sup-chip"><strong>Swerve/Constants.java</strong></div>
+        <div class="sup-chip"><strong>config/Config.java</strong></div>
+        <div class="sup-chip"><strong>subsystem/Flywheel.java</strong></div>
+        <div class="sup-chip"><strong>pedro/Constants.java</strong></div>
+        <div class="sup-chip"><strong>opmode/auto/*.java</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: LIVE DIFF PREVIEW -->
+  <div class="col">
+    <div class="card" style="min-height: 520px;">
+      <div class="card-head">
+        <h2><span class="step-num">3</span>自動解析結果與修改前後預覽 (Diff)</h2>
+        <span id="summaryBadge" class="badge">待貼上程式碼</span>
+      </div>
+      <div id="diffContainer" class="col" style="gap:12px;">
+        <div style="color:var(--muted); font-size:13px; padding:24px 8px; text-align:center;">
+          在左側貼上任一調適插件產出的程式碼後，這裡會自動比對實際檔案並顯示即將修改的內容。
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const SERVER_BASE = "http://127.0.0.1:8765";
+const FILES = {
+  swerveConstants: "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Swerve/Constants.java",
+  config:          "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/config/Config.java",
+  flywheel:        "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/subsystem/Flywheel.java",
+  pedroConstants:  "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pedro/Constants.java"
+};
+
+let serverConnected = false;
+let dirHandle = null; // Optional Browser File System Access API handle
+let pendingPlan = []; // [{ relPath, newContent, changes: [{ key, oldText, newText }] }]
+let analyzeTimer = null;
+let manualPathEdited = false;
+
+function setSrvBadge(text, cls) {
+  const el = document.getElementById("srvBadge");
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+async function redetectProject() {
+  manualPathEdited = false;
+  await checkLocalServer();
+  FTCToast.show("已重新自動偵測同層專案路徑", "ok");
+}
+
+async function checkLocalServer() {
+  try {
+    const res = await fetch(`${SERVER_BASE}/api/ping`, { cache: "no-store" });
+    const data = await res.json();
+    if (data && data.ok) {
+      serverConnected = true;
+      setSrvBadge("本機寫入服務已連線 :8765", "ok");
+      document.getElementById("helperBanner").classList.remove("show");
+      document.getElementById("btnUndo").disabled = !data.canUndo;
+      if (data.defaultProject && (!manualPathEdited || !document.getElementById("projectRoot").value.trim())) {
+        document.getElementById("projectRoot").value = data.defaultProject;
+      }
+      scheduleAnalyze();
+      return;
+    }
+  } catch {}
+  serverConnected = false;
+  if (dirHandle) {
+    setSrvBadge(`瀏覽器資料夾：${dirHandle.name}`, "ok");
+    document.getElementById("helperBanner").classList.remove("show");
+  } else {
+    setSrvBadge("未連線本機服務", "warn");
+    document.getElementById("helperBanner").classList.add("show");
+  }
+}
+
+async function pickDirectoryFallback() {
+  if (!window.showDirectoryPicker) {
+    FTCToast.show("此瀏覽器不支援直接選資料夾，請改執行 啟動程式碼自動更新.bat", "warn");
+    return;
+  }
+  try {
+    dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+    setSrvBadge(`瀏覽器資料夾：${dirHandle.name}`, "ok");
+    document.getElementById("helperBanner").classList.remove("show");
+    FTCToast.show(`已選取資料夾：${dirHandle.name}`, "ok");
+    scheduleAnalyze();
+  } catch {}
+}
+
+async function readProjectFile(relPath) {
+  if (serverConnected) {
+    const res = await fetch(`${SERVER_BASE}/api/read`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectRoot: document.getElementById("projectRoot").value.trim(), relPath })
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || `讀取失敗：${relPath}`);
+    return data.content;
+  }
+  if (dirHandle) {
+    const parts = relPath.split("/");
+    let cur = dirHandle;
+    for (let i = 0; i < parts.length - 1; i++) cur = await cur.getDirectoryHandle(parts[i]);
+    const fh = await cur.getFileHandle(parts[parts.length - 1]);
+    const f = await fh.getFile();
+    return await f.text();
+  }
+  throw new Error("未連線本機寫入服務，請先執行 啟動程式碼自動更新.bat 或選取專案資料夾");
+}
+
+async function writeProjectFiles(plan) {
+  if (serverConnected) {
+    const res = await fetch(`${SERVER_BASE}/api/write-batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectRoot: document.getElementById("projectRoot").value.trim(),
+        files: plan.map(p => ({ relPath: p.relPath, content: p.newContent }))
+      })
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || "寫入失敗");
+    document.getElementById("btnUndo").disabled = !data.canUndo;
+    return data.written;
+  }
+  if (dirHandle) {
+    const written = [];
+    for (const p of plan) {
+      const parts = p.relPath.split("/");
+      let cur = dirHandle;
+      for (let i = 0; i < parts.length - 1; i++) cur = await cur.getDirectoryHandle(parts[i]);
+      const fh = await cur.getFileHandle(parts[parts.length - 1], { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(p.newContent);
+      await writable.close();
+      written.push(p.relPath);
+    }
+    return written;
+  }
+  throw new Error("未連線本機寫入服務");
+}
+
+async function undoLastWrite() {
+  if (!serverConnected) return;
+  try {
+    const res = await fetch(`${SERVER_BASE}/api/undo`, { method: "POST" });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error);
+    document.getElementById("btnUndo").disabled = true;
+    FTCToast.show(`已還原 ${data.restored.length} 個檔案！`, "ok");
+    scheduleAnalyze();
+  } catch (e) {
+    FTCToast.show(e.message, "err");
+  }
+}
+
+// ==================== JAVA PARSER & PATCHER ====================
+function parseSnippetOperations(raw) {
+  const ops = []; // { fileKey, relPath?, type, name, fullExpr, valueExpr }
+
+  // 0. Full AutoBase OpMode class generated by auto-planner
+  const autoMatch = raw.match(/package\s+org\.firstinspires\.ftc\.teamcode\.opmode\.auto\s*;[\s\S]*?public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)\s+extends\s+AutoBase\s*\{[\s\S]*\}/);
+  if (autoMatch) {
+    const clsName = autoMatch[1];
+    ops.push({
+      fileKey: "auto:" + clsName,
+      relPath: `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/opmode/auto/${clsName}.java`,
+      type: "autoOpMode",
+      name: `${clsName}.java`,
+      valueExpr: autoMatch[0].trim() + "\n"
+    });
+    return ops;
+  }
+
+  // 1. Full turretConfig block
+  const turretBlockRe = /public\s+static\s+TurretConfig\s+turretConfig\s*=\s*new\s+TurretConfig\s*\(\s*\)[\s\S]*?;/g;
+  let remaining = raw;
+  const consumeMatches = (re, onMatch) => {
+    const matches = Array.from(remaining.matchAll(re));
+    for (const m of matches) onMatch(m);
+    for (const m of matches) remaining = remaining.replace(m[0], "");
+  };
+
+  consumeMatches(turretBlockRe, (m) => {
+    ops.push({ fileKey: "config", type: "turretBlock", name: "turretConfig", valueExpr: m[0].trim() });
+  });
+
+  // 2. Full foresightConfig / mecanumForesightConfig block
+  const foreRe = /public\s+static\s+ForesightConfig\s+(foresightConfig|mecanumForesightConfig)\s*=\s*new\s+ForesightConfig\s*\([\s\S]*?\}\s*\)\s*;/g;
+  consumeMatches(foreRe, (m) => {
+    ops.push({ fileKey: "pedroConstants", type: "foresightBlock", name: m[1], valueExpr: m[0].trim() });
+  });
+
+  // 3. DIST_TABLE / RPM_TABLE (Flywheel.java)
+  const lutRe = /(?:private|public)?\s*static\s+final\s+double\[\]\s+(DIST_TABLE|RPM_TABLE)\s*=\s*(\{[\s\S]*?\})\s*;/g;
+  consumeMatches(lutRe, (m) => {
+    ops.push({ fileKey: "flywheel", type: "arrayConst", name: m[1], valueExpr: m[2].trim() });
+  });
+
+  // 4. Config.java single declarations
+  const cfgNames = ["drivetrainType", "turretType", "flywheelPIDF", "intake1", "intake2", "flywheel", "turret", "teleopHeadingPID", "targetRPM",
+                    "isDrivetrainEnable", "isTurretEnable", "isFlywheelEnable", "isIntakeEnable", "isLimelightEnable", "limelightName"];
+  const cfgRe = new RegExp(`public\\s+static\\s+[\\w.<>\\[\\]]+\\s+(${cfgNames.join("|")})\\s*=\\s*([\\s\\S]*?);`, "g");
+  consumeMatches(cfgRe, (m) => {
+    ops.push({ fileKey: "config", type: "fieldAssign", name: m[1], valueExpr: m[2].trim() });
+  });
+
+  // 5. pedro/Constants.java kPodOffsetYSign
+  const pedroSignRe = /public\s+static\s+final\s+double\s+(kPodOffsetYSign)\s*=\s*([\s\S]*?);/g;
+  consumeMatches(pedroSignRe, (m) => {
+    ops.push({ fileKey: "pedroConstants", type: "fieldAssign", name: m[1], valueExpr: m[2].trim() });
+  });
+
+  // 6. Swerve/Constants.java any `public static final <type> kXxx = <expr>;`
+  const swerveRe = /public\s+static\s+final\s+[\w.<>\[\]]+\s+(k[A-Z]\w*)\s*=\s*([\s\S]*?);/g;
+  consumeMatches(swerveRe, (m) => {
+    ops.push({ fileKey: "swerveConstants", type: "fieldAssign", name: m[1], valueExpr: m[2].trim() });
+  });
+
+  // 7. Standalone TurretConfig fluent calls like `.TURRET_CENTER(0.87)`
+  const fluentRe = /\.(MODE|TURRET_OFFSET_X|TURRET_OFFSET_Y|MIN_AIM_DISTANCE|DIRECTION|GEAR_RATIO|SERVO_RANGE_DEG|TURRET_CENTER|MIN_POSITION|MAX_POSITION|ENCODER_NAME|ANALOG_MIN_VOLTS|ANALOG_MAX_VOLTS|ENCODER_DIRECTION|ENCODER_OFFSET_DEG|CR_DEADBAND_DEG|CR_MAX_POWER|CR_KP|CR_KI|CR_KD|CR_KF)\(([^)]+)\)/g;
+  for (const m of remaining.matchAll(fluentRe)) {
+    ops.push({ fileKey: "config", type: "turretFluent", name: m[1], valueExpr: m[2].trim() });
+  }
+
+  return ops;
+}
+
+function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+function applyOpsToSource(source, ops) {
+  let updated = source;
+  const changes = [];
+  const unmatched = [];
+
+  for (const op of ops) {
+    if (op.type === "turretBlock") {
+      const re = /([ \t]*)public\s+static\s+TurretConfig\s+turretConfig\s*=\s*new\s+TurretConfig\s*\(\s*\)[\s\S]*?;/;
+      const match = updated.match(re);
+      if (!match) { unmatched.push(op.name); continue; }
+      const indent = match[1];
+      const reindented = op.valueExpr.split(/\r?\n/).map((line, i) => i === 0 ? indent + line.trim() : indent + "        " + line.trim()).join("\n");
+      if (match[0] !== reindented) {
+        updated = updated.replace(re, reindented);
+        changes.push({ key: op.name, oldText: match[0].trim(), newText: reindented.trim() });
+      }
+    } else if (op.type === "foresightBlock") {
+      const re = new RegExp(`([ \\t]*)public\\s+static\\s+ForesightConfig\\s+${escapeRegExp(op.name)}\\s*=\\s*new\\s+ForesightConfig\\s*\\([\\s\\S]*?\\}\\s*\\)\\s*;`);
+      const match = updated.match(re);
+      if (!match) { unmatched.push(op.name); continue; }
+      const indent = match[1];
+      const reindented = op.valueExpr.split(/\r?\n/).map((line, i) => i === 0 ? indent + line.trim() : indent + line).join("\n");
+      if (match[0] !== reindented) {
+        updated = updated.replace(re, reindented);
+        changes.push({ key: op.name, oldText: match[0].trim(), newText: reindented.trim() });
+      }
+    } else if (op.type === "arrayConst") {
+      const re = new RegExp(`([ \\t]*(?:private|public)\\s+static\\s+final\\s+double\\[\\]\\s+${escapeRegExp(op.name)}\\s*=\\s*)(\\{[\\s\\S]*?\\})(\\s*;)`);
+      const match = updated.match(re);
+      if (!match) { unmatched.push(op.name); continue; }
+      const newStmt = match[1] + op.valueExpr + match[3];
+      if (match[0] !== newStmt) {
+        updated = updated.replace(re, newStmt);
+        changes.push({ key: op.name, oldText: match[0].trim(), newText: newStmt.trim() });
+      }
+    } else if (op.type === "turretFluent") {
+      const re = new RegExp(`(\\.${escapeRegExp(op.name)}\\()([^)]+)(\\))`);
+      const match = updated.match(re);
+      if (!match) { unmatched.push("." + op.name); continue; }
+      const newCall = match[1] + op.valueExpr + match[3];
+      if (match[0] !== newCall) {
+        updated = updated.replace(re, newCall);
+        changes.push({ key: "turretConfig." + op.name, oldText: match[0], newText: newCall });
+      }
+    } else if (op.type === "fieldAssign") {
+      // Match both single-line and multi-line field assignment
+      const re = new RegExp(`([ \\t]*public\\s+static\\s+(?:final\\s+)?[\\w.<>\\[\\]]+\\s+${escapeRegExp(op.name)}\\s*=\\s*)([\\s\\S]*?)(;)`);
+      const match = updated.match(re);
+      if (!match) { unmatched.push(op.name); continue; }
+      const cleanVal = op.valueExpr.replace(/\r?\n\s*/g, " ");
+      const newStmt = match[1] + cleanVal + match[3];
+      if (match[0].replace(/\s+/g, " ").trim() !== newStmt.replace(/\s+/g, " ").trim()) {
+        updated = updated.replace(re, newStmt);
+        changes.push({ key: op.name, oldText: match[0].trim(), newText: newStmt.trim() });
+      }
+    }
+  }
+
+  return { updated, changes, unmatched };
+}
+
+function scheduleAnalyze() {
+  clearTimeout(analyzeTimer);
+  analyzeTimer = setTimeout(analyzeSnippet, 180);
+}
+
+async function analyzeSnippet() {
+  const raw = document.getElementById("snippetInput").value.trim();
+  const container = document.getElementById("diffContainer");
+  const badge = document.getElementById("summaryBadge");
+  const applyBtn = document.getElementById("btnApply");
+  pendingPlan = [];
+  applyBtn.disabled = true;
+
+  if (!raw) {
+    badge.className = "badge";
+    badge.textContent = "待貼上程式碼";
+    container.innerHTML = `<div style="color:var(--muted); font-size:13px; padding:24px 8px; text-align:center;">在左側貼上任一調適插件產出的程式碼後，這裡會自動比對實際檔案並顯示即將修改的內容。</div>`;
+    return;
+  }
+
+  const ops = parseSnippetOperations(raw);
+  if (ops.length === 0) {
+    badge.className = "badge warn";
+    badge.textContent = "未偵測到已知參數";
+    container.innerHTML = `<div style="color:var(--amber); font-size:13px; padding:16px;">未在貼上的文字中辨識出可更新的 Java 參數宣告。請確認已從各插件點「複製程式碼」貼入。</div>`;
+    return;
+  }
+
+  // Group by target file
+  const grouped = {};
+  for (const op of ops) {
+    if (!grouped[op.fileKey]) grouped[op.fileKey] = [];
+    grouped[op.fileKey].push(op);
+  }
+
+  if (!serverConnected && !dirHandle) {
+    badge.className = "badge warn";
+    badge.textContent = `已解析 ${ops.length} 項（尚未連線檔案服務）`;
+    container.innerHTML = Object.entries(grouped).map(([fk, list]) => `
+      <div class="diff-file-card">
+        <div class="diff-file-head"><span>${list[0].relPath || FILES[fk]}</span><span class="badge warn">${list.length} 項待比對</span></div>
+        ${list.map(o => `<div class="diff-item"><div class="diff-key">${o.name}</div><div class="diff-new">+ ${escapeHtml(o.valueExpr)}</div></div>`).join("")}
+      </div>
+    `).join("");
+    return;
+  }
+
+  container.innerHTML = `<div style="color:var(--muted); padding:16px;">正在比對專案檔案...</div>`;
+  let totalChanges = 0;
+  const blocksHtml = [];
+
+  for (const [fk, list] of Object.entries(grouped)) {
+    const relPath = list[0].relPath || FILES[fk];
+    if (list[0].type === "autoOpMode") {
+      const newSrc = list[0].valueExpr;
+      let existing = null;
+      try { existing = await readProjectFile(relPath); } catch {}
+      const isSame = existing !== null && existing.trim() === newSrc.trim();
+      if (!isSame) {
+        pendingPlan.push({ relPath, newContent: newSrc, changes: [{ key: list[0].name }] });
+        totalChanges += 1;
+      }
+      blocksHtml.push(`
+        <div class="diff-file-card">
+          <div class="diff-file-head">
+            <span>${relPath}</span>
+            <span class="badge ${isSame ? "" : "ok"}">${existing === null ? "將建立新自動 OpMode" : (isSame ? "內容已相同，無需修改" : "將覆寫更新此自動 OpMode")}</span>
+          </div>
+          ${isSame ? "" : `<div class="diff-item"><div class="diff-key"><span>${escapeHtml(list[0].name)}</span></div><div class="diff-new">+ ${escapeHtml(newSrc.split("\n").slice(0, 18).join("\n"))}\n...（共 ${newSrc.split("\n").length} 行）</div></div>`}
+        </div>
+      `);
+      continue;
+    }
+    try {
+      const src = await readProjectFile(relPath);
+      const { updated, changes, unmatched } = applyOpsToSource(src, list);
+      if (changes.length > 0) {
+        pendingPlan.push({ relPath, newContent: updated, changes });
+        totalChanges += changes.length;
+      }
+      blocksHtml.push(`
+        <div class="diff-file-card">
+          <div class="diff-file-head">
+            <span>${relPath}</span>
+            <span class="badge ${changes.length ? "ok" : ""}">${changes.length ? `將更新 ${changes.length} 處` : "數值已相同，無需修改"}</span>
+          </div>
+          ${changes.map(c => `
+            <div class="diff-item">
+              <div class="diff-key"><span>${escapeHtml(c.key)}</span></div>
+              <div class="diff-old">- ${escapeHtml(c.oldText)}</div>
+              <div class="diff-new">+ ${escapeHtml(c.newText)}</div>
+            </div>
+          `).join("")}
+          ${unmatched.length ? `<div style="color:var(--amber); font-size:12px;">⚠ 在此檔案中找不到欄位：${unmatched.join(", ")}</div>` : ""}
+        </div>
+      `);
+    } catch (e) {
+      blocksHtml.push(`<div class="diff-file-card"><div class="diff-file-head"><span>${relPath}</span><span class="badge err">讀取錯誤</span></div><div style="color:var(--red); font-size:12.5px;">${escapeHtml(e.message)}</div></div>`);
+    }
+  }
+
+  container.innerHTML = blocksHtml.join("");
+  if (totalChanges > 0) {
+    badge.className = "badge ok";
+    badge.textContent = `準備更新 ${pendingPlan.length} 個檔案 / ${totalChanges} 處`;
+    applyBtn.disabled = false;
+  } else {
+    badge.className = "badge";
+    badge.textContent = "目前數值已與專案一致";
+    applyBtn.disabled = true;
+  }
+}
+
+async function applyUpdates() {
+  if (!pendingPlan.length) return;
+  try {
+    const written = await writeProjectFiles(pendingPlan);
+    FTCToast.show(`✓ 已自動更新 ${written.length} 個檔案並建立備份！`, "ok");
+    await analyzeSnippet();
+  } catch (e) {
+    FTCToast.show("更新失敗：" + e.message, "err");
+  }
+}
+
+async function pasteFromClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      document.getElementById("snippetInput").value = text;
+      scheduleAnalyze();
+      FTCToast.show("已從剪貼簿貼上程式碼", "ok");
+    }
+  } catch {
+    FTCToast.show("請直接於文字框按 Ctrl+V 貼上", "warn");
+  }
+}
+
+function clearInput() {
+  document.getElementById("snippetInput").value = "";
+  scheduleAnalyze();
+}
+
+function loadSample(which) {
+  const samples = {
+    swerve: `public static final PidfGains kFrontLeftTurnPidf = new PidfGains(2.1500, 0.0000, 0.0150, 0.0300);\npublic static final PidfGains kFrontRightTurnPidf = new PidfGains(2.1000, 0.0000, 0.0150, 0.0300);\npublic static final double kFrontLeftFallbackOffsetDeg = 135.2;`,
+    turret: `.MODE(TurretConfig.Mode.CR)\n.TURRET_CENTER(0.865)\n.CR_KP(0.024)\n.CR_KF(0.035)`,
+    flywheel: `public static PIDFCoefficients flywheelPIDF = new PIDFCoefficients(142.0, 0.0, 0.0, 12.20);\nprivate static final double[] DIST_TABLE = { 36.0, 42.0, 48.0, 54.0, 60.0 };\nprivate static final double[] RPM_TABLE  = { 3370.0, 3390.0, 3420.0, 3510.0, 3660.0 };`,
+    intake: `public static MotorConfig intake1 = new MotorConfig("intake 1", DcMotorSimple.Direction.REVERSE);\npublic static MotorConfig intake2 = new MotorConfig("intake 2", DcMotorSimple.Direction.FORWARD);`
+  };
+  document.getElementById("snippetInput").value = samples[which] || "";
+  scheduleAnalyze();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+checkLocalServer();
+</script>
+</body>
+</html>

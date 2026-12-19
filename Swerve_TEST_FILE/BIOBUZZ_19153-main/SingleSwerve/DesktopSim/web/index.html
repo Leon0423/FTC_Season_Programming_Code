@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Swerve 電腦模擬器</title>
+<style>
+  :root { --bg:#15171c; --panel:#1e2128; --line:#2e323c; --text:#e6e8ee; --dim:#8a90a0;
+          --ok:#3fb950; --bad:#f85149; --warn:#d29922; --blue:#58a6ff; --orange:#f0883e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.45 "Segoe UI","Microsoft JhengHei",sans-serif; }
+  header { padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  .pill { padding:2px 10px; border-radius:99px; background:var(--panel); border:1px solid var(--line); }
+  .pill.ok { color:var(--ok); border-color:var(--ok); } .pill.bad { color:var(--bad); border-color:var(--bad); }
+  .pill.warn { color:var(--warn); border-color:var(--warn); }
+  main { display:grid; grid-template-columns: auto auto minmax(520px,1fr); gap:12px; padding:12px; align-items:start; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card h2 { font-size:13px; margin:0 0 8px; color:var(--dim); font-weight:600; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  canvas { display:block; background:#101216; border-radius:6px; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  td, th { padding:3px 6px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  th { color:var(--dim); font-weight:500; } td:first-child, th:first-child { text-align:left; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .dim { color:var(--dim); }
+  .stack { display:flex; flex-direction:column; gap:12px; }
+  button, select { background:#2b303b; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; font:inherit; }
+  button:hover, select:hover { border-color:var(--blue); }
+  input[type=number] { width:62px; background:#101216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:2px 4px; font:inherit; text-align:right; }
+  input[type=number].on { border-color:var(--bad); color:var(--bad); }
+  input[type=checkbox] { width:16px; height:16px; accent-color:var(--bad); }
+  .help { color:var(--dim); font-size:12px; }
+  kbd { background:#2b303b; border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:11px; }
+  #faults td { text-align:center; } #faults td:first-child { text-align:left; white-space:normal; }
+  #guide td { white-space:normal; text-align:left; vertical-align:top; }
+  #guide td:first-child { white-space:nowrap; font-weight:600; }
+  .full { grid-column: 1 / -1; }
+  .legend span { margin-right:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Swerve 電腦模擬器</h1>
+  <span id="pad" class="pill">搖桿：未偵測</span>
+  <span id="srv" class="pill">模擬器：未連線</span>
+  <span id="mode" class="pill">—</span>
+  <span id="faultCount" class="pill">故障：0</span>
+  <button id="reset">重設位置</button>
+  <span class="help">左搖桿平移｜右搖桿 X 旋轉｜<kbd>A</kbd> 重設陀螺儀｜<kbd>LB</kbd> 切換模式。鍵盤：<kbd>WASD</kbd> 平移、<kbd>Q</kbd>/<kbd>E</kbd> 旋轉、<kbd>Space</kbd>=A、<kbd>F</kbd>=LB</span>
+</header>
+<main>
+  <div class="card">
+    <h2>場地（上方 = 場地前方 +x，駕駛站在下方）</h2>
+    <canvas id="field" width="520" height="520"></canvas>
+    <div class="help legend" style="margin-top:6px"><span class="ok">■ 駕駛想要的方向</span><span style="color:var(--blue)">■ 實際速度</span></div>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h2>機器人放大圖（車頭朝上，畫在「實際安裝位置」）</h2>
+      <canvas id="bot" width="360" height="360"></canvas>
+      <div class="help legend" style="margin-top:6px">
+        <span>粗白 = 真實輪向</span><span style="color:var(--blue)">細藍 = 程式讀到的</span><span class="ok">虛線 = 目標</span><br>
+        <span style="color:var(--orange)">箭頭 = 輪子實際推的方向</span><span class="bad">紅圈 = 打滑</span>
+      </div>
+    </div>
+    <div class="card"><h2>自動檢查</h2><table id="checks"></table></div>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h2>故障注入
+        <select id="preset"><option value="">— 預設情境 —</option></select>
+        <button id="clear">全部清除</button>
+      </h2>
+      <table id="faults"></table>
+      <table id="gfaults" style="margin-top:8px"></table>
+    </div>
+    <div class="card"><h2>計算流程（SwerveJoystickCmd → SwerveSubsystem.drive）</h2><table id="pipe"></table></div>
+  </div>
+  <div class="card full"><h2>各模組（SwerveModule.applyState）</h2><table id="mods"></table></div>
+  <div class="card full"><h2>症狀對照表：實車看到這個現象，可能是哪裡錯</h2><table id="guide"></table></div>
+</main>
+<script>
+// =====================================================================
+// 1. 故障定義（key 要跟 SwerveDesktopSim.applySetting 一致）
+// =====================================================================
+const NAMES = ['FL', 'FR', 'BL', 'BR'];
+const MOD_FAULTS = [
+  { k: 'driveReversed',   label: '驅動馬達方向反', type: 'bool' },
+  { k: 'servoReversed',   label: '轉向伺服方向反（編碼器沒反）', type: 'bool' },
+  { k: 'encoderReversed', label: '編碼器方向反（伺服沒反）', type: 'bool' },
+  { k: 'offsetErrDeg',    label: '零點 offset 偏差 (deg)', type: 'num', def: 0, step: 5 },
+  { k: 'voltsErrPct',     label: '編碼器電壓範圍誤差 (%)', type: 'num', def: 0, step: 1 },
+  { k: 'stiction',        label: '伺服靜摩擦 (power)', type: 'num', def: 0, step: 0.02 },
+  { k: 'servoScale',      label: '伺服速度倍率', type: 'num', def: 1, step: 0.1 },
+  { k: 'driveScale',      label: '驅動力倍率', type: 'num', def: 1, step: 0.1 },
+  { k: 'noiseDeg',        label: '編碼器雜訊 (deg)', type: 'num', def: 0, step: 0.5 },
+  { k: 'encoderDead',     label: '編碼器斷線（讀值固定）', type: 'bool' },
+];
+const GLOBAL_FAULTS = [
+  { k: 'gyroReversed', label: '陀螺儀方向反（Hub 方向 / Pinpoint 設錯）', type: 'bool' },
+  { k: 'gyroMissing',  label: '找不到陀螺儀（名稱打錯 → 朝向固定 0）', type: 'bool' },
+  { k: 'gyroDrift',    label: '陀螺儀漂移 (deg/s)', type: 'num', def: 0, step: 1 },
+  { k: 'swap',         label: '硬體名稱對調', type: 'sel', opts: ['無', 'FL ↔ FR', 'FL ↔ BL', 'FL ↔ BR', 'FR ↔ BR'] },
+  { k: 'loopMs',       label: 'OpMode 一圈時間 (ms)', type: 'num', def: 15, step: 5 },
+  { k: 'servoSpeed',   label: '伺服最高轉速 (rad/s，power 1.0 時)', type: 'num', def: 8, step: 1 },
+];
+
+// 預設情境：[模組 index（-1 = 全車）, key, 值]
+const PRESETS = {
+  'FL 驅動馬達反了': [[0, 'driveReversed', 1]],
+  '右側兩顆驅動馬達都反了': [[1, 'driveReversed', 1], [3, 'driveReversed', 1]],
+  'FL 伺服方向反（正回授）': [[0, 'servoReversed', 1]],
+  'FL 編碼器方向反（正回授）': [[0, 'encoderReversed', 1]],
+  'FL 伺服和編碼器都反（鏡像）': [[0, 'servoReversed', 1], [0, 'encoderReversed', 1]],
+  'FL offset 偏 15°': [[0, 'offsetErrDeg', 15]],
+  'FL offset 偏 180°': [[0, 'offsetErrDeg', 180]],
+  '四顆 offset 各偏一點': [[0, 'offsetErrDeg', 8], [1, 'offsetErrDeg', -6], [2, 'offsetErrDeg', 12], [3, 'offsetErrDeg', -10]],
+  'FL 電壓範圍量錯 (+8%)': [[0, 'voltsErrPct', 8]],
+  'FL 電壓範圍量錯 (−8%)': [[0, 'voltsErrPct', -8]],
+  '伺服摩擦大（kF 太小）': [[0, 'stiction', 0.12], [1, 'stiction', 0.12], [2, 'stiction', 0.12], [3, 'stiction', 0.12]],
+  'FL 伺服很慢 / 卡住': [[0, 'servoScale', 0.25]],
+  'FL 驅動力只有一半': [[0, 'driveScale', 0.5]],
+  '編碼器雜訊大': [[0, 'noiseDeg', 4], [1, 'noiseDeg', 4], [2, 'noiseDeg', 4], [3, 'noiseDeg', 4]],
+  'FL 編碼器線鬆了': [[0, 'encoderDead', 1]],
+  'FL / FR 名稱對調': [[-1, 'swap', 1]],
+  'FL / BR 名稱對調': [[-1, 'swap', 3]],
+  '陀螺儀方向反': [[-1, 'gyroReversed', 1]],
+  '找不到陀螺儀': [[-1, 'gyroMissing', 1]],
+  '陀螺儀漂移 3°/s': [[-1, 'gyroDrift', 3]],
+  'Loop 太慢 (80 ms)': [[-1, 'loopMs', 80]],
+};
+
+// 症狀對照表
+const GUIDE = [
+  ['驅動馬達方向反', '直走時車子偏向一邊或原地扭轉，該輪打滑（紅圈）。旋轉時也會卡卡的。', '架空機器人推搖桿往前，看每顆輪子是不是都往前滾。錯的那顆改 k…DriveMotorReversed。'],
+  ['伺服或編碼器其中一個反', '正回授：輪子轉離目標，一直轉圈停不下來，或卡在目標對面附近抖動。轉向功率常常接近 ±1。', '用 _1_ServoDirectionVoltageTest：給伺服正功率，讀到的角度要變大。不對就改 TurnServoReversed 或 AbsoluteEncoderReversed（只改一個）。'],
+  ['伺服和編碼器都反', '控制看起來穩定，直走也正常；但平移或旋轉時，輪子方向左右鏡像（例如要 −45° 卻轉到 +45°）。', '輪子手動逆時針轉（從上面看），讀到的角度要變大。'],
+  ['offset 偏一點', '直走會斜走或畫弧線，鬆開搖桿再推，偏的方向一樣。', '把輪子擺正，重跑 _2_AutoSetOffset 或 SwerveOffsetCalibration。'],
+  ['offset 偏 180°', '跟「驅動馬達反」完全一樣：輪子轉 180° 再正推 = 原地反推，光看車子動作分不出來。', '看 Telemetry：輪子擺正朝前時讀值是 0° 還是 ±180°。是 180° → 重校 offset；是 0° → 改 DriveMotorReversed。'],
+  ['電壓範圍量錯', '某些角度追不準，在接近某個方向時角度會跳，或卡住到不了。', '手動慢慢轉一圈，記錄最低、最高電壓，填進 Analog Min/MaxVolts。'],
+  ['伺服靜摩擦大', '輪子停在離目標幾度的地方不動（誤差 > 死區，但功率太小推不動）。', '提高 PIDF 的 F（靜摩擦前饋），或稍微加大 P。'],
+  ['伺服慢 / 卡住', '起步時輪子轉很久才到位，cos 降速讓車子起步遲鈍；那顆輪子一直落後。', '檢查伺服是否卡住、電源、齒輪。'],
+  ['驅動力不足', '直走慢慢偏向力小的那一側（畫弧）。', '檢查馬達、齒輪箱、輪子磨損、接線。'],
+  ['編碼器雜訊', '輪子停著也在抖，轉向功率一直跳。', '檢查類比線接觸、遠離馬達電源線；必要時加大轉向死區或濾波。'],
+  ['編碼器斷線', '那顆輪子一直轉圈（程式以為它沒動）。', 'Telemetry 看 encoderVolts 是否固定不變。'],
+  ['硬體名稱對調', '直走正常（四顆目標一樣）；旋轉時亂掉、車子扭來扭去。', '一次只轉一顆輪子，看 Telemetry 是哪顆在變。'],
+  ['陀螺儀方向反', 'Field-centric 下，車子轉了 θ 之後，平移方向會偏 2θ。Robot-centric 正常。', '逆時針轉機器人，Robot Heading 要變大。改 Hub 方向設定或 Pinpoint 方向。'],
+  ['找不到陀螺儀', 'Field-centric 跟 Robot-centric 一模一樣（朝向一直是 0）。', 'Telemetry 看 Gyro 是不是 NONE，檢查 Robot Configuration 名稱。'],
+  ['陀螺儀漂移', 'Field-centric 的「前方」慢慢轉走，按 A 重設後暫時恢復。', '靜止時看 Heading 有沒有慢慢變。初始化時機器人不要動。'],
+  ['Loop 太慢', '輪子轉向會過衝、來回振盪。', 'Telemetry 看 loop 時間；減少 telemetry、用 bulk read。'],
+];
+
+// =====================================================================
+// 2. 建立故障面板
+// =====================================================================
+let stateRef = null;
+function setFault(m, k, v) { fetch(`/set?m=${m}&k=${k}&v=${v}`); }
+
+function buildFaultTable() {
+  let h = '<tr><th>單顆模組故障</th>' + NAMES.map(n => `<th>${n}</th>`).join('') + '</tr>';
+  for (const f of MOD_FAULTS) {
+    h += `<tr><td>${f.label}</td>`;
+    for (let i = 0; i < 4; i++) {
+      const id = `f_${i}_${f.k}`;
+      h += f.type === 'bool'
+        ? `<td><input type="checkbox" id="${id}" data-m="${i}" data-k="${f.k}"></td>`
+        : `<td><input type="number" id="${id}" data-m="${i}" data-k="${f.k}" data-def="${f.def}" step="${f.step}" value="${f.def}"></td>`;
+    }
+    h += '</tr>';
+  }
+  document.getElementById('faults').innerHTML = h;
+
+  let g = '<tr><th>全車設定</th><th></th></tr>';
+  for (const f of GLOBAL_FAULTS) {
+    const id = `g_${f.k}`;
+    let ctl;
+    if (f.type === 'bool') ctl = `<input type="checkbox" id="${id}" data-m="-1" data-k="${f.k}">`;
+    else if (f.type === 'sel') ctl = `<select id="${id}" data-m="-1" data-k="${f.k}">${f.opts.map((o, i) => `<option value="${i}">${o}</option>`).join('')}</select>`;
+    else ctl = `<input type="number" id="${id}" data-m="-1" data-k="${f.k}" data-def="${f.def}" step="${f.step}" value="${f.def}">`;
+    g += `<tr><td>${f.label}</td><td>${ctl}</td></tr>`;
+  }
+  document.getElementById('gfaults').innerHTML = g;
+
+  document.querySelectorAll('#faults input, #gfaults input, #gfaults select').forEach(el => {
+    el.addEventListener('change', () => {
+      const v = el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value;
+      setFault(el.dataset.m, el.dataset.k, v);
+    });
+  });
+
+  const sel = document.getElementById('preset');
+  for (const name of Object.keys(PRESETS)) sel.insertAdjacentHTML('beforeend', `<option>${name}</option>`);
+  sel.onchange = async () => {
+    const p = PRESETS[sel.value];
+    if (!p) return;
+    await fetch('/clear');
+    await fetch('/reset');
+    trail.length = 0;
+    for (const [m, k, v] of p) await fetch(`/set?m=${m}&k=${k}&v=${v}`);
+  };
+  document.getElementById('clear').onclick = () => { fetch('/clear'); sel.value = ''; };
+
+  document.getElementById('guide').innerHTML = '<tr><th>可能原因</th><th>模擬 / 實車會看到</th><th>實車怎麼確認 / 修正</th></tr>' +
+    GUIDE.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="dim">${r[2]}</td></tr>`).join('');
+}
+
+// 2-1 用模擬器回傳的值同步面板（正在編輯的欄位不覆蓋）
+function syncFaults(s) {
+  let count = 0;
+  s.modules.forEach((m, i) => {
+    for (const f of MOD_FAULTS) {
+      const el = document.getElementById(`f_${i}_${f.k}`);
+      const v = m[f.k];
+      if (f.type === 'bool') { el.checked = v; if (v) count++; }
+      else {
+        if (document.activeElement !== el) el.value = +(+v).toFixed(3);
+        const on = Math.abs(v - f.def) > 1e-6; el.classList.toggle('on', on); if (on) count++;
+      }
+    }
+  });
+  for (const f of GLOBAL_FAULTS) {
+    const el = document.getElementById(`g_${f.k}`), v = s.global[f.k];
+    if (f.type === 'bool') { el.checked = v; if (v) count++; }
+    else if (f.type === 'sel') { if (document.activeElement !== el) el.value = Math.round(v); if (v) count++; }
+    else {
+      if (document.activeElement !== el) el.value = +(+v).toFixed(3);
+      const on = Math.abs(v - f.def) > 1e-6; el.classList.toggle('on', on); if (on) count++;
+    }
+  }
+  const fc = document.getElementById('faultCount');
+  fc.textContent = '故障：' + count; fc.className = 'pill ' + (count ? 'warn' : 'ok');
+}
+
+// =====================================================================
+// 3. 讀取搖桿（Gamepad API，standard mapping；正負號跟 FTC gamepad 相同）
+// =====================================================================
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  keys.add(e.code); if (e.code === 'Space') e.preventDefault();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+
+function readInput() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+  const gp = pads[0];
+  const padEl = document.getElementById('pad');
+  if (gp) {
+    padEl.textContent = '搖桿：' + gp.id.slice(0, 40);
+    padEl.className = 'pill ok';
+    return { lx: gp.axes[0] || 0, ly: gp.axes[1] || 0, rx: gp.axes[2] || 0,
+             a: !!(gp.buttons[0] && gp.buttons[0].pressed), lb: !!(gp.buttons[4] && gp.buttons[4].pressed) };
+  }
+  padEl.textContent = '搖桿：未偵測（請按任一鍵喚醒，或用鍵盤）';
+  padEl.className = 'pill bad';
+  const k = c => keys.has(c) ? 1 : 0;
+  return { lx: k('KeyD') - k('KeyA'), ly: k('KeyS') - k('KeyW'), rx: k('KeyE') - k('KeyQ'),
+           a: keys.has('Space'), lb: keys.has('KeyF') };
+}
+
+// =====================================================================
+// 4. 跟模擬器交換資料
+// =====================================================================
+let busy = false;
+const trail = [];
+async function tick() {
+  const i = readInput();
+  if (!busy) {
+    busy = true;
+    try {
+      const r = await fetch('/input', { method: 'POST',
+        body: [i.lx, i.ly, i.rx, i.a ? 1 : 0, i.lb ? 1 : 0].join(',') });
+      stateRef = await r.json();
+      setPill('srv', '模擬器：已連線', true);
+    } catch (e) { setPill('srv', '模擬器：未連線（run.ps1 有在跑嗎？）', false); }
+    busy = false;
+  }
+  if (stateRef && stateRef.robot) render(stateRef);
+  requestAnimationFrame(tick);
+}
+function setPill(id, txt, ok) { const el = document.getElementById(id); el.textContent = txt; el.className = 'pill ' + (ok ? 'ok' : 'bad'); }
+document.getElementById('reset').onclick = () => { fetch('/reset'); trail.length = 0; };
+
+// =====================================================================
+// 5. 畫面
+// =====================================================================
+const f = n => (n === null || n === undefined) ? '—' : (+n).toFixed(3);
+const d = n => (n === null || n === undefined) ? '—' : (+n).toFixed(1) + '°';
+const row = (...c) => '<tr>' + c.map(x => `<td>${x}</td>`).join('') + '</tr>';
+const head = (...c) => '<tr>' + c.map(x => `<th>${x}</th>`).join('') + '</tr>';
+const mark = (ok, a, b) => `<span class="${ok ? 'ok' : 'bad'}">${ok ? a : b}</span>`;
+const wrapDeg = x => ((x + 180) % 360 + 360) % 360 - 180;
+
+function render(s) {
+  const mode = document.getElementById('mode');
+  mode.textContent = s.fieldRelative ? 'FIELD-centric' : 'ROBOT-centric';
+  mode.className = 'pill ' + (s.fieldRelative ? 'ok' : '');
+
+  syncFaults(s);
+  drawField(s); drawBot(s);
+
+  const st = s.stage, c = s.consts;
+  document.getElementById('pipe').innerHTML =
+    head('步驟', 'x 往前', 'y 往左', '旋轉 逆時針') +
+    row('搖桿原始 (ly, lx, rx)', f(s.input.ly), f(s.input.lx), f(s.input.rx)) +
+    row('加負號後', f(st.x), f(st.y), f(st.t)) +
+    row(`死區 (${c.deadband})`, f(st.dbX), f(st.dbY), f(st.dbT)) +
+    row('SlewRateLimiter', f(st.slX), f(st.slY), f(st.slT)) +
+    row('× 速度上限 → drive()', f(st.vx) + ' m/s', f(st.vy) + ' m/s', f(st.omega) + ' rad/s') +
+    row(s.fieldRelative ? `field → robot（陀螺儀 ${d(s.robot.gyroDeg)}）` : 'robot 座標（不轉換）', f(st.rvx) + ' m/s', f(st.rvy) + ' m/s', f(st.romega) + ' rad/s') +
+    row('normalize 縮放', f(st.normScale), '', '') +
+    row('機器人實際速度', f(s.robot.avx) + ' m/s', f(s.robot.avy) + ' m/s', f(s.robot.aomega) + ' rad/s') +
+    row(`<span class="dim">真實朝向 ${d(s.robot.headingDeg)}｜位置 ${f(s.robot.x)}, ${f(s.robot.y)} m｜loop ${s.loopMs.toFixed(1)} ms</span>`, '', '', '');
+
+  let m = head('模組', '裝在', '運動學角度', '運動學速度', 'optimize 角度', '程式讀到', '真實角度', '讀值誤差', '追角誤差', 'cos', '驅動功率', '轉向功率', '輪速 m/s', '打滑 m/s');
+  for (const x of s.modules) {
+    const readErr = wrapDeg(x.measDeg - x.trueDeg);
+    const slipCls = x.slip > 0.3 ? 'bad' : x.slip > 0.1 ? 'warn' : '';
+    const turnCls = Math.abs(x.turn) > 0.95 ? 'warn' : '';
+    m += row(x.name, NAMES[x.pos] === x.name ? NAMES[x.pos] : `<span class="bad">${NAMES[x.pos]}</span>`,
+      d(x.rawAngleDeg), f(x.rawSpeed),
+      x.active ? d(x.optAngleDeg) : '<span class="dim">停止</span>',
+      d(x.measDeg), d(x.trueDeg),
+      `<span class="${Math.abs(readErr) > 2 ? 'bad' : ''}">${d(readErr)}</span>`,
+      x.active ? d(x.errDeg) : '—', x.active ? f(x.cos) : '—', f(x.drive),
+      `<span class="${turnCls}">${f(x.turn)}</span>`, f(x.wheelSpeed),
+      `<span class="${slipCls}">${f(x.slip)}</span>`);
+  }
+  document.getElementById('mods').innerHTML = m;
+
+  const k = s.checks;
+  const dirTxt = k.dirErrDeg === null ? '<span class="dim">沒在平移</span>'
+    : `<span class="${Math.abs(k.dirErrDeg) < 10 ? 'ok' : Math.abs(k.dirErrDeg) < 30 ? 'warn' : 'bad'}">${d(k.dirErrDeg)}</span>`;
+  const rotTxt = k.rot === 0 ? '<span class="dim">沒在旋轉</span>' : k.rot === 1 ? '<span class="ok">✓ 同向</span>'
+    : k.rot === 2 ? '<span class="warn">幾乎沒轉</span>' : '<span class="bad">✗ 轉反了</span>';
+  const maxSlip = Math.max(...s.modules.map(x => x.slip));
+  document.getElementById('checks').innerHTML =
+    head('檢查', '結果') +
+    row('正運動學驗算誤差', mark(k.fkErr < 1e-3, f(k.fkErr) + ' ✓', f(k.fkErr) + ' ✗')) +
+    row('輪速 ≤ 物理上限', mark(k.speedOk, '✓', '✗ 超過')) +
+    row('optimize 後轉向 ≤ 90°', mark(k.optOk, '✓', '✗')) +
+    row('實際移動方向 − 想要的方向', dirTxt) +
+    row('旋轉方向', rotTxt) +
+    row('最大打滑', `<span class="${maxSlip > 0.3 ? 'bad' : maxSlip > 0.1 ? 'warn' : 'ok'}">${f(maxSlip)} m/s</span>`) +
+    row('<span class="dim">輪子轉到位前方向誤差會暫時偏大，穩定後應接近 0°</span>', '');
+}
+
+// 5-1 場地：場地座標 (x 往前, y 往左) → 螢幕 (右, 下)
+const FIELD_M = 3.66;
+function drawField(s) {
+  const cv = document.getElementById('field'), g = cv.getContext('2d');
+  const W = cv.width, sc = W / FIELD_M, cx = W / 2, cy = W / 2;
+  const toS = (x, y) => [cx - y * sc, cy - x * sc];
+  g.clearRect(0, 0, W, W);
+  g.strokeStyle = '#262a33'; g.lineWidth = 1;
+  for (let i = 1; i < 6; i++) { const p = i * W / 6; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, W); g.moveTo(0, p); g.lineTo(W, p); g.stroke(); }
+  g.fillStyle = '#8a90a0'; g.font = '12px sans-serif';
+  g.fillText('場地前方 (+x)', cx - 36, 14); g.fillText('駕駛 / 聯盟牆', cx - 40, W - 6);
+
+  // 機器人跑出場地時，畫面跟著平移（場地不是牆）
+  const r = s.robot;
+  trail.push([r.x, r.y]); if (trail.length > 2000) trail.shift();
+  const ox0 = Math.round(r.x / FIELD_M) * FIELD_M, oy0 = Math.round(r.y / FIELD_M) * FIELD_M;
+  const toV = (x, y) => toS(x - ox0, y - oy0);
+  g.strokeStyle = 'rgba(88,166,255,.45)'; g.beginPath();
+  trail.forEach((p, i) => { const [a, b] = toV(p[0], p[1]); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.stroke();
+
+  const h = r.headingDeg * Math.PI / 180, L = s.consts.base / 2 + 0.06, Wd = s.consts.track / 2 + 0.06;
+  const corner = (rx, ry) => toV(r.x + rx * Math.cos(h) - ry * Math.sin(h), r.y + rx * Math.sin(h) + ry * Math.cos(h));
+  g.fillStyle = 'rgba(240,136,62,.25)'; g.strokeStyle = '#f0883e'; g.lineWidth = 2; g.beginPath();
+  [[L, Wd], [L, -Wd], [-L, -Wd], [-L, Wd]].forEach((p, i) => { const [a, b] = corner(p[0], p[1]); i ? g.lineTo(a, b) : g.moveTo(a, b); });
+  g.closePath(); g.fill(); g.stroke();
+  const [hx, hy] = corner(L + 0.08, 0), [ox, oy] = toV(r.x, r.y);
+  g.beginPath(); g.moveTo(ox, oy); g.lineTo(hx, hy); g.stroke();
+
+  const spd = Math.hypot(s.stage.vx, s.stage.vy), ia = r.intendedDeg * Math.PI / 180;
+  if (spd > 0.01) arrow(g, ox, oy, ...toV(r.x + spd * Math.cos(ia) * 0.4, r.y + spd * Math.sin(ia) * 0.4), '#3fb950');
+  arrow(g, ox, oy, ...toV(r.x + r.fvx * 0.4, r.y + r.fvy * 0.4), '#58a6ff');
+  if (ox0 || oy0) { g.fillStyle = '#d29922'; g.fillText(`畫面已平移 (${ox0.toFixed(1)}, ${oy0.toFixed(1)}) m`, 8, 16); }
+}
+
+// 5-2 放大圖（機器人座標，車頭朝上）
+function drawBot(s) {
+  const cv = document.getElementById('bot'), g = cv.getContext('2d');
+  const W = cv.width, cx = W / 2, cy = W / 2;
+  const sc = (W * 0.26) / Math.max(s.consts.base / 2, s.consts.track / 2);
+  const toS = (x, y) => [cx - y * sc, cy - x * sc];
+  g.clearRect(0, 0, W, W);
+  const pos = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => [a * s.consts.base / 2, b * s.consts.track / 2]);
+  g.strokeStyle = '#3a3f4b'; g.lineWidth = 2; g.beginPath();
+  [0, 1, 3, 2].forEach((i, k) => { const [a, b] = toS(...pos[i]); k ? g.lineTo(a, b) : g.moveTo(a, b); }); g.closePath(); g.stroke();
+  g.fillStyle = '#8a90a0'; g.font = '12px sans-serif'; g.fillText('▲ 車頭', cx - 20, 14);
+
+  // ! 機器人座標角度 θ（逆時針為正，0 = 車頭）→ 螢幕方向 (−sin θ, −cos θ)
+  const dir = deg => { const a = deg * Math.PI / 180; return [-Math.sin(a), -Math.cos(a)]; };
+  const line = (px, py, deg, len, style, width, dash) => {
+    const [ux, uy] = dir(deg);
+    g.setLineDash(dash); g.strokeStyle = style; g.lineWidth = width; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(px - ux * len, py - uy * len); g.lineTo(px + ux * len, py + uy * len); g.stroke(); g.setLineDash([]);
+  };
+
+  s.modules.forEach(m => {
+    const [px, py] = toS(...pos[m.pos]);
+    if (m.slip > 0.1) {
+      g.strokeStyle = m.slip > 0.3 ? '#f85149' : '#d29922'; g.lineWidth = 2;
+      g.beginPath(); g.arc(px, py, 34, 0, Math.PI * 2); g.stroke();
+    }
+    line(px, py, m.trueDeg, 24, '#c9d1d9', 8, []);
+    line(px, py, m.measDeg, 30, '#58a6ff', 2, []);
+    if (m.active) line(px, py, m.optAngleDeg, 30, '#3fb950', 2, [5, 4]);
+    if (Math.abs(m.wheelSpeed) > 0.01) {
+      const [ux, uy] = dir(m.trueDeg), len = 70 * m.wheelSpeed / s.consts.maxSpeed;
+      arrow(g, px, py, px + ux * len, py + uy * len, '#f0883e');
+    }
+    const label = m.name === NAMES[m.pos] ? m.name : `${m.name}→${NAMES[m.pos]}`;
+    g.fillStyle = m.name === NAMES[m.pos] ? '#e6e8ee' : '#f85149';
+    g.fillText(label, px + (pos[m.pos][1] > 0 ? -78 : 40), py + 4);
+  });
+}
+
+function arrow(g, x1, y1, x2, y2, color) {
+  const dx = x2 - x1, dy = y2 - y1, l = Math.hypot(dx, dy);
+  if (l < 2) return;
+  g.strokeStyle = color; g.fillStyle = color; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+  const ux = dx / l, uy = dy / l;
+  g.beginPath(); g.moveTo(x2, y2); g.lineTo(x2 - ux * 9 - uy * 5, y2 - uy * 9 + ux * 5); g.lineTo(x2 - ux * 9 + uy * 5, y2 - uy * 9 - ux * 5); g.closePath(); g.fill();
+}
+
+buildFaultTable();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

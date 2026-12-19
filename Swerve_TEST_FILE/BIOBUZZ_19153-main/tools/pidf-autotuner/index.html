@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC Velocity PIDF 自動調參器</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #22c55e; }
+  button#btnEstop { font-size: 13.5px; padding: 7px 15px; }
+  .chart-wrap { height: 295px; }
+  .progress-wrap { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .progress-bar {
+    height: 8px; border-radius: 999px; background: var(--input-bg);
+    border: 1px solid var(--border); overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--accent), var(--green));
+    transition: width 0.25s;
+  }
+  .stage-text { font-size: 12.5px; color: var(--accent); font-weight: 600; }
+  .result-banner {
+    display: none; background: var(--green-dim); border: 1px solid rgba(34, 197, 94, 0.5);
+    border-radius: var(--radius); padding: 14px 16px;
+  }
+  .result-banner.show { display: block; }
+  .code-box {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 13px; color: #86efac; margin-top: 8px; overflow-x: auto;
+  }
+  .code-box code { background: transparent; color: inherit; padding: 0; }
+  tr.best-row { background: var(--green-dim); font-weight: 700; }
+  .log-box {
+    height: 165px; overflow-y: auto; background: var(--code-bg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
+    font-family: Consolas, "JetBrains Mono", monospace; font-size: 12px;
+    color: #cbd5e1; white-space: pre-wrap;
+  }
+  .log-ok { color: #86efac; }
+  .log-warn { color: #fde68a; }
+  .log-err { color: #fca5a5; }
+  .log-info { color: #7dd3fc; }
+
+  /* Light Theme Refinements */
+  html[data-theme="light"] .progress-bar {
+    background: #e2e8f0;
+    border-color: rgba(15, 23, 42, 0.08);
+  }
+  html[data-theme="light"] .result-banner {
+    background: rgba(22, 163, 74, 0.08);
+    border-color: rgba(22, 163, 74, 0.35);
+  }
+  html[data-theme="light"] .code-box {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.11);
+    color: #15803d;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+  html[data-theme="light"] .log-box {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.1);
+    color: #334155;
+    box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.035);
+  }
+  html[data-theme="light"] .log-ok { color: #15803d; }
+  html[data-theme="light"] .log-warn { color: #b45309; }
+  html[data-theme="light"] .log-err { color: #b91c1c; }
+  html[data-theme="light"] .log-info { color: #0369a1; }
+</style>
+</head>
+<body data-tool="pidf" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon">PIDF</div>
+    <h1>FTC Velocity PIDF 自動調參器</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="opModeBadge" class="badge">OpMode: --</span>
+    <span id="voltBadge" class="badge">電壓: --</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group" title="Control Hub IP 與 Panels WebSocket Port">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSimulation()">離線模擬預覽</button>
+    <button id="btnEstop" class="danger" onclick="emergencyStop()">■ 緊急停止 (ESC)</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <!-- LEFT SIDEBAR -->
+  <div class="col">
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">1</span>目標 OpMode 與欄位對應</h2>
+      </div>
+      <div class="form-grid">
+        <div class="field full">
+          <label>Tuner OpMode</label>
+          <select id="opModeSelect"></select>
+        </div>
+        <div class="field full">
+          <label>@Configurable 類別</label>
+          <select id="configClassSelect" onchange="onConfigClassChanged()"></select>
+        </div>
+        <div class="field"><label>kP 欄位</label><input id="fKp" value="kp" /></div>
+        <div class="field"><label>kI 欄位</label><input id="fKi" value="ki" /></div>
+        <div class="field"><label>kD 欄位</label><input id="fKd" value="kd" /></div>
+        <div class="field"><label>kF 欄位</label><input id="fKf" value="kf" /></div>
+        <div class="field"><label>目標 RPM 欄位</label><input id="fTarget" value="targetRPM" /></div>
+        <div class="field"><label>實際 RPM 遙測 Key</label><input id="kCurrent" value="currentRPM" /></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">2</span>自動調參設定</h2>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>初始估算 kF</label><input id="initKf" type="number" step="0.5" value="12.0" /></div>
+        <div class="field"><label>最大允許超調 (%)</label><input id="maxOs" type="number" step="0.5" value="3.0" /></div>
+        <div class="field"><label>低速校正 RPM</label><input id="lowRpm" type="number" step="100" value="2500" /></div>
+        <div class="field"><label>高速校正 RPM</label><input id="highRpm" type="number" step="100" value="3800" /></div>
+        <div class="field"><label>階躍起點 RPM</label><input id="baseRpm" type="number" step="100" value="2000" /></div>
+        <div class="field"><label>收斂誤差門檻 (RPM)</label><input id="settleTol" type="number" step="5" value="50" /></div>
+        <div class="field full">
+          <label>粗掃描 kP 清單（逗號分隔）</label>
+          <input id="kpList" value="15, 30, 50, 75, 100, 130" />
+        </div>
+      </div>
+      <label class="check-row">
+        <input id="chkFine" type="checkbox" checked /> 最佳 kP 附近自動二次細調（±15）
+      </label>
+      <label class="check-row">
+        <input id="chkTestI" type="checkbox" /> 額外測試 kI（REV 飛輪通常建議維持 0）
+      </label>
+      <label class="check-row">
+        <input id="chkAutoOpMode" type="checkbox" checked /> 自動 Init / Start / Stop OpMode
+      </label>
+      <div class="actions">
+        <button id="btnStart" class="green" onclick="startAutoTune()" disabled>▶ 開始自動調參</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">3</span>手動即時測試</h2>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>P</label><input id="mP" type="number" step="1" value="80" /></div>
+        <div class="field"><label>I</label><input id="mI" type="number" step="0.1" value="0" /></div>
+        <div class="field"><label>D</label><input id="mD" type="number" step="0.1" value="0" /></div>
+        <div class="field"><label>F</label><input id="mF" type="number" step="0.05" value="12.15" /></div>
+        <div class="field full"><label>測試轉速 (RPM)</label><input id="mRpm" type="number" step="100" value="3000" /></div>
+      </div>
+      <div class="actions">
+        <button class="secondary" onclick="applyManual(false)">套用並運轉</button>
+        <button class="secondary" onclick="applyManual(true)">設為 0 RPM</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT MAIN AREA -->
+  <div class="col">
+    <div class="hud-grid cols-5">
+      <div class="hud-box">
+        <div class="hud-label">Target RPM</div>
+        <div id="hudTarget" class="hud-val" style="color: var(--amber)">0</div>
+        <div class="hud-sub">目標轉速</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Current RPM</div>
+        <div id="hudCurrent" class="hud-val" style="color: var(--green)">0</div>
+        <div class="hud-sub">實測轉速</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Error RPM</div>
+        <div id="hudError" class="hud-val" style="color: var(--accent)">0</div>
+        <div class="hud-sub">即時誤差</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Active P / F</div>
+        <div id="hudPF" class="hud-val" style="font-size:18px">-- / --</div>
+        <div id="hudID" class="hud-sub">I=-- D=--</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Telemetry Rate</div>
+        <div id="hudHz" class="hud-val" style="font-size:18px">0 Hz</div>
+        <div class="hud-sub">遙測更新率</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>即時轉速曲線（近 15 秒）</h2>
+        <span style="font-size:12px; color:var(--muted)">
+          <span style="color:var(--amber)">--- Target RPM</span> &nbsp;|&nbsp;
+          <span style="color:var(--green)">━━ Current RPM</span>
+        </span>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="rpmChart"></canvas>
+      </div>
+      <div class="progress-wrap">
+        <div class="stage-text" id="stageText">待機中：請先連上 Control Hub Wi-Fi 並按「連線 Panels」（或點「離線模擬預覽」測試）</div>
+        <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+      </div>
+    </div>
+
+    <div id="resultBanner" class="result-banner">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong style="color:var(--green); font-size:14.5px;">✓ 自動調參完成！最佳速度 PIDF 參數：</strong>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="green sm" onclick="copyCode()">📋 複製 Java 程式碼</button>
+          <button class="secondary sm" onclick="applyBestToPanels()">套用到 Panels</button>
+          <button class="secondary sm" onclick="exportCsv()">匯出 CSV</button>
+        </div>
+      </div>
+      <div id="bestSummary" style="font-size:13px; color:var(--text-dim); margin-top:6px;"></div>
+      <div class="code-box">
+        <code id="javaCode">public static PIDFCoefficients flywheelPIDF = new PIDFCoefficients(0, 0, 0, 0);</code>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>實驗測試數據比較</h2>
+        <button class="secondary xs" onclick="clearResults()">清除紀錄</button>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>階段</th>
+              <th>P</th>
+              <th>I</th>
+              <th>D</th>
+              <th>F</th>
+              <th>t90 (s)</th>
+              <th>超調 (RPM/%)</th>
+              <th>收斂 (s)</th>
+              <th>穩態誤差</th>
+              <th>抖動 Std</th>
+              <th>評分</th>
+            </tr>
+          </thead>
+          <tbody id="resultsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>系統日誌</h2>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" style="margin-bottom:0">
+        <h2>搭配 OpMode 範例程式碼（<code>FlywheelPIDFTuner.java</code>）</h2>
+        <div style="display:flex; gap:8px;">
+          <button id="btnToggleSample" class="secondary xs" onclick="toggleSampleOpMode()">展開程式碼</button>
+          <button class="xs" onclick="copySampleOpMode()">複製範例</button>
+        </div>
+      </div>
+      <pre id="sampleOpModeCode" style="display:none; margin-top:12px;">@Configurable
+@TeleOp(name = "Flywheel PIDF Tuner (Panels)")
+public class FlywheelPIDFTuner extends OpMode {
+    public static double kp = 145.0;
+    public static double ki = 0.0;
+    public static double kd = 0.0;
+    public static double kf = 12.5;
+    public static double targetRPM = 0.0;
+
+    private DcMotorEx flywheel;
+    private TelemetryManager telemetryM;
+
+    private double lastKp = Double.NaN;
+    private double lastKi = Double.NaN;
+    private double lastKd = Double.NaN;
+    private double lastKf = Double.NaN;
+
+    @Override
+    public void init() {
+        flywheel = hardwareMap.get(DcMotorEx.class, Config.flywheel.name);
+        flywheel.setDirection(Config.flywheel.direction);
+        flywheel.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        flywheel.setPower(0);
+
+        telemetryM = PanelsTelemetry.INSTANCE.getTelemetry();
+        applyPIDFIfChanged();
+    }
+
+    @Override
+    public void loop() {
+        applyPIDFIfChanged();
+
+        if (targetRPM &gt; 0) {
+            flywheel.setVelocity(targetRPM / 60.0 * 28.0);
+        } else {
+            flywheel.setPower(0);
+        }
+
+        double currentRPM = flywheel.getVelocity() / 28.0 * 60.0;
+        telemetryM.addData("targetRPM", targetRPM);
+        telemetryM.addData("currentRPM", currentRPM);
+        telemetryM.addData("errorRPM", targetRPM - currentRPM);
+        telemetryM.update(telemetry);
+    }
+
+    @Override
+    public void stop() {
+        if (flywheel != null) {
+            flywheel.setPower(0);
+        }
+    }
+
+    private void applyPIDFIfChanged() {
+        if (kp != lastKp || ki != lastKi || kd != lastKd || kf != lastKf) {
+            flywheel.setPIDFCoefficients(
+                    DcMotor.RunMode.RUN_USING_ENCODER,
+                    new PIDFCoefficients(kp, ki, kd, kf)
+            );
+            lastKp = kp;
+            lastKi = ki;
+            lastKd = kd;
+            lastKf = kf;
+        }
+    }
+}</pre>
+    </div>
+  </div>
+</main>
+
+<script>
+// ===================== STATE =====================
+let ws = null;
+let connected = false;
+let simMode = false;
+let simTimer = null;
+let simState = { rpm: 0, target: 0, p: 1.2, i: 0, d: 0, f: 11.7, integral: 0, running: false };
+
+let configurablesMap = {}; // className -> { fieldName: { id, value, type } }
+let activePidf = { p: 0, i: 0, d: 0, f: 0, target: 0 };
+let latestRpm = { target: 0, current: 0, error: 0, ts: 0 };
+let chartPoints = []; // { tMs, target, current }
+let packetTimestamps = [];
+
+let tuningRunning = false;
+let abortRequested = false;
+let sampleCollector = null; // Array when actively collecting
+let sampleStartTime = 0;
+let trialResults = [];
+let bestResult = null;
+
+// ===================== LOGGING =====================
+function log(msg, level = "") {
+  const box = document.getElementById("logBox");
+  const now = new Date().toTimeString().slice(0, 8);
+  const span = document.createElement("div");
+  if (level) span.className = "log-" + level;
+  span.textContent = `[${now}] ${msg}`;
+  box.appendChild(span);
+  box.scrollTop = box.scrollHeight;
+}
+
+function setStage(text, pct = null) {
+  document.getElementById("stageText").textContent = text;
+  if (pct !== null) {
+    document.getElementById("progressFill").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  }
+}
+
+function setConnBadge(text, cls) {
+  const el = document.getElementById("connBadge");
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+// ===================== WEBSOCKET / PANELS =====================
+function toggleConnect() {
+  if (simMode) stopSimulation();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    ws.close();
+    return;
+  }
+  const ip = document.getElementById("hostIp").value.trim();
+  const port = document.getElementById("wsPort").value.trim();
+  const url = `ws://${ip}:${port}/`;
+  log(`正在連線到 ${url} ...`, "info");
+  setConnBadge("連線中...", "warn");
+
+  try {
+    ws = new WebSocket(url);
+  } catch (e) {
+    log("WebSocket 建立失敗：" + e.message, "err");
+    setConnBadge("連線失敗", "err");
+    return;
+  }
+
+  ws.onopen = () => {
+    connected = true;
+    setConnBadge("已連線 Panels", "ok");
+    document.getElementById("btnConnect").textContent = "中斷連線";
+    document.getElementById("btnStart").disabled = false;
+    log("已成功連線至 Panels WebSocket！等待取得 OpMode 與 Configurables 清單...", "ok");
+  };
+
+  ws.onclose = () => {
+    connected = false;
+    if (tuningRunning) abortRequested = true;
+    setConnBadge("已斷線", "err");
+    document.getElementById("btnConnect").textContent = "連線 Panels";
+    document.getElementById("btnStart").disabled = !simMode;
+    log("Panels WebSocket 已中斷連線。", "warn");
+  };
+
+  ws.onerror = () => {
+    log("WebSocket 發生錯誤（請確認已連上 Control Hub Wi-Fi 且 Panels 正在執行）。", "err");
+  };
+
+  ws.onmessage = (ev) => {
+    try {
+      const m = JSON.parse(ev.data);
+      handlePanelsMessage(m);
+    } catch {}
+  };
+}
+
+function sendWs(obj) {
+  if (simMode) {
+    handleSimSend(obj);
+    return;
+  }
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    throw new Error("WebSocket 尚未連線");
+  }
+  ws.send(JSON.stringify(obj));
+}
+
+function handlePanelsMessage(m) {
+  if (!m || !m.pluginID) return;
+
+  if (m.pluginID === "com.bylazar.configurables" &&
+      (m.messageID === "initialConfigurables" || m.messageID === "configurables")) {
+    const data = m.data || {};
+    configurablesMap = {};
+    for (const [cls, items] of Object.entries(data)) {
+      if (!Array.isArray(items)) continue;
+      configurablesMap[cls] = {};
+      for (const it of items) {
+        configurablesMap[cls][it.fieldName] = { id: it.id, value: it.value, type: it.type };
+      }
+    }
+    populateConfigClasses();
+  } else if (m.pluginID === "com.bylazar.opmodecontrol") {
+    if (m.messageID === "opModesList") {
+      const list = Array.isArray(m.data) ? m.data : (m.data?.opModes || m.data?.list || []);
+      populateOpModes(list);
+    } else if (m.messageID === "activeOpMode") {
+      const name = m.data?.opMode?.name || "None";
+      const status = m.data?.status || "--";
+      const badge = document.getElementById("opModeBadge");
+      badge.textContent = `OpMode: ${name || "None"} (${status})`;
+      badge.className = "badge " + (status === "RUNNING" ? "ok" : (status === "INIT" ? "warn" : ""));
+    }
+  } else if (m.pluginID === "com.bylazar.battery") {
+    const v = typeof m.data === "number" ? m.data : (m.data?.voltage ?? m.data?.value);
+    if (typeof v === "number" && isFinite(v)) {
+      const vb = document.getElementById("voltBadge");
+      vb.textContent = `電壓: ${v.toFixed(2)} V`;
+      vb.className = "badge " + (v >= 12.2 ? "ok" : (v >= 11.5 ? "warn" : "err"));
+    }
+  } else if (m.pluginID === "com.bylazar.telemetry") {
+    const lines = Array.isArray(m.data) ? m.data : (m.data?.lines || []);
+    const keyTarget = document.getElementById("fTarget").value.trim();
+    const keyCur = document.getElementById("kCurrent").value.trim();
+    let tRpm = null, cRpm = null;
+
+    for (const line of lines) {
+      const s = String(line);
+      const idx = s.indexOf(":");
+      if (idx < 0) continue;
+      const k = s.slice(0, idx).trim();
+      const val = parseFloat(s.slice(idx + 1).trim());
+      if (!isFinite(val)) continue;
+      if (k.toLowerCase() === keyTarget.toLowerCase() || k.toLowerCase() === "targetrpm") tRpm = val;
+      if (k.toLowerCase() === keyCur.toLowerCase() || k.toLowerCase() === "currentrpm" || k.toLowerCase() === "actualrpm") cRpm = val;
+    }
+    if (cRpm !== null) {
+      onTelemetrySample(tRpm ?? activePidf.target, cRpm);
+    }
+  }
+}
+
+function populateOpModes(list) {
+  const sel = document.getElementById("opModeSelect");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const names = [];
+  for (const item of list) {
+    const n = typeof item === "string" ? item : item?.name;
+    if (n && !n.startsWith("$Stop")) names.push(n);
+  }
+  names.sort();
+  for (const n of names) {
+    const opt = document.createElement("option");
+    opt.value = n;
+    opt.textContent = n;
+    sel.appendChild(opt);
+  }
+  if (prev && names.includes(prev)) {
+    sel.value = prev;
+  } else {
+    const preferred = names.find(n => /Test_6_Flywheel|flywheel.*pidf|pidf.*tuner/i.test(n)) || names[0];
+    if (preferred) sel.value = preferred;
+  }
+}
+
+function populateConfigClasses() {
+  const sel = document.getElementById("configClassSelect");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const classes = Object.keys(configurablesMap).sort();
+  for (const c of classes) {
+    const opt = document.createElement("option");
+    opt.value = c;
+    opt.textContent = c;
+    sel.appendChild(opt);
+  }
+  if (prev && classes.includes(prev)) {
+    sel.value = prev;
+  } else {
+    const preferred = classes.find(c => /flywheel|shooter/i.test(c)) || classes[0];
+    if (preferred) sel.value = preferred;
+  }
+  onConfigClassChanged();
+}
+
+function onConfigClassChanged() {
+  const cls = document.getElementById("configClassSelect").value;
+  const fields = configurablesMap[cls];
+  if (!fields) return;
+  const keys = Object.keys(fields);
+  const pick = (regex, fallback) => keys.find(k => regex.test(k)) || fallback;
+  document.getElementById("fKp").value = pick(/^(kp|p)$/i, "kp");
+  document.getElementById("fKi").value = pick(/^(ki|i)$/i, "ki");
+  document.getElementById("fKd").value = pick(/^(kd|d)$/i, "kd");
+  document.getElementById("fKf").value = pick(/^(kf|f)$/i, "kf");
+  document.getElementById("fTarget").value = pick(/target.*rpm/i, "targetRPM");
+}
+
+function setFields(map) {
+  const cls = document.getElementById("configClassSelect").value;
+  const fields = configurablesMap[cls];
+  if (!fields) throw new Error(`找不到 @Configurable 類別：${cls}`);
+
+  const nameMap = {
+    kp: document.getElementById("fKp").value.trim(),
+    ki: document.getElementById("fKi").value.trim(),
+    kd: document.getElementById("fKd").value.trim(),
+    kf: document.getElementById("fKf").value.trim(),
+    targetRPM: document.getElementById("fTarget").value.trim()
+  };
+
+  const payload = [];
+  for (const [logicalKey, val] of Object.entries(map)) {
+    const fieldName = nameMap[logicalKey] || logicalKey;
+    const info = fields[fieldName];
+    if (!info) throw new Error(`在 ${cls} 中找不到欄位「${fieldName}」`);
+    payload.push({ id: info.id, newValueString: String(val) });
+    if (logicalKey === "kp") activePidf.p = Number(val);
+    if (logicalKey === "ki") activePidf.i = Number(val);
+    if (logicalKey === "kd") activePidf.d = Number(val);
+    if (logicalKey === "kf") activePidf.f = Number(val);
+    if (logicalKey === "targetRPM") activePidf.target = Number(val);
+  }
+  updatePidfHud();
+  sendWs({
+    pluginID: "com.bylazar.configurables",
+    messageID: "updatedConfigurable",
+    data: payload
+  });
+}
+
+function updatePidfHud() {
+  document.getElementById("hudPF").textContent = `${activePidf.p.toFixed(1)} / ${activePidf.f.toFixed(2)}`;
+  document.getElementById("hudID").textContent = `I=${activePidf.i.toFixed(2)}  D=${activePidf.d.toFixed(2)}`;
+}
+
+// ===================== OFFLINE SIMULATION MODE =====================
+function toggleSimulation() {
+  if (simMode) {
+    stopSimulation();
+    return;
+  }
+  if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+  simMode = true;
+  setConnBadge("離線模擬模式", "warn");
+  document.getElementById("btnSim").textContent = "退出模擬";
+  document.getElementById("btnStart").disabled = false;
+  document.getElementById("voltBadge").textContent = "電壓: 12.60 V (模擬)";
+
+  configurablesMap = {
+    FlywheelPIDFTuner: {
+      kp: { id: "sim-kp", value: "1.2", type: "DOUBLE" },
+      ki: { id: "sim-ki", value: "0", type: "DOUBLE" },
+      kd: { id: "sim-kd", value: "0", type: "DOUBLE" },
+      kf: { id: "sim-kf", value: "11.7", type: "DOUBLE" },
+      targetRPM: { id: "sim-target", value: "0", type: "DOUBLE" }
+    }
+  };
+  populateOpModes(["Flywheel PIDF Tuner (Panels)"]);
+  populateConfigClasses();
+  log("已進入離線模擬模式（真實物理模型：真實 kF=12.15、慣量 τ=0.65s、28 ticks/rev 量化雜訊）。", "info");
+
+  simTimer = setInterval(() => {
+    const dt = 0.05;
+    if (!simState.running || simState.target <= 0) {
+      simState.rpm = Math.max(0, simState.rpm - simState.rpm * 0.45 * dt - 80 * dt);
+      simState.integral = 0;
+    } else {
+      const targetTps = simState.target * 28 / 60;
+      const curTps = simState.rpm * 28 / 60;
+      const errTps = targetTps - curTps;
+      simState.integral += errTps * dt;
+      // Simulate REV Hub velocity controller (32767 = full power, true kF ≈ 12.15)
+      const cmd = (simState.f * targetTps + simState.p * errTps + simState.i * simState.integral * 5.0) / 32767.0;
+      const power = Math.max(-1.0, Math.min(1.0, cmd));
+      const freeSpeedRpm = 5780;
+      const accel = (power * freeSpeedRpm - simState.rpm) / 0.65;
+      simState.rpm = Math.max(0, simState.rpm + accel * dt);
+    }
+    const quantized = Math.round((simState.rpm + (Math.random() - 0.5) * 18) / 14.2857) * 14.2857;
+    if (simState.running) {
+      onTelemetrySample(simState.target, Math.max(0, quantized));
+    }
+  }, 50);
+}
+
+function stopSimulation() {
+  simMode = false;
+  if (simTimer) { clearInterval(simTimer); simTimer = null; }
+  if (tuningRunning) abortRequested = true;
+  document.getElementById("btnSim").textContent = "離線模擬預覽";
+  setConnBadge("未連線", "");
+  document.getElementById("btnStart").disabled = !connected;
+}
+
+function handleSimSend(obj) {
+  if (obj.pluginID === "com.bylazar.opmodecontrol") {
+    if (obj.messageID === "initOpMode") {
+      document.getElementById("opModeBadge").textContent = `OpMode: ${obj.data} (INIT)`;
+    } else if (obj.messageID === "startActiveOpMode") {
+      simState.running = true;
+      document.getElementById("opModeBadge").textContent = `OpMode: Flywheel PIDF Tuner (RUNNING)`;
+      document.getElementById("opModeBadge").className = "badge ok";
+    } else if (obj.messageID === "stopActiveOpMode") {
+      simState.running = false;
+      simState.target = 0;
+      document.getElementById("opModeBadge").textContent = `OpMode: None (STOPPED)`;
+      document.getElementById("opModeBadge").className = "badge";
+    }
+  } else if (obj.pluginID === "com.bylazar.configurables" && obj.messageID === "updatedConfigurable") {
+    for (const item of obj.data) {
+      const v = parseFloat(item.newValueString);
+      if (item.id === "sim-kp") simState.p = v;
+      if (item.id === "sim-ki") simState.i = v;
+      if (item.id === "sim-kd") simState.d = v;
+      if (item.id === "sim-kf") simState.f = v;
+      if (item.id === "sim-target") simState.target = v;
+    }
+  }
+}
+
+// ===================== TELEMETRY & CHART =====================
+function onTelemetrySample(target, current) {
+  const now = performance.now();
+  const error = target - current;
+  latestRpm = { target, current, error, ts: now };
+
+  document.getElementById("hudTarget").textContent = target.toFixed(0);
+  document.getElementById("hudCurrent").textContent = current.toFixed(0);
+  document.getElementById("hudError").textContent = (error >= 0 ? "+" : "") + error.toFixed(0);
+
+  packetTimestamps.push(now);
+  while (packetTimestamps.length && now - packetTimestamps[0] > 1000) packetTimestamps.shift();
+  document.getElementById("hudHz").textContent = `${packetTimestamps.length} Hz`;
+
+  chartPoints.push({ tMs: now, target, current });
+  while (chartPoints.length && now - chartPoints[0].tMs > 15000) chartPoints.shift();
+
+  if (sampleCollector) {
+    sampleCollector.push({ t: (now - sampleStartTime) / 1000.0, target, current, error });
+  }
+}
+
+function drawChart() {
+  const canvas = document.getElementById("rpmChart");
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const padL = 48, padR = 14, padT = 14, padB = 24;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const now = performance.now();
+  const winMs = 15000;
+
+  let maxY = 4500;
+  for (const p of chartPoints) {
+    if (p.target + 400 > maxY) maxY = Math.ceil((p.target + 400) / 500) * 500;
+    if (p.current + 300 > maxY) maxY = Math.ceil((p.current + 300) / 500) * 500;
+  }
+
+  const xOf = (tMs) => padL + ((tMs - (now - winMs)) / winMs) * plotW;
+  const yOf = (rpm) => padT + plotH - (Math.max(0, Math.min(maxY, rpm)) / maxY) * plotH;
+
+  // Grid lines
+  ctx.strokeStyle = "#1c2944";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#7a8fb0";
+  ctx.font = "11px Consolas, monospace";
+  ctx.textAlign = "right";
+  const stepY = maxY <= 5000 ? 1000 : 1500;
+  for (let rpm = 0; rpm <= maxY; rpm += stepY) {
+    const y = yOf(rpm);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(String(rpm), padL - 6, y + 4);
+  }
+
+  if (chartPoints.length > 1) {
+    // Tolerance band (±50 RPM around target)
+    const tol = Number(document.getElementById("settleTol").value) || 50;
+    ctx.fillStyle = "rgba(245, 158, 11, 0.08)";
+    ctx.beginPath();
+    for (let i = 0; i < chartPoints.length; i++) {
+      const x = xOf(chartPoints[i].tMs), y = yOf(chartPoints[i].target + tol);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    for (let i = chartPoints.length - 1; i >= 0; i--) {
+      ctx.lineTo(xOf(chartPoints[i].tMs), yOf(chartPoints[i].target - tol));
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Target line (dashed amber)
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    chartPoints.forEach((p, i) => {
+      const x = xOf(p.tMs), y = yOf(p.target);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Current RPM line (solid green)
+    ctx.strokeStyle = "#22c55e";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    chartPoints.forEach((p, i) => {
+      const x = xOf(p.tMs), y = yOf(p.current);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  ctx.restore();
+  requestAnimationFrame(drawChart);
+}
+requestAnimationFrame(drawChart);
+
+// ===================== TUNING ENGINE =====================
+function sleep(ms) {
+  return new Promise((resolve, reject) => {
+    const start = performance.now();
+    const tick = () => {
+      if (abortRequested) { reject(new Error("ABORTED")); return; }
+      if (performance.now() - start >= ms) { resolve(); return; }
+      setTimeout(tick, 30);
+    };
+    tick();
+  });
+}
+
+async function collectSamples(durationSec) {
+  sampleCollector = [];
+  sampleStartTime = performance.now();
+  try {
+    await sleep(durationSec * 1000);
+    return sampleCollector.slice();
+  } finally {
+    sampleCollector = null;
+  }
+}
+
+function analyzeStep(samples, startRpm, targetRpm, settleTol) {
+  const step = targetRpm - startRpm;
+  const thresh90 = startRpm + 0.90 * step;
+  let rise90 = null;
+  let maxRpm = -Infinity;
+  let settle = 0;
+
+  for (const p of samples) {
+    if (rise90 === null && step > 0 && p.current >= thresh90) rise90 = p.t;
+    if (p.current > maxRpm) maxRpm = p.current;
+    if (Math.abs(targetRpm - p.current) > settleTol) settle = p.t;
+  }
+
+  const overshoot = Math.max(0, maxRpm - targetRpm);
+  const overshootPct = step > 0 ? (overshoot / step) * 100.0 : 0;
+
+  const endT = samples[samples.length - 1]?.t || 0;
+  const tail = samples.filter(p => p.t >= endT - 0.9);
+  const mean = tail.reduce((s, p) => s + p.current, 0) / Math.max(1, tail.length);
+  const variance = tail.reduce((s, p) => s + Math.pow(p.current - mean, 2), 0) / Math.max(1, tail.length);
+  const std = Math.sqrt(variance);
+  const ssErr = targetRpm - mean;
+
+  return {
+    rise90: rise90 ?? 9.99,
+    maxRpm,
+    overshoot,
+    overshootPct,
+    settle,
+    ssMean: mean,
+    ssErr,
+    ssStd: std
+  };
+}
+
+function scoreTrial(r, maxAllowedOsPct) {
+  // Lower score is better
+  const osPenalty = r.overshootPct > maxAllowedOsPct
+    ? 50 + (r.overshootPct - maxAllowedOsPct) * 25
+    : r.overshootPct * 1.5;
+  return r.settle * 10.0
+       + r.rise90 * 6.0
+       + osPenalty
+       + Math.abs(r.ssErr) * 0.12
+       + r.ssStd * 0.15;
+}
+
+function addTrialRow(stage, p, i, d, f, r, score) {
+  const item = { stage, p, i, d, f, ...r, score };
+  trialResults.push(item);
+  renderResultsTable();
+  return item;
+}
+
+function renderResultsTable() {
+  const tbody = document.getElementById("resultsBody");
+  tbody.innerHTML = "";
+  let minScore = Infinity;
+  for (const t of trialResults) {
+    if (t.score !== null && t.score < minScore) minScore = t.score;
+  }
+  for (const t of trialResults) {
+    const tr = document.createElement("tr");
+    if (bestResult && t === bestResult) tr.className = "best-row";
+    tr.innerHTML = `
+      <td>${t.stage}</td>
+      <td>${t.p.toFixed(1)}</td>
+      <td>${t.i.toFixed(2)}</td>
+      <td>${t.d.toFixed(2)}</td>
+      <td>${t.f.toFixed(2)}</td>
+      <td>${t.rise90 < 9 ? t.rise90.toFixed(3) : "--"}</td>
+      <td>${t.overshoot.toFixed(1)} (${t.overshootPct.toFixed(1)}%)</td>
+      <td>${t.settle.toFixed(3)}</td>
+      <td>${t.ssErr >= 0 ? "+" : ""}${t.ssErr.toFixed(1)}</td>
+      <td>${t.ssStd.toFixed(1)}</td>
+      <td>${t.score !== null ? t.score.toFixed(1) : "--"}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+async function startAutoTune() {
+  if (tuningRunning) return;
+  if (!connected && !simMode) {
+    alert("請先連線 Panels 或開啟離線模擬模式！");
+    return;
+  }
+
+  const opModeName = document.getElementById("opModeSelect").value;
+  const initKf = parseFloat(document.getElementById("initKf").value) || 12.0;
+  const lowRpm = parseFloat(document.getElementById("lowRpm").value) || 2500;
+  const highRpm = parseFloat(document.getElementById("highRpm").value) || 3800;
+  const baseRpm = parseFloat(document.getElementById("baseRpm").value) || 2000;
+  const maxOsPct = parseFloat(document.getElementById("maxOs").value) || 3.0;
+  const settleTol = parseFloat(document.getElementById("settleTol").value) || 50;
+  const doFine = document.getElementById("chkFine").checked;
+  const doTestI = document.getElementById("chkTestI").checked;
+  const autoOpMode = document.getElementById("chkAutoOpMode").checked;
+  const kpList = document.getElementById("kpList").value
+    .split(",").map(s => parseFloat(s.trim())).filter(n => isFinite(n) && n > 0);
+
+  if (kpList.length === 0) {
+    alert("請至少填寫一個有效的 kP 候選值！");
+    return;
+  }
+
+  tuningRunning = true;
+  abortRequested = false;
+  bestResult = null;
+  document.getElementById("resultBanner").classList.remove("show");
+  document.getElementById("btnStart").disabled = true;
+
+  try {
+    log("========== 開始自動 PIDF 調參 ==========", "info");
+    setFields({ targetRPM: 0, kp: 15, ki: 0, kd: 0, kf: initKf });
+    await sleep(200);
+
+    if (autoOpMode) {
+      setStage(`啟動 OpMode：${opModeName}...`, 5);
+      sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "initOpMode", data: opModeName });
+      await sleep(1100);
+      sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "startActiveOpMode", data: "" });
+      await sleep(400);
+    }
+
+    // ---- STAGE 0: Safety check ----
+    setStage("階段 0/4：安全與方向檢查（1500 RPM）...", 10);
+    setFields({ kp: 15, ki: 0, kd: 0, kf: initKf, targetRPM: 1500 });
+    const s0 = await collectSamples(2.0);
+    if (s0.length < 3) throw new Error("未收到 Panels Telemetry 數據，已安全中止！");
+    const avg0 = s0.slice(-5).reduce((a, b) => a + b.current, 0) / Math.min(5, s0.length);
+    log(`安全檢查通過：收到 ${s0.length} 筆數據，轉速 ${avg0.toFixed(1)} RPM`, "ok");
+    if (avg0 < 200) throw new Error(`轉速異常（${avg0.toFixed(1)} RPM），請檢查馬達／Encoder 方向或電池！`);
+
+    // ---- STAGE 1: Exact Feedforward kF ----
+    setStage(`階段 1/4：純前饋 kF 辨識（${lowRpm} RPM）...`, 20);
+    setFields({ kp: 30, ki: 0, kd: 0, kf: initKf, targetRPM: lowRpm });
+    await collectSamples(1.6);
+    setFields({ kp: 0, ki: 0, kd: 0, kf: initKf, targetRPM: lowRpm });
+    const sFF1 = await collectSamples(2.8);
+    const tail1 = sFF1.filter(p => p.t >= 1.8);
+    const avgFF1 = tail1.reduce((a, b) => a + b.current, 0) / Math.max(1, tail1.length);
+    const kfLow = initKf * (lowRpm / Math.max(100, avgFF1));
+    log(`純前饋 ${lowRpm} RPM (kF=${initKf}) -> 實測 ${avgFF1.toFixed(1)} RPM，推算 kF = ${kfLow.toFixed(3)}`, "info");
+
+    setStage(`階段 1/4：純前饋 kF 驗證（${highRpm} RPM）...`, 32);
+    const kfMidTest = Math.round(kfLow * 100) / 100;
+    setFields({ kp: 30, kf: kfMidTest, targetRPM: highRpm });
+    await collectSamples(1.5);
+    setFields({ kp: 0, kf: kfMidTest, targetRPM: highRpm });
+    const sFF2 = await collectSamples(2.8);
+    const tail2 = sFF2.filter(p => p.t >= 1.8);
+    const avgFF2 = tail2.reduce((a, b) => a + b.current, 0) / Math.max(1, tail2.length);
+    const kfHigh = kfMidTest * (highRpm / Math.max(100, avgFF2));
+    const kfOpt = Math.round(((kfLow + kfHigh) / 2.0) * 100) / 100;
+    log(`純前饋 ${highRpm} RPM (kF=${kfMidTest}) -> 實測 ${avgFF2.toFixed(1)} RPM，推算 kF = ${kfHigh.toFixed(3)}`, "info");
+    log(`==> 選定最佳前饋 kF = ${kfOpt.toFixed(2)}`, "ok");
+
+    // ---- STAGE 2A: Coarse kP sweep ----
+    const scoredTrials = [];
+    for (let idx = 0; idx < kpList.length; idx++) {
+      const kpVal = kpList[idx];
+      const pct = 38 + Math.round((idx / kpList.length) * 35);
+      setStage(`階段 2/4：粗調 kP=${kpVal}（階躍 ${baseRpm} → ${highRpm} RPM）...`, pct);
+
+      setFields({ kp: 40, ki: 0, kd: 0, kf: kfOpt, targetRPM: baseRpm });
+      const sBase = await collectSamples(1.8);
+      const startRpm = sBase.slice(-3).reduce((a, b) => a + b.current, 0) / Math.max(1, Math.min(3, sBase.length));
+
+      setFields({ kp: kpVal, ki: 0, kd: 0, kf: kfOpt, targetRPM: highRpm });
+      const sStep = await collectSamples(2.6);
+      const r = analyzeStep(sStep, startRpm, highRpm, settleTol);
+      const sc = scoreTrial(r, maxOsPct);
+      const item = addTrialRow("粗調 P", kpVal, 0, 0, kfOpt, r, sc);
+      scoredTrials.push(item);
+
+      log(`kP=${kpVal} | t90=${r.rise90.toFixed(3)}s | OS=${r.overshoot.toFixed(1)} (${r.overshootPct.toFixed(1)}%) | settle=${r.settle.toFixed(3)}s | err=${r.ssErr.toFixed(1)} | std=${r.ssStd.toFixed(1)} | score=${sc.toFixed(1)}`);
+
+      if (r.overshootPct > 15.0 || r.ssStd > 130.0) {
+        log(`kP=${kpVal} 超調/抖動過大，提前結束向上掃描以保護機構。`, "warn");
+        break;
+      }
+    }
+
+    scoredTrials.sort((a, b) => a.score - b.score);
+    let currentBest = scoredTrials[0];
+
+    // ---- STAGE 2B: Fine kP refinement ----
+    if (doFine && currentBest) {
+      const fineCandidates = [currentBest.p - 15, currentBest.p + 15]
+        .map(v => Math.round(v))
+        .filter(v => v >= 5 && !kpList.includes(v));
+
+      for (const kpVal of fineCandidates) {
+        setStage(`階段 2/4：二次細調 kP=${kpVal}...`, 78);
+        setFields({ kp: 40, ki: 0, kd: 0, kf: kfOpt, targetRPM: baseRpm });
+        const sBase = await collectSamples(1.8);
+        const startRpm = sBase.slice(-3).reduce((a, b) => a + b.current, 0) / Math.max(1, Math.min(3, sBase.length));
+
+        setFields({ kp: kpVal, ki: 0, kd: 0, kf: kfOpt, targetRPM: highRpm });
+        const sStep = await collectSamples(2.6);
+        const r = analyzeStep(sStep, startRpm, highRpm, settleTol);
+        const sc = scoreTrial(r, maxOsPct);
+        const item = addTrialRow("細調 P", kpVal, 0, 0, kfOpt, r, sc);
+        scoredTrials.push(item);
+        log(`細調 kP=${kpVal} | t90=${r.rise90.toFixed(3)}s | OS=${r.overshoot.toFixed(1)} (${r.overshootPct.toFixed(1)}%) | settle=${r.settle.toFixed(3)}s | score=${sc.toFixed(1)}`);
+      }
+      scoredTrials.sort((a, b) => a.score - b.score);
+      currentBest = scoredTrials[0];
+    }
+
+    // ---- STAGE 3: Optional kI test ----
+    if (doTestI && currentBest) {
+      for (const kiVal of [0.25, 0.6]) {
+        setStage(`階段 3/4：測試 kI=${kiVal}（kP=${currentBest.p}）...`, 88);
+        setFields({ kp: 40, ki: 0, kd: 0, kf: kfOpt, targetRPM: baseRpm });
+        const sBase = await collectSamples(1.8);
+        const startRpm = sBase.slice(-3).reduce((a, b) => a + b.current, 0) / Math.max(1, Math.min(3, sBase.length));
+
+        setFields({ kp: currentBest.p, ki: kiVal, kd: 0, kf: kfOpt, targetRPM: highRpm });
+        const sStep = await collectSamples(2.6);
+        const r = analyzeStep(sStep, startRpm, highRpm, settleTol);
+        const sc = scoreTrial(r, maxOsPct);
+        const item = addTrialRow("測試 I", currentBest.p, kiVal, 0, kfOpt, r, sc);
+        scoredTrials.push(item);
+        log(`測試 kI=${kiVal} | OS=${r.overshoot.toFixed(1)} (${r.overshootPct.toFixed(1)}%) | settle=${r.settle.toFixed(3)}s | err=${r.ssErr.toFixed(1)} | score=${sc.toFixed(1)}`);
+      }
+      scoredTrials.sort((a, b) => a.score - b.score);
+      currentBest = scoredTrials[0];
+    }
+
+    // ---- STAGE 4: Finalize ----
+    bestResult = currentBest;
+    renderResultsTable();
+
+    // Update manual inputs & display Java snippet
+    document.getElementById("mP").value = bestResult.p.toFixed(1);
+    document.getElementById("mI").value = bestResult.i.toFixed(2);
+    document.getElementById("mD").value = bestResult.d.toFixed(2);
+    document.getElementById("mF").value = bestResult.f.toFixed(2);
+
+    const codeStr = `public static PIDFCoefficients flywheelPIDF = new PIDFCoefficients(${bestResult.p.toFixed(1)}, ${bestResult.i.toFixed(2)}, ${bestResult.d.toFixed(2)}, ${bestResult.f.toFixed(2)});`;
+    document.getElementById("javaCode").textContent = codeStr;
+    document.getElementById("bestSummary").textContent =
+      `上升時間 t90=${bestResult.rise90.toFixed(3)}s ｜ 超調 ${bestResult.overshoot.toFixed(1)} RPM (${bestResult.overshootPct.toFixed(1)}%) ｜ 收斂 ${bestResult.settle.toFixed(3)}s ｜ 穩態誤差 ${bestResult.ssErr.toFixed(1)} RPM ｜ 抖動 Std ${bestResult.ssStd.toFixed(1)} RPM`;
+    document.getElementById("resultBanner").classList.add("show");
+
+    setStage(`自動調參完成！最佳參數：P=${bestResult.p.toFixed(1)}, I=${bestResult.i.toFixed(2)}, D=${bestResult.d.toFixed(2)}, F=${bestResult.f.toFixed(2)}`, 100);
+    log(`========== 完成！最佳參數：${codeStr} ==========`, "ok");
+
+  } catch (err) {
+    if (err.message === "ABORTED") {
+      setStage("已由使用者緊急停止。", 0);
+      log("自動調參已緊急中止。", "warn");
+    } else {
+      setStage("調參中斷：" + err.message, 0);
+      log("錯誤：" + err.message, "err");
+    }
+  } finally {
+    // Always stop motor safely!
+    try {
+      setFields({ targetRPM: 0 });
+      if (bestResult) {
+        setFields({ kp: bestResult.p, ki: bestResult.i, kd: bestResult.d, kf: bestResult.f, targetRPM: 0 });
+      }
+    } catch {}
+    if (autoOpMode) {
+      setTimeout(() => {
+        try { sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "stopActiveOpMode", data: "" }); } catch {}
+      }, 200);
+    }
+    tuningRunning = false;
+    document.getElementById("btnStart").disabled = !(connected || simMode);
+  }
+}
+
+function emergencyStop() {
+  abortRequested = true;
+  try { setFields({ targetRPM: 0 }); } catch {}
+  try { sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "stopActiveOpMode", data: "" }); } catch {}
+  log("!!! 已送出緊急停止指令（targetRPM=0 + Stop OpMode）!!!", "err");
+}
+
+function applyManual(zero) {
+  if (!connected && !simMode) { FTCToast.show("請先連線 Panels 或開啟離線模擬模式", "warn"); return; }
+  const p = parseFloat(document.getElementById("mP").value) || 0;
+  const i = parseFloat(document.getElementById("mI").value) || 0;
+  const d = parseFloat(document.getElementById("mD").value) || 0;
+  const f = parseFloat(document.getElementById("mF").value) || 0;
+  const rpm = zero ? 0 : (parseFloat(document.getElementById("mRpm").value) || 0);
+  setFields({ kp: p, ki: i, kd: d, kf: f, targetRPM: rpm });
+  log(`手動套用：P=${p}, I=${i}, D=${d}, F=${f}, targetRPM=${rpm}`, "info");
+}
+
+function applyBestToPanels() {
+  if (!bestResult) return;
+  setFields({ kp: bestResult.p, ki: bestResult.i, kd: bestResult.d, kf: bestResult.f });
+  log("已將最佳 PIDF 參數套用到 Panels。", "ok");
+}
+
+function copyCode() {
+  const txt = document.getElementById("javaCode").textContent;
+  FTCClipboard.copy(txt, "已複製 Java 程式碼到剪貼簿！");
+  log("已複製 Java 程式碼到剪貼簿！", "ok");
+}
+
+function toggleSampleOpMode() {
+  const pre = document.getElementById("sampleOpModeCode");
+  const btn = document.getElementById("btnToggleSample");
+  const open = pre.style.display === "none";
+  pre.style.display = open ? "block" : "none";
+  btn.textContent = open ? "收合程式碼" : "展開程式碼";
+}
+
+function copySampleOpMode() {
+  const txt = document.getElementById("sampleOpModeCode").textContent;
+  FTCClipboard.copy(txt, "已複製 FlywheelPIDFTuner.java 範例！");
+}
+
+function clearResults() {
+  trialResults = [];
+  bestResult = null;
+  renderResultsTable();
+  document.getElementById("resultBanner").classList.remove("show");
+}
+
+function exportCsv() {
+  if (!trialResults.length) return;
+  const header = "Stage,P,I,D,F,Rise90_s,Overshoot_RPM,Overshoot_Pct,Settle_s,SteadyMean_RPM,SteadyErr_RPM,SteadyStd_RPM,Score";
+  const rows = trialResults.map(t =>
+    [t.stage, t.p, t.i, t.d, t.f, t.rise90.toFixed(3), t.overshoot.toFixed(1), t.overshootPct.toFixed(2),
+     t.settle.toFixed(3), t.ssMean.toFixed(1), t.ssErr.toFixed(1), t.ssStd.toFixed(1), t.score.toFixed(2)].join(",")
+  );
+  const blob = new Blob(["\uFEFF" + [header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `ftc_pidf_autotune_${new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")}.csv`;
+  a.click();
+}
+
+// ESC shortcut for instant E-Stop
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") emergencyStop();
+});
+</script>
+</body>
+</html>

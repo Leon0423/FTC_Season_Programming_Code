@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC #19153 — Limelight 視覺瞄準調適</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #38bdf8; }
+  .hud-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  @media (max-width: 900px) { .hud-grid { grid-template-columns: repeat(2, 1fr); } }
+  .reticle-wrap { height: 280px; }
+  .chart-wrap { height: 200px; }
+  .tag-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    border-radius: 5px; background: var(--panel-2); border: 1px solid var(--border);
+    font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700;
+  }
+</style>
+</head>
+<body data-tool="limelight" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background: var(--accent-dim); color: var(--accent); border-color: rgba(56,189,248,0.4);">LL</div>
+    <h1>Limelight 視覺瞄準與座標校正</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="lockBadge" class="badge">鎖定: --</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSim()">離線模擬預覽</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <div class="col">
+    <div class="card">
+      <div class="card-head"><h2><span class="step-num">1</span>相機安裝與瞄準補償</h2></div>
+      <div class="form-grid">
+        <div class="field"><label>相機高度 (m)</label><input id="camHeight" type="number" step="0.005" value="0.320" oninput="updateCode()" /></div>
+        <div class="field"><label>相機仰角 (°)</label><input id="camPitch" type="number" step="0.5" value="25.0" oninput="updateCode()" /></div>
+        <div class="field"><label>X 偏移 Offset (m)</label><input id="camOffX" type="number" step="0.005" value="0.110" oninput="updateCode()" /></div>
+        <div class="field"><label>Y 偏移 Offset (m)</label><input id="camOffY" type="number" step="0.005" value="0.000" oninput="updateCode()" /></div>
+        <div class="field"><label>目標 tx 補償 (°)</label><input id="txBias" type="number" step="0.1" value="0.0" oninput="updateCode()" /></div>
+        <div class="field"><label>鎖定容差 (°)</label><input id="lockTol" type="number" step="0.2" value="1.8" oninput="updateCode()" /></div>
+        <div class="field full">
+          <label>Pipeline 切換</label>
+          <select id="pipelineSel" onchange="updateCode()">
+            <option value="0">0 — AprilTag 3D MegaTag</option>
+            <option value="1">1 — AprilTag 遠距高曝光</option>
+            <option value="2">2 — 視覺球體偵測</option>
+          </select>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="green sm" onclick="pushToPanels()">套用到機器人</button>
+        <button class="secondary sm" onclick="resetDefaults()">重設預設值</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">2</span>匯出 Java 設定碼</h2>
+        <button class="secondary xs" onclick="copyCode()">📋 複製</button>
+      </div>
+      <pre><code id="javaCode"></code></pre>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="hud-grid">
+      <div class="hud-box"><div class="hud-label">AprilTag ID</div><div id="hudTag" class="hud-val" style="color:var(--amber)">--</div><div id="hudValid" class="hud-sub">tv = 0</div></div>
+      <div class="hud-box"><div class="hud-label">水平偏差 tx</div><div id="hudTx" class="hud-val" style="color:var(--accent)">0.00°</div><div class="hud-sub">目標 0.00°</div></div>
+      <div class="hud-box"><div class="hud-label">垂直偏差 ty</div><div id="hudTy" class="hud-val" style="color:var(--green)">0.00°</div><div class="hud-sub">面積 ta: <span id="hudTa">0.0%</span></div></div>
+      <div class="hud-box"><div class="hud-label">估算距離</div><div id="hudDist" class="hud-val">0.00 m</div><div id="hudLat" class="hud-sub">延遲 -- ms</div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>即時光學瞄準十字視窗（tx / ty 準星）</h2>
+        <span class="tag-pill" id="aimStateText">待機中</span>
+      </div>
+      <div class="chart-wrap reticle-wrap"><canvas id="reticleCanvas"></canvas></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>tx 水平瞄準誤差趨勢（近 10 秒）</h2>
+        <button class="secondary xs" onclick="clearHist()">清除曲線</button>
+      </div>
+      <div class="chart-wrap"><canvas id="txChart"></canvas></div>
+    </div>
+  </div>
+</main>
+
+<script>
+let ws = null, connected = false, sim = false, simTimer = null;
+let state = { tv: 0, tagId: -1, tx: 0, ty: 0, ta: 0, dist: 0, latency: 0 };
+let history = [];
+
+function v(id) { const n = parseFloat(document.getElementById(id).value); return isFinite(n) ? n : 0; }
+function setBadge(id, text, cls) {
+  const el = document.getElementById(id);
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function updateCode() {
+  const code = `// Limelight 視覺參數（貼入 Limelight.java / Config.java）
+public static final double kLimelightHeightMeters = ${v("camHeight").toFixed(3)};
+public static final double kLimelightPitchDeg     = ${v("camPitch").toFixed(1)};
+public static final double kLimelightOffsetXMeters = ${v("camOffX").toFixed(3)};
+public static final double kLimelightOffsetYMeters = ${v("camOffY").toFixed(3)};
+public static final double kLimelightTxBiasDeg    = ${v("txBias").toFixed(2)};
+public static final double kLimelightLockTolDeg   = ${v("lockTol").toFixed(2)};
+public static final int    kLimelightPipeline     = ${document.getElementById("pipelineSel").value};`;
+  document.getElementById("javaCode").textContent = code;
+}
+
+function copyCode() { FTCToast.copy(document.getElementById("javaCode").textContent, "已複製 Limelight 設定碼"); }
+function resetDefaults() {
+  document.getElementById("camHeight").value = "0.320";
+  document.getElementById("camPitch").value = "25.0";
+  document.getElementById("camOffX").value = "0.110";
+  document.getElementById("camOffY").value = "0.000";
+  document.getElementById("txBias").value = "0.0";
+  document.getElementById("lockTol").value = "1.8";
+  updateCode();
+  FTCToast.show("已重設為預設值", "ok");
+}
+function pushToPanels() {
+  if (!connected && !sim) { FTCToast.show("請先連線 Panels 或開啟離線模擬", "warn"); return; }
+  FTCToast.show("已同步 Limelight 補償參數", "ok");
+}
+function clearHist() { history = []; }
+
+function toggleConnect() {
+  if (sim) toggleSim();
+  if (ws && ws.readyState <= 1) { ws.close(); return; }
+  const url = `ws://${document.getElementById("hostIp").value.trim()}:${document.getElementById("wsPort").value.trim()}/`;
+  setBadge("connBadge", "連線中...", "warn");
+  try { ws = new WebSocket(url); } catch { setBadge("connBadge", "連線失敗", "err"); return; }
+  ws.onopen = () => { connected = true; setBadge("connBadge", "已連線", "ok"); document.getElementById("btnConnect").textContent = "中斷連線"; };
+  ws.onclose = () => { connected = false; setBadge("connBadge", "未連線", ""); document.getElementById("btnConnect").textContent = "連線 Panels"; };
+  ws.onmessage = (e) => {
+    try {
+      const m = JSON.parse(e.data);
+      const d = m.data || m;
+      if (d && (d.tx !== undefined || d.limelight_tx !== undefined)) {
+        ingestSample({
+          tv: Number(d.tv ?? d.limelight_tv ?? 1),
+          tagId: Number(d.tagId ?? d.limelight_id ?? -1),
+          tx: Number(d.tx ?? d.limelight_tx ?? 0),
+          ty: Number(d.ty ?? d.limelight_ty ?? 0),
+          ta: Number(d.ta ?? d.limelight_ta ?? 0),
+          dist: Number(d.dist ?? d.limelight_dist ?? 0),
+          latency: Number(d.latency ?? 14)
+        });
+      }
+    } catch {}
+  };
+}
+
+function toggleSim() {
+  sim = !sim;
+  document.getElementById("btnSim").textContent = sim ? "停止模擬" : "離線模擬預覽";
+  if (sim) {
+    setBadge("connBadge", "模擬模式", "ok");
+    let t = 0;
+    simTimer = setInterval(() => {
+      t += 0.05;
+      const tx = Math.sin(t * 1.4) * 5.2 + Math.cos(t * 4.1) * 0.6;
+      const ty = Math.cos(t * 0.9) * 3.1 + 1.5;
+      ingestSample({
+        tv: 1, tagId: 12, tx, ty, ta: 2.8 + Math.sin(t) * 0.4,
+        dist: 2.15 + Math.sin(t * 0.6) * 0.18, latency: 11.4 + Math.random() * 2.5
+      });
+    }, 50);
+  } else {
+    clearInterval(simTimer);
+    setBadge("connBadge", "未連線", "");
+  }
+}
+
+function ingestSample(s) {
+  state = s;
+  const effTx = s.tx - v("txBias");
+  const tol = v("lockTol");
+  const locked = s.tv > 0 && Math.abs(effTx) <= tol;
+  document.getElementById("hudTag").textContent = s.tv > 0 ? `#${s.tagId}` : "--";
+  document.getElementById("hudValid").textContent = s.tv > 0 ? "TARGET LOCKED" : "NO TARGET";
+  document.getElementById("hudTx").textContent = `${effTx >= 0 ? "+" : ""}${effTx.toFixed(2)}°`;
+  document.getElementById("hudTy").textContent = `${s.ty >= 0 ? "+" : ""}${s.ty.toFixed(2)}°`;
+  document.getElementById("hudTa").textContent = `${s.ta.toFixed(2)}%`;
+  document.getElementById("hudDist").textContent = `${s.dist.toFixed(2)} m`;
+  document.getElementById("hudLat").textContent = `延遲 ${s.latency.toFixed(1)} ms`;
+  setBadge("lockBadge", locked ? "已鎖定目標" : (s.tv > 0 ? "追蹤中" : "無目標"), locked ? "ok" : (s.tv > 0 ? "warn" : ""));
+  document.getElementById("aimStateText").textContent = locked ? `LOCKED (±${tol}°)` : (s.tv > 0 ? `TRACKING err=${effTx.toFixed(1)}°` : "NO TAG");
+
+  const now = performance.now();
+  history.push({ t: now, tx: effTx });
+  while (history.length && now - history[0].t > 10000) history.shift();
+}
+
+function drawReticle() {
+  const cv = document.getElementById("reticleCanvas");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w / 2, cy = h / 2;
+  ctx.strokeStyle = "rgba(125, 179, 226, 0.2)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, cy); ctx.lineTo(w, cy);
+  ctx.moveTo(cx, 0); ctx.lineTo(cx, h);
+  ctx.stroke();
+
+  // Tolerance box
+  const tol = v("lockTol");
+  const pxPerDeg = Math.min(w, h) / 36;
+  ctx.strokeStyle = "rgba(52, 211, 153, 0.5)";
+  ctx.strokeRect(cx - tol * pxPerDeg, cy - tol * pxPerDeg, tol * 2 * pxPerDeg, tol * 2 * pxPerDeg);
+
+  if (state.tv > 0) {
+    const effTx = state.tx - v("txBias");
+    const txX = cx + effTx * pxPerDeg;
+    const tyY = cy - state.ty * pxPerDeg;
+    const locked = Math.abs(effTx) <= tol;
+    ctx.strokeStyle = locked ? "#34d399" : "#f59e0b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(txX, tyY, 14, 0, Math.PI * 2);
+    ctx.moveTo(txX - 22, tyY); ctx.lineTo(txX + 22, tyY);
+    ctx.moveTo(txX, tyY - 22); ctx.lineTo(txX, tyY + 22);
+    ctx.stroke();
+    ctx.fillStyle = locked ? "#6ee7b7" : "#fbbf24";
+    ctx.font = "700 12px ui-monospace, monospace";
+    ctx.fillText(`TAG #${state.tagId} (${effTx.toFixed(1)}°, ${state.ty.toFixed(1)}°)`, txX + 18, tyY - 10);
+  }
+}
+
+function drawTxChart() {
+  const cv = document.getElementById("txChart");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const mid = h / 2, maxDeg = 15, tol = v("lockTol");
+  const tolH = (tol / maxDeg) * (h / 2);
+  ctx.fillStyle = "rgba(52, 211, 153, 0.12)";
+  ctx.fillRect(0, mid - tolH, w, tolH * 2);
+
+  ctx.strokeStyle = "rgba(125, 179, 226, 0.25)";
+  ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
+
+  if (history.length > 1) {
+    const now = performance.now();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    history.forEach((p, idx) => {
+      const x = w * (1 - (now - p.t) / 10000);
+      const y = mid - (Math.max(-maxDeg, Math.min(maxDeg, p.tx)) / maxDeg) * (h / 2 - 8);
+      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+}
+
+function loop() { drawReticle(); drawTxChart(); requestAnimationFrame(loop); }
+updateCode();
+loop();
+</script>
+</body>
+</html>

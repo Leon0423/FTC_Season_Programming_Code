@@ -1,0 +1,1588 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC Swerve 手動 PIDF 調適插件（自動來回轉＋即時波形）</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #f472b6; }
+  button#btnEstop { font-size: 13.5px; padding: 7px 15px; }
+
+  .chart-wrap { height: 290px; }
+  .err-chart-wrap { height: 175px; }
+
+  .pod-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+  }
+  @media (max-width: 980px) {
+    .pod-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+  .pod-card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 10px 12px;
+    box-shadow: var(--shadow-sm), var(--specular);
+    display: flex; flex-direction: column; gap: 4px;
+    border-top: 2.5px solid var(--pod-color, var(--accent));
+  }
+  .pod-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .pod-name {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--pod-color, var(--accent));
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .pod-deg {
+    font-size: 20px; font-weight: 700; letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums; color: var(--text);
+    display: flex; align-items: baseline; justify-content: space-between;
+  }
+  .pod-meta {
+    font-size: 11px; color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    line-height: 1.45;
+  }
+
+  .mode-pills {
+    display: flex; gap: 6px; flex-wrap: wrap;
+  }
+  .pill-btn {
+    padding: 4px 10px; font-size: 11.5px; border-radius: 6px;
+    background: var(--panel-2); color: var(--text-dim); border: 1px solid var(--border);
+    cursor: pointer; font-weight: 600;
+  }
+  .pill-btn:hover { border-color: var(--pink); color: var(--pink); }
+  .pill-btn.active {
+    background: var(--pink-dim); color: var(--pink);
+    border-color: rgba(244, 114, 182, 0.5);
+  }
+
+  .pid-table {
+    width: 100%; border-collapse: separate; border-spacing: 0 6px; margin-top: 4px;
+  }
+  .pid-table th {
+    font-size: 11px; color: var(--muted); font-weight: 600; text-align: center;
+    padding: 0 3px 2px; border: none; background: transparent;
+  }
+  .pid-table td {
+    padding: 0 3px; border: none; background: transparent;
+  }
+  .pid-table input[type="number"] {
+    width: 100%; padding: 5px 6px; font-size: 12.5px; text-align: right;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .pod-tag {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 28px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
+    background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--pod-color, var(--text));
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  .osc-status {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 11px; border-radius: 8px; margin-top: 10px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 12px; color: var(--text-dim);
+  }
+  .osc-status.running {
+    background: var(--green-dim); border-color: rgba(34, 197, 94, 0.45);
+    color: var(--green); font-weight: 600;
+  }
+
+  .legend-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11.5px; color: var(--muted);
+  }
+  .legend-chk {
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;
+  }
+  .legend-chk input { width: auto; margin: 0; accent-color: var(--pink); }
+  .legend-dot {
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+  }
+
+  .code-box {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 12px; color: #86efac; margin-top: 8px; overflow-x: auto;
+    white-space: pre; line-height: 1.5;
+  }
+  .code-box code { background: transparent; color: inherit; padding: 0; }
+
+  .paste-section {
+    margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border);
+  }
+  .paste-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    margin-bottom: 6px;
+  }
+  .paste-head span {
+    font-size: 11.5px; font-weight: 600; color: var(--muted);
+  }
+  .paste-textarea {
+    width: 100%; min-height: 76px; resize: vertical;
+    background: var(--code-bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 11.5px; line-height: 1.45; box-sizing: border-box;
+  }
+  .paste-textarea:focus {
+    outline: none; border-color: var(--pink);
+  }
+  html[data-theme="light"] .paste-textarea {
+    background: #f8fafc; border-color: rgba(15, 23, 42, 0.14); color: #0f172a;
+  }
+
+  .log-box {
+    height: 120px; overflow-y: auto; background: var(--code-bg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+    font-family: Consolas, "JetBrains Mono", monospace; font-size: 11.5px;
+    color: #cbd5e1; white-space: pre-wrap;
+  }
+  .log-ok { color: #86efac; }
+  .log-warn { color: #fde68a; }
+  .log-err { color: #fca5a5; }
+  .log-info { color: #7dd3fc; }
+
+  html[data-theme="light"] .code-box {
+    background: #f8fafc; border-color: rgba(15, 23, 42, 0.11); color: #15803d;
+  }
+  html[data-theme="light"] .log-box {
+    background: #f8fafc; border-color: rgba(15, 23, 42, 0.1); color: #334155;
+  }
+  html[data-theme="light"] .log-ok { color: #15803d; }
+  html[data-theme="light"] .log-warn { color: #b45309; }
+  html[data-theme="light"] .log-err { color: #b91c1c; }
+  html[data-theme="light"] .log-info { color: #0369a1; }
+</style>
+</head>
+<body data-tool="swerve-manual" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background: var(--pink-dim); color: var(--pink); border-color: rgba(244,114,182,0.35);">MAN</div>
+    <h1>Swerve 手動 PIDF 調適插件（自動來回轉＋即時圖表）</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="opModeBadge" class="badge">OpMode: --</span>
+    <span id="voltBadge" class="badge">電壓: --</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group" title="Control Hub IP 與 Panels WebSocket Port">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSimulation()">離線模擬預覽</button>
+    <button id="btnEstop" class="danger" onclick="emergencyStop()">■ 緊急停止 (ESC)</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <!-- LEFT SIDEBAR -->
+  <div class="col">
+    <!-- CARD 1: OpMode & Active Pod -->
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">1</span>OpMode 連線與測試輪組</h2>
+      </div>
+      <div class="form-grid" style="margin-bottom:10px;">
+        <div class="field full">
+          <label>Swerve Tuner OpMode</label>
+          <select id="opModeSelect"></select>
+        </div>
+        <div class="field full">
+          <label>@Configurable 類別</label>
+          <select id="configClassSelect"></select>
+        </div>
+      </div>
+      <div class="actions" style="margin-top:0; gap:6px;">
+        <button id="btnInitStart" class="secondary sm" style="flex:1" onclick="initAndStartOpMode()" disabled>▶ 啟動 OpMode</button>
+        <button id="btnPullPanels" class="secondary sm" onclick="pullFromPanels()" disabled>讀取現值</button>
+      </div>
+      <div style="margin-top:10px; font-size:11.5px; color:var(--muted); margin-bottom:5px;">啟用輸出的輪組（podIndex）</div>
+      <div class="mode-pills" id="podSelectBar">
+        <button type="button" class="pill-btn active" onclick="setActivePodIndex(4)">全部 4 輪</button>
+        <button type="button" class="pill-btn" onclick="setActivePodIndex(0)">LF</button>
+        <button type="button" class="pill-btn" onclick="setActivePodIndex(1)">RF</button>
+        <button type="button" class="pill-btn" onclick="setActivePodIndex(2)">LB</button>
+        <button type="button" class="pill-btn" onclick="setActivePodIndex(3)">RB</button>
+      </div>
+    </div>
+
+    <!-- CARD 2: Manual PIDF Input -->
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">2</span>手動輸入 PIDF 參數</h2>
+        <div class="mode-pills">
+          <button id="btnModeShared" type="button" class="pill-btn active" onclick="setPidfMode(false)">4輪共用</button>
+          <button id="btnModePerPod" type="button" class="pill-btn" onclick="setPidfMode(true)">4輪獨立</button>
+        </div>
+      </div>
+
+      <!-- Shared PIDF Mode -->
+      <div id="sharedPidfPanel">
+        <div class="form-grid">
+          <div class="field"><label>kP</label><input id="sP" type="number" step="0.01" value="0.35" oninput="onPidfInput()" /></div>
+          <div class="field"><label>kI</label><input id="sI" type="number" step="0.001" value="0.000" oninput="onPidfInput()" /></div>
+          <div class="field"><label>kD</label><input id="sD" type="number" step="0.0005" value="0.0085" oninput="onPidfInput()" /></div>
+          <div class="field"><label>kF</label><input id="sF" type="number" step="0.002" value="0.015" oninput="onPidfInput()" /></div>
+        </div>
+      </div>
+
+      <!-- Independent 4-Pod PIDF Mode -->
+      <div id="perPodPidfPanel" style="display:none;">
+        <table class="pid-table">
+          <thead>
+            <tr>
+              <th style="width:36px">Pod</th>
+              <th>kP</th>
+              <th>kI</th>
+              <th>kD</th>
+              <th>kF</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="pod-tag" style="--pod-color:#22c55e">LF</span></td>
+              <td><input id="p0_P" type="number" step="0.01" value="0.35" oninput="onPidfInput()" /></td>
+              <td><input id="p0_I" type="number" step="0.001" value="0.000" oninput="onPidfInput()" /></td>
+              <td><input id="p0_D" type="number" step="0.0005" value="0.0085" oninput="onPidfInput()" /></td>
+              <td><input id="p0_F" type="number" step="0.002" value="0.015" oninput="onPidfInput()" /></td>
+            </tr>
+            <tr>
+              <td><span class="pod-tag" style="--pod-color:#38bdf8">RF</span></td>
+              <td><input id="p1_P" type="number" step="0.01" value="0.35" oninput="onPidfInput()" /></td>
+              <td><input id="p1_I" type="number" step="0.001" value="0.000" oninput="onPidfInput()" /></td>
+              <td><input id="p1_D" type="number" step="0.0005" value="0.0085" oninput="onPidfInput()" /></td>
+              <td><input id="p1_F" type="number" step="0.002" value="0.015" oninput="onPidfInput()" /></td>
+            </tr>
+            <tr>
+              <td><span class="pod-tag" style="--pod-color:#a78bfa">LB</span></td>
+              <td><input id="p2_P" type="number" step="0.01" value="0.35" oninput="onPidfInput()" /></td>
+              <td><input id="p2_I" type="number" step="0.001" value="0.000" oninput="onPidfInput()" /></td>
+              <td><input id="p2_D" type="number" step="0.0005" value="0.0085" oninput="onPidfInput()" /></td>
+              <td><input id="p2_F" type="number" step="0.002" value="0.015" oninput="onPidfInput()" /></td>
+            </tr>
+            <tr>
+              <td><span class="pod-tag" style="--pod-color:#f472b6">RB</span></td>
+              <td><input id="p3_P" type="number" step="0.01" value="0.35" oninput="onPidfInput()" /></td>
+              <td><input id="p3_I" type="number" step="0.001" value="0.000" oninput="onPidfInput()" /></td>
+              <td><input id="p3_D" type="number" step="0.0005" value="0.0085" oninput="onPidfInput()" /></td>
+              <td><input id="p3_F" type="number" step="0.002" value="0.015" oninput="onPidfInput()" /></td>
+            </tr>
+          </tbody>
+        </table>
+        <div style="margin-top:6px;">
+          <button type="button" class="secondary xs" onclick="copyLfToAll()">把 LF 數值複製到全部 4 輪</button>
+        </div>
+      </div>
+
+      <label class="check-row" style="margin-top:8px;">
+        <input id="chkLiveApply" type="checkbox" checked /> 修改數值時即時套用到機器人
+      </label>
+
+      <div class="actions" style="margin-top:10px; gap:8px;">
+        <button id="btnApplyPidf" class="green sm" style="flex:1" onclick="applyPidfToRobot()" disabled>套用 PIDF</button>
+        <button class="secondary sm" onclick="resetPidfZero()">全部歸零</button>
+      </div>
+
+      <div class="paste-section">
+        <div class="paste-head">
+          <span>從外部貼上或自動抓取程式碼</span>
+          <div style="display:flex; gap:4px;">
+            <button type="button" class="secondary xs" onclick="loadFromProjectCode(false)" title="自動從專案 Swerve/Constants.java 讀取最新 PIDF 數值">🔄 從程式碼自動抓取</button>
+            <button type="button" class="secondary xs" onclick="pasteFromClipboard()">📋 貼上並更新</button>
+          </div>
+        </div>
+        <input id="filePickConstants" type="file" accept=".java,.txt" style="display:none" onchange="onConstantsFilePicked(event)" />
+        <textarea id="pasteCodeInput" class="paste-textarea" placeholder="貼上 Swerve/Constants.java 的 PidfGains 程式碼，例如：&#10;public static final PidfGains kFrontLeftTurnPidf = new PidfGains(0.125, 0.0, 0.005, 0.09);&#10;或貼上 kP=0.125, kI=0, kD=0.005, kF=0.09"></textarea>
+        <div class="actions" style="margin-top:6px; gap:6px;">
+          <button type="button" class="secondary sm" style="flex:1" onclick="applyPastedCode()">解析並更新數值</button>
+          <button type="button" class="secondary sm" onclick="document.getElementById('pasteCodeInput').value=''">清除</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CARD 3: Auto Oscillation Controls -->
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">3</span>自動來回轉控制</h2>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>角度 A (°)</label><input id="angleA" type="number" step="5" min="-85" max="85" value="0" /></div>
+        <div class="field"><label>角度 B (°)</label><input id="angleB" type="number" step="5" min="-85" max="85" value="70" /></div>
+        <div class="field full">
+          <label>來回切換間隔（秒，範圍 0.4 ~ 5.0s）</label>
+          <input id="oscPeriod" type="number" step="0.1" min="0.4" max="5.0" value="1.5" oninput="onPeriodChanged()" />
+        </div>
+      </div>
+      <div class="mode-pills" style="margin-top:8px;">
+        <button type="button" class="pill-btn" onclick="setAnglePreset(0, 70)">0° ↔ 70°</button>
+        <button type="button" class="pill-btn" onclick="setAnglePreset(-45, 45)">-45° ↔ +45°</button>
+        <button type="button" class="pill-btn" onclick="setAnglePreset(-70, 70)">-70° ↔ +70°</button>
+        <button type="button" class="pill-btn" onclick="setAnglePreset(0, 45)">0° ↔ 45°</button>
+      </div>
+
+      <div class="actions" style="margin-top:12px; gap:8px;">
+        <button id="btnOscToggle" class="green" style="flex:1; height:40px; font-size:14px;" onclick="toggleOscillation()" disabled>
+          ▶ 開始自動來回轉
+        </button>
+      </div>
+      <div class="actions" style="margin-top:8px; gap:6px;">
+        <button id="btnStepOnce" class="secondary sm" style="flex:1" onclick="triggerSingleStep()" disabled>單次切換 A ↔ B</button>
+        <button id="btnGoZero" class="secondary sm" onclick="commandTargetDeg(0)" disabled>回 0°</button>
+        <button id="btnOutToggle" class="secondary sm" onclick="toggleServoOutput()" disabled>輸出: 開</button>
+      </div>
+
+      <div id="oscStatus" class="osc-status">
+        <span>狀態：待機（按上方按鈕開始來回轉）</span>
+        <span id="oscCycleText">0 次</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT MAIN AREA -->
+  <div class="col">
+    <!-- 4 POD LIVE HUD -->
+    <div class="pod-grid">
+      <div class="pod-card" style="--pod-color: #22c55e;">
+        <div class="pod-top"><span class="pod-name">LF 左前</span><span id="podErr0" class="pod-meta">err --</span></div>
+        <div class="pod-deg"><span id="podDeg0">0.0°</span></div>
+        <div id="podStat0" class="pod-meta">t90 -- | OS --<br/>收斂 -- | 靜差 --</div>
+      </div>
+      <div class="pod-card" style="--pod-color: #38bdf8;">
+        <div class="pod-top"><span class="pod-name">RF 右前</span><span id="podErr1" class="pod-meta">err --</span></div>
+        <div class="pod-deg"><span id="podDeg1">0.0°</span></div>
+        <div id="podStat1" class="pod-meta">t90 -- | OS --<br/>收斂 -- | 靜差 --</div>
+      </div>
+      <div class="pod-card" style="--pod-color: #a78bfa;">
+        <div class="pod-top"><span class="pod-name">LB 左後</span><span id="podErr2" class="pod-meta">err --</span></div>
+        <div class="pod-deg"><span id="podDeg2">0.0°</span></div>
+        <div id="podStat2" class="pod-meta">t90 -- | OS --<br/>收斂 -- | 靜差 --</div>
+      </div>
+      <div class="pod-card" style="--pod-color: #f472b6;">
+        <div class="pod-top"><span class="pod-name">RB 右後</span><span id="podErr3" class="pod-meta">err --</span></div>
+        <div class="pod-deg"><span id="podDeg3">0.0°</span></div>
+        <div id="podStat3" class="pod-meta">t90 -- | OS --<br/>收斂 -- | 靜差 --</div>
+      </div>
+    </div>
+
+    <!-- MAIN CHART: ANGLE TRACKING -->
+    <div class="card">
+      <div class="card-head">
+        <h2>即時角度追蹤曲線（Target vs 4 輪實測角度）</h2>
+        <div class="legend-bar">
+          <label class="legend-chk"><input type="checkbox" id="visTarget" checked /><span class="legend-dot" style="background:#f59e0b"></span>Target</label>
+          <label class="legend-chk"><input type="checkbox" id="vis0" checked /><span class="legend-dot" style="background:#22c55e"></span>LF</label>
+          <label class="legend-chk"><input type="checkbox" id="vis1" checked /><span class="legend-dot" style="background:#38bdf8"></span>RF</label>
+          <label class="legend-chk"><input type="checkbox" id="vis2" checked /><span class="legend-dot" style="background:#a78bfa"></span>LB</label>
+          <label class="legend-chk"><input type="checkbox" id="vis3" checked /><span class="legend-dot" style="background:#f472b6"></span>RB</label>
+          <select id="winSecSelect" style="width:auto; height:24px; padding:0 6px; font-size:11.5px;">
+            <option value="6">近 6 秒</option>
+            <option value="12" selected>近 12 秒</option>
+            <option value="20">近 20 秒</option>
+          </select>
+          <button id="btnFreeze" class="secondary xs" onclick="toggleFreeze()">凍結圖表</button>
+          <button class="secondary xs" onclick="clearChartData()">清除曲線</button>
+          <span id="hudHz" style="color:var(--text); font-weight:600;">0 Hz</span>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="angleChart"></canvas>
+      </div>
+    </div>
+
+    <!-- SUB CHART: ZOOMED ERROR WAVEFORM -->
+    <div class="card">
+      <div class="card-head">
+        <h2>即時誤差放大曲線（Error = Target − Current，±25° 檢視超調與抖動）</h2>
+        <span style="font-size:11.5px; color:var(--muted);">綠色帶 = ±2.5° 收斂容差</span>
+      </div>
+      <div class="err-chart-wrap">
+        <canvas id="errorChart"></canvas>
+      </div>
+    </div>
+
+    <!-- JAVA EXPORT + LOG -->
+    <div class="card">
+      <div class="card-head">
+        <h2>目前參數 <code>SwerveConstants.java</code> 程式碼</h2>
+        <div style="display:flex; gap:6px;">
+          <button class="green xs" onclick="copyCode()">📋 複製程式碼</button>
+          <button class="secondary xs" onclick="exportWaveformCsv()">匯出波形 CSV</button>
+        </div>
+      </div>
+      <div class="code-box"><code id="javaCode"></code></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>操作日誌</h2>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+// ===================== CONSTANTS =====================
+const POD_LABELS = ["LF", "RF", "LB", "RB"];
+const POD_PREFIX = ["lf", "rf", "lb", "rb"];
+const POD_CONST_NAMES = ["kFrontLeftTurnPidf", "kFrontRightTurnPidf", "kBackLeftTurnPidf", "kBackRightTurnPidf"];
+const POD_COLORS = ["#22c55e", "#38bdf8", "#a78bfa", "#f472b6"];
+const SETTLE_TOL_DEG = 2.5;
+
+// ===================== STATE =====================
+let ws = null;
+let connected = false;
+let simMode = false;
+let simTimer = null;
+
+let simPods = [];
+let simCtrl = {
+  running: false, podIndex: 4, perPodPidf: false,
+  kP: 0.35, kI: 0, kD: 0.0085, kF: 0.015,
+  pods: [
+    { kP: 0.35, kI: 0, kD: 0.0085, kF: 0.015 },
+    { kP: 0.35, kI: 0, kD: 0.0085, kF: 0.015 },
+    { kP: 0.35, kI: 0, kD: 0.0085, kF: 0.015 },
+    { kP: 0.35, kI: 0, kD: 0.0085, kF: 0.015 }
+  ],
+  targetDeg: 0, outputEnabled: true, openLoopTest: false, openLoopPower: 0
+};
+
+let configurablesMap = {};
+let perPodMode = false;
+let activePodIndex = 4;
+let outputEnabled = true;
+let activeTargetDeg = 0;
+
+let oscRunning = false;
+let oscTimer = null;
+let oscAtB = false;
+let oscCycles = 0;
+
+let chartFrozen = false;
+let frozenNowMs = 0;
+let chartPoints = []; // { tMs, target, pods: [4], errs: [4] }
+let packetTimestamps = [];
+let latestState = { targetDeg: 0, pods: [0, 0, 0, 0], ts: 0 };
+
+// Live step metrics tracker
+let stepTrack = null; // { startMs, startPods, targetDeg, samples: [] }
+
+// ===================== HELPERS =====================
+function normAxisErrDeg(deg) {
+  let e = ((((deg + 180) % 360) + 360) % 360) - 180;
+  if (e > 90) e -= 180;
+  if (e < -90) e += 180;
+  return e;
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function numVal(id, fallback = 0) {
+  const v = parseFloat(document.getElementById(id).value);
+  return isFinite(v) ? v : fallback;
+}
+
+function log(msg, level = "") {
+  const box = document.getElementById("logBox");
+  const now = new Date().toTimeString().slice(0, 8);
+  const div = document.createElement("div");
+  if (level) div.className = "log-" + level;
+  div.textContent = `[${now}] ${msg}`;
+  box.appendChild(div);
+  while (box.childNodes.length > 150) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function setConnBadge(text, cls) {
+  const el = document.getElementById("connBadge");
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function setControlsEnabled(en) {
+  ["btnInitStart", "btnPullPanels", "btnApplyPidf", "btnOscToggle", "btnStepOnce", "btnGoZero", "btnOutToggle"]
+    .forEach(id => { document.getElementById(id).disabled = !en; });
+}
+
+// ===================== PIDF MODE & INPUTS =====================
+function getCurrentPidfValues() {
+  if (!perPodMode) {
+    const p = numVal("sP", 0), i = numVal("sI", 0), d = numVal("sD", 0), f = numVal("sF", 0);
+    return { shared: { p, i, d, f }, pods: [{ p, i, d, f }, { p, i, d, f }, { p, i, d, f }, { p, i, d, f }] };
+  }
+  const pods = [0, 1, 2, 3].map(idx => ({
+    p: numVal(`p${idx}_P`, 0),
+    i: numVal(`p${idx}_I`, 0),
+    d: numVal(`p${idx}_D`, 0),
+    f: numVal(`p${idx}_F`, 0)
+  }));
+  return { shared: pods[0], pods };
+}
+
+function updateJavaSnippet() {
+  const { shared, pods } = getCurrentPidfValues();
+  if (!perPodMode) {
+    document.getElementById("javaCode").textContent =
+      `// 4 輪共用 PIDF（填入 Swerve/Constants.java DriveConstants 2-4）\n` +
+      POD_CONST_NAMES.map(name =>
+        `public static final PidfGains ${name} = new PidfGains(${shared.p.toFixed(4)}, ${shared.i.toFixed(4)}, ${shared.d.toFixed(4)}, ${shared.f.toFixed(4)});`
+      ).join("\n");
+  } else {
+    document.getElementById("javaCode").textContent =
+      `// 4 輪獨立 PIDF（填入 Swerve/Constants.java DriveConstants 2-4）\n` +
+      pods.map((c, idx) =>
+        `public static final PidfGains ${POD_CONST_NAMES[idx]} = new PidfGains(${c.p.toFixed(4)}, ${c.i.toFixed(4)}, ${c.d.toFixed(4)}, ${c.f.toFixed(4)});`
+      ).join("\n");
+  }
+}
+
+function setPidfMode(isPerPod) {
+  perPodMode = !!isPerPod;
+  document.getElementById("btnModeShared").classList.toggle("active", !perPodMode);
+  document.getElementById("btnModePerPod").classList.toggle("active", perPodMode);
+  document.getElementById("sharedPidfPanel").style.display = perPodMode ? "none" : "block";
+  document.getElementById("perPodPidfPanel").style.display = perPodMode ? "block" : "none";
+  updateJavaSnippet();
+  if ((connected || simMode) && document.getElementById("chkLiveApply").checked) {
+    applyPidfToRobot(true);
+  }
+}
+
+function copyLfToAll() {
+  const p = numVal("p0_P", 0), i = numVal("p0_I", 0), d = numVal("p0_D", 0), f = numVal("p0_F", 0);
+  for (let idx = 1; idx < 4; idx++) {
+    document.getElementById(`p${idx}_P`).value = p;
+    document.getElementById(`p${idx}_I`).value = i;
+    document.getElementById(`p${idx}_D`).value = d;
+    document.getElementById(`p${idx}_F`).value = f;
+  }
+  onPidfInput();
+  FTCToast.show("已將 LF 的 PIDF 複製到全部 4 輪", "ok");
+}
+
+function resetPidfZero() {
+  ["sP", "sI", "sD", "sF"].forEach(id => document.getElementById(id).value = "0");
+  for (let idx = 0; idx < 4; idx++) {
+    ["P", "I", "D", "F"].forEach(ch => document.getElementById(`p${idx}_${ch}`).value = "0");
+  }
+  onPidfInput();
+}
+
+function setPodInputs(idx, p, i, d, f) {
+  document.getElementById(`p${idx}_P`).value = p;
+  document.getElementById(`p${idx}_I`).value = i;
+  document.getElementById(`p${idx}_D`).value = d;
+  document.getElementById(`p${idx}_F`).value = f;
+}
+
+function setSharedInputs(p, i, d, f) {
+  document.getElementById("sP").value = p;
+  document.getElementById("sI").value = i;
+  document.getElementById("sD").value = d;
+  document.getElementById("sF").value = f;
+}
+
+function parsePidfCodeText(raw) {
+  const text = (raw || "").trim();
+  if (!text) return null;
+
+  const numPat = "([+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?)";
+  const fourNums = `${numPat}\\s*,\\s*${numPat}\\s*,\\s*${numPat}\\s*,\\s*${numPat}`;
+
+  // 1) Match named pods: kFrontLeftTurnPidf / kFrontRightTurnPidf / kBackLeftTurnPidf / kBackRightTurnPidf
+  const podPatterns = [
+    { idx: 0, re: new RegExp(`kFrontLeftTurnPidf[^\\n;=]*=\\s*new\\s+PidfGains\\s*\\(\\s*${fourNums}\\s*\\)`, "i") },
+    { idx: 1, re: new RegExp(`kFrontRightTurnPidf[^\\n;=]*=\\s*new\\s+PidfGains\\s*\\(\\s*${fourNums}\\s*\\)`, "i") },
+    { idx: 2, re: new RegExp(`kBackLeftTurnPidf[^\\n;=]*=\\s*new\\s+PidfGains\\s*\\(\\s*${fourNums}\\s*\\)`, "i") },
+    { idx: 3, re: new RegExp(`kBackRightTurnPidf[^\\n;=]*=\\s*new\\s+PidfGains\\s*\\(\\s*${fourNums}\\s*\\)`, "i") }
+  ];
+
+  const foundPods = {};
+  let foundPodCount = 0;
+  for (const item of podPatterns) {
+    const m = text.match(item.re);
+    if (m) {
+      foundPods[item.idx] = { p: parseFloat(m[1]), i: parseFloat(m[2]), d: parseFloat(m[3]), f: parseFloat(m[4]) };
+      foundPodCount++;
+    }
+  }
+  if (foundPodCount > 0) {
+    return { type: "pods", pods: foundPods, count: foundPodCount };
+  }
+
+  // 2) Match per-pod key-values: lf_kP = ..., rf_kP = ..., etc.
+  let kvPodCount = 0;
+  for (let idx = 0; idx < 4; idx++) {
+    const pre = POD_PREFIX[idx];
+    const mP = text.match(new RegExp(`\\b${pre}_kP\\s*[=:]\\s*${numPat}`, "i"));
+    const mI = text.match(new RegExp(`\\b${pre}_kI\\s*[=:]\\s*${numPat}`, "i"));
+    const mD = text.match(new RegExp(`\\b${pre}_kD\\s*[=:]\\s*${numPat}`, "i"));
+    const mF = text.match(new RegExp(`\\b${pre}_kF\\s*[=:]\\s*${numPat}`, "i"));
+    if (mP || mI || mD || mF) {
+      foundPods[idx] = {
+        p: mP ? parseFloat(mP[1]) : numVal(`p${idx}_P`, 0),
+        i: mI ? parseFloat(mI[1]) : numVal(`p${idx}_I`, 0),
+        d: mD ? parseFloat(mD[1]) : numVal(`p${idx}_D`, 0),
+        f: mF ? parseFloat(mF[1]) : numVal(`p${idx}_F`, 0)
+      };
+      kvPodCount++;
+    }
+  }
+  if (kvPodCount > 0) {
+    return { type: "pods", pods: foundPods, count: kvPodCount };
+  }
+
+  // 3) Match generic new PidfGains(p, i, d, f)
+  const genericRe = new RegExp(`new\\s+PidfGains\\s*\\(\\s*${fourNums}\\s*\\)`, "i");
+  const gm = text.match(genericRe);
+  if (gm) {
+    return {
+      type: "shared",
+      gains: { p: parseFloat(gm[1]), i: parseFloat(gm[2]), d: parseFloat(gm[3]), f: parseFloat(gm[4]) }
+    };
+  }
+
+  // 4) Match shared key-values: kP = ..., kI = ..., kD = ..., kF = ...
+  const mP = text.match(new RegExp(`\\bkP\\s*[=:]\\s*${numPat}`, "i"));
+  const mI = text.match(new RegExp(`\\bkI\\s*[=:]\\s*${numPat}`, "i"));
+  const mD = text.match(new RegExp(`\\bkD\\s*[=:]\\s*${numPat}`, "i"));
+  const mF = text.match(new RegExp(`\\bkF\\s*[=:]\\s*${numPat}`, "i"));
+  if (mP || mI || mD || mF) {
+    return {
+      type: "shared",
+      gains: {
+        p: mP ? parseFloat(mP[1]) : numVal("sP", 0),
+        i: mI ? parseFloat(mI[1]) : numVal("sI", 0),
+        d: mD ? parseFloat(mD[1]) : numVal("sD", 0),
+        f: mF ? parseFloat(mF[1]) : numVal("sF", 0)
+      }
+    };
+  }
+
+  return null;
+}
+
+function applyPastedCode() {
+  const raw = document.getElementById("pasteCodeInput").value;
+  const parsed = parsePidfCodeText(raw);
+  if (!parsed) {
+    FTCToast.show("無法解析程式碼，請確認包含 PidfGains(...) 或 kP/kI/kD/kF 數值", "warn");
+    log("貼上程式碼解析失敗：未偵測到有效的 PIDF 數值", "warn");
+    return;
+  }
+
+  if (parsed.type === "shared") {
+    const { p, i, d, f } = parsed.gains;
+    setSharedInputs(p, i, d, f);
+    for (let idx = 0; idx < 4; idx++) setPodInputs(idx, p, i, d, f);
+    onPidfInput();
+    FTCToast.show(`已更新 PIDF：P=${p}, I=${i}, D=${d}, F=${f}`, "ok");
+    log(`已從外部程式碼更新共用 PIDF：P=${p}, I=${i}, D=${d}, F=${f}`, "ok");
+    return;
+  }
+
+  // parsed.type === "pods"
+  const keys = Object.keys(parsed.pods).map(Number);
+  for (const idx of keys) {
+    const g = parsed.pods[idx];
+    setPodInputs(idx, g.p, g.i, g.d, g.f);
+  }
+
+  const allFour = keys.length === 4;
+  const first = parsed.pods[keys[0]];
+  const allEqual = allFour && keys.every(idx => {
+    const g = parsed.pods[idx];
+    return g.p === first.p && g.i === first.i && g.d === first.d && g.f === first.f;
+  });
+
+  if (allEqual) {
+    setSharedInputs(first.p, first.i, first.d, first.f);
+    onPidfInput();
+    FTCToast.show(`已更新 4 輪 PIDF（數值相同）：P=${first.p}, I=${first.i}, D=${first.d}, F=${first.f}`, "ok");
+    log(`已從外部程式碼更新 4 輪 PIDF：P=${first.p}, I=${first.i}, D=${first.d}, F=${first.f}`, "ok");
+  } else {
+    if (!perPodMode) setPidfMode(true);
+    onPidfInput();
+    const names = keys.map(idx => POD_LABELS[idx]).join("/");
+    FTCToast.show(`已更新 ${names} 獨立 PIDF 並切換為 4 輪獨立模式`, "ok");
+    log(`已從外部程式碼更新 ${names} 獨立 PIDF`, "ok");
+  }
+}
+
+async function pasteFromClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text || !text.trim()) {
+      FTCToast.show("剪貼簿是空的", "warn");
+      return;
+    }
+    document.getElementById("pasteCodeInput").value = text;
+    applyPastedCode();
+  } catch (e) {
+    FTCToast.show("無法自動讀取剪貼簿，請直接在下方文字框按 Ctrl+V 貼上後點擊「解析並更新數值」", "warn");
+  }
+}
+
+const CODE_SYNC_SERVER = "http://127.0.0.1:8765";
+const SWERVE_CONSTANTS_REL_PATH = "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Swerve/Constants.java";
+
+function applyFromConstantsSource(content, sourceLabel, silent = false) {
+  const parsed = parsePidfCodeText(content);
+  if (!parsed) {
+    if (!silent) {
+      FTCToast.show(`${sourceLabel} 中找不到 PidfGains 數值`, "warn");
+      log(`從 ${sourceLabel} 抓取失敗：未偵測到有效的 PIDF 數值`, "warn");
+    }
+    return false;
+  }
+
+  // Extract matched lines into textarea for visibility
+  const matchedLines = content.split(/\r?\n/).filter(line => /k(?:Front|Back)(?:Left|Right)TurnPidf/.test(line)).map(l => l.trim());
+  if (matchedLines.length > 0) {
+    document.getElementById("pasteCodeInput").value = matchedLines.join("\n");
+  }
+
+  if (parsed.type === "shared") {
+    const { p, i, d, f } = parsed.gains;
+    setSharedInputs(p, i, d, f);
+    for (let idx = 0; idx < 4; idx++) setPodInputs(idx, p, i, d, f);
+    onPidfInput();
+    if (!silent) FTCToast.show(`已從 ${sourceLabel} 抓取 PIDF`, "ok");
+    log(`已從 ${sourceLabel} 自動抓取 PIDF：P=${p}, I=${i}, D=${d}, F=${f}`, "ok");
+    return true;
+  }
+
+  const keys = Object.keys(parsed.pods).map(Number);
+  for (const idx of keys) {
+    const g = parsed.pods[idx];
+    setPodInputs(idx, g.p, g.i, g.d, g.f);
+  }
+  const allFour = keys.length === 4;
+  const first = parsed.pods[keys[0]];
+  const allEqual = allFour && keys.every(idx => {
+    const g = parsed.pods[idx];
+    return g.p === first.p && g.i === first.i && g.d === first.d && g.f === first.f;
+  });
+
+  if (allEqual) {
+    setSharedInputs(first.p, first.i, first.d, first.f);
+    onPidfInput();
+    if (!silent) FTCToast.show(`已從 ${sourceLabel} 抓取 4 輪 PIDF`, "ok");
+    log(`已從 ${sourceLabel} 自動抓取 4 輪 PIDF：P=${first.p}, I=${first.i}, D=${first.d}, F=${first.f}`, "ok");
+  } else {
+    if (!perPodMode) setPidfMode(true);
+    onPidfInput();
+    const names = keys.map(idx => POD_LABELS[idx]).join("/");
+    if (!silent) FTCToast.show(`已從 ${sourceLabel} 抓取 ${names} 獨立 PIDF`, "ok");
+    log(`已從 ${sourceLabel} 自動抓取 ${names} 獨立 PIDF`, "ok");
+  }
+  return true;
+}
+
+async function loadFromProjectCode(silent = false) {
+  try {
+    const pingRes = await fetch(`${CODE_SYNC_SERVER}/api/ping`, { cache: "no-store" });
+    const pingData = await pingRes.json();
+    if (!pingData || !pingData.ok || !pingData.defaultProject) {
+      throw new Error("本機服務未回傳專案路徑");
+    }
+    const readRes = await fetch(`${CODE_SYNC_SERVER}/api/read`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectRoot: pingData.defaultProject,
+        relPath: SWERVE_CONSTANTS_REL_PATH
+      })
+    });
+    const readData = await readRes.json();
+    if (!readData || !readData.ok || typeof readData.content !== "string") {
+      throw new Error(readData && readData.error ? readData.error : "讀取 Constants.java 失敗");
+    }
+    applyFromConstantsSource(readData.content, "Swerve/Constants.java", silent);
+  } catch (e) {
+    if (!silent) {
+      log(`無法連線本機服務 (:8765)，請改選本機 Constants.java 檔案：${e.message}`, "warn");
+      document.getElementById("filePickConstants").click();
+    }
+  }
+}
+
+async function onConstantsFilePicked(evt) {
+  const file = evt.target.files && evt.target.files[0];
+  evt.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    applyFromConstantsSource(text, file.name, false);
+  } catch (e) {
+    FTCToast.show(`讀取檔案失敗：${e.message}`, "err");
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  loadFromProjectCode(true);
+});
+
+let liveApplyDebounce = null;
+function onPidfInput() {
+  updateJavaSnippet();
+  if ((connected || simMode) && document.getElementById("chkLiveApply").checked) {
+    clearTimeout(liveApplyDebounce);
+    liveApplyDebounce = setTimeout(() => applyPidfToRobot(true), 80);
+  }
+}
+
+function setActivePodIndex(idx) {
+  activePodIndex = idx;
+  const order = [4, 0, 1, 2, 3];
+  document.querySelectorAll("#podSelectBar .pill-btn").forEach((btn, i) => {
+    btn.classList.toggle("active", order[i] === idx);
+  });
+  if (connected || simMode) {
+    try {
+      setFields({ podIndex: idx });
+      log(`已切換測試輪組：${idx === 4 ? "全部 4 輪" : POD_LABELS[idx]}`, "info");
+    } catch (e) {
+      log(e.message, "err");
+    }
+  }
+}
+
+function applyPidfToRobot(silent = false) {
+  if (!connected && !simMode) {
+    if (!silent) FTCToast.show("請先連線 Panels 或開啟離線模擬預覽", "warn");
+    return;
+  }
+  const { shared, pods } = getCurrentPidfValues();
+  try {
+    const map = {
+      podIndex: activePodIndex,
+      autoOscillate: false,
+      openLoopTest: false,
+      openLoopPower: 0,
+      outputEnabled
+    };
+    const cls = document.getElementById("configClassSelect").value;
+    const fields = configurablesMap[cls] || {};
+
+    if (perPodMode) {
+      if (!fields.perPodPidf) {
+        throw new Error("目前機器端 SwervePIDTuner 尚未部署 perPodPidf 欄位，請先部署最新程式或切換為「4輪共用」模式。");
+      }
+      map.perPodPidf = true;
+      for (let i = 0; i < 4; i++) {
+        const pre = POD_PREFIX[i];
+        map[`${pre}_kP`] = pods[i].p;
+        map[`${pre}_kI`] = pods[i].i;
+        map[`${pre}_kD`] = pods[i].d;
+        map[`${pre}_kF`] = pods[i].f;
+      }
+    } else {
+      if (fields.perPodPidf) map.perPodPidf = false;
+      map.kP = shared.p;
+      map.kI = shared.i;
+      map.kD = shared.d;
+      map.kF = shared.f;
+    }
+
+    setFields(map);
+    if (!silent) {
+      FTCToast.show("已套用 PIDF 參數", "ok");
+      log(perPodMode
+        ? `已套用 4 輪獨立 PIDF：LF(${pods[0].p},${pods[0].d},${pods[0].f}) RF(${pods[1].p},${pods[1].d},${pods[1].f}) LB(${pods[2].p},${pods[2].d},${pods[2].f}) RB(${pods[3].p},${pods[3].d},${pods[3].f})`
+        : `已套用共用 PIDF：P=${shared.p}, I=${shared.i}, D=${shared.d}, F=${shared.f}`, "ok");
+    }
+  } catch (e) {
+    log(e.message, "err");
+    if (!silent) FTCToast.show(e.message, "err");
+  }
+}
+
+function pullFromPanels() {
+  const cls = document.getElementById("configClassSelect").value;
+  const f = configurablesMap[cls];
+  if (!f) return;
+  if (f.kP) document.getElementById("sP").value = f.kP.value;
+  if (f.kI) document.getElementById("sI").value = f.kI.value;
+  if (f.kD) document.getElementById("sD").value = f.kD.value;
+  if (f.kF) document.getElementById("sF").value = f.kF.value;
+  for (let i = 0; i < 4; i++) {
+    const pre = POD_PREFIX[i];
+    if (f[`${pre}_kP`]) document.getElementById(`p${i}_P`).value = f[`${pre}_kP`].value;
+    if (f[`${pre}_kI`]) document.getElementById(`p${i}_I`).value = f[`${pre}_kI`].value;
+    if (f[`${pre}_kD`]) document.getElementById(`p${i}_D`).value = f[`${pre}_kD`].value;
+    if (f[`${pre}_kF`]) document.getElementById(`p${i}_F`).value = f[`${pre}_kF`].value;
+  }
+  updateJavaSnippet();
+  FTCToast.show("已從 Panels 讀取目前 PIDF 數值", "ok");
+}
+
+// ===================== OSCILLATION ENGINE =====================
+function setAnglePreset(a, b) {
+  document.getElementById("angleA").value = a;
+  document.getElementById("angleB").value = b;
+  log(`已套用來回角度：${a}° ↔ ${b}°`, "info");
+}
+
+function commandTargetDeg(deg) {
+  if (!connected && !simMode) return;
+  const safeDeg = clamp(deg, -85, 85);
+  activeTargetDeg = safeDeg;
+  stepTrack = {
+    startMs: performance.now(),
+    startPods: latestState.pods.slice(),
+    targetDeg: safeDeg,
+    samples: []
+  };
+  try {
+    setFields({ targetDeg: safeDeg, autoOscillate: false, openLoopTest: false, outputEnabled: true, podIndex: activePodIndex });
+    outputEnabled = true;
+    document.getElementById("btnOutToggle").textContent = "輸出: 開";
+  } catch (e) {
+    log(e.message, "err");
+  }
+}
+
+function triggerSingleStep() {
+  if (!connected && !simMode) return;
+  applyPidfToRobot(true);
+  const a = clamp(numVal("angleA", 0), -85, 85);
+  const b = clamp(numVal("angleB", 70), -85, 85);
+  oscAtB = !oscAtB;
+  const next = oscAtB ? b : a;
+  commandTargetDeg(next);
+  oscCycles++;
+  document.getElementById("oscCycleText").textContent = `${oscCycles} 次`;
+  log(`單次階躍 → ${next}°`, "info");
+}
+
+function toggleOscillation() {
+  if (!connected && !simMode) {
+    FTCToast.show("請先連線 Panels 或開啟離線模擬預覽", "warn");
+    return;
+  }
+  if (oscRunning) {
+    stopOscillation();
+  } else {
+    startOscillation();
+  }
+}
+
+function startOscillation() {
+  applyPidfToRobot(true);
+  oscRunning = true;
+  const btn = document.getElementById("btnOscToggle");
+  btn.textContent = "⏸ 停止自動來回轉";
+  btn.className = "danger";
+  const statusEl = document.getElementById("oscStatus");
+  statusEl.className = "osc-status running";
+
+  const fireFlip = () => {
+    if (!oscRunning) return;
+    const a = clamp(numVal("angleA", 0), -85, 85);
+    const b = clamp(numVal("angleB", 70), -85, 85);
+    oscAtB = !oscAtB;
+    const next = oscAtB ? b : a;
+    commandTargetDeg(next);
+    oscCycles++;
+    statusEl.firstElementChild.textContent = `自動來回轉中：${a}° ↔ ${b}°（目前目標 ${next}°）`;
+    document.getElementById("oscCycleText").textContent = `${oscCycles} 次`;
+  };
+
+  fireFlip();
+  const periodMs = clamp(numVal("oscPeriod", 1.5), 0.4, 5.0) * 1000;
+  oscTimer = setInterval(fireFlip, periodMs);
+  log(`開始自動來回轉（週期 ${(periodMs / 1000).toFixed(1)}s）`, "ok");
+}
+
+function stopOscillation() {
+  oscRunning = false;
+  if (oscTimer) { clearInterval(oscTimer); oscTimer = null; }
+  const btn = document.getElementById("btnOscToggle");
+  btn.textContent = "▶ 開始自動來回轉";
+  btn.className = "green";
+  const statusEl = document.getElementById("oscStatus");
+  statusEl.className = "osc-status";
+  statusEl.firstElementChild.textContent = "狀態：已暫停來回轉";
+}
+
+function onPeriodChanged() {
+  if (oscRunning) {
+    stopOscillation();
+    startOscillation();
+  }
+}
+
+function toggleServoOutput() {
+  if (!connected && !simMode) return;
+  outputEnabled = !outputEnabled;
+  if (!outputEnabled && oscRunning) stopOscillation();
+  document.getElementById("btnOutToggle").textContent = outputEnabled ? "輸出: 開" : "輸出: 關";
+  try {
+    setFields({ outputEnabled });
+    log(outputEnabled ? "已恢復伺服輸出" : "已暫停伺服輸出", "warn");
+  } catch (e) {
+    log(e.message, "err");
+  }
+}
+
+// ===================== LIVE STEP METRICS =====================
+function updateStepMetrics() {
+  if (!stepTrack || stepTrack.samples.length < 4) return;
+  const { startPods, targetDeg, samples } = stepTrack;
+
+  for (let i = 0; i < 4; i++) {
+    const totalStep = normAxisErrDeg(targetDeg - startPods[i]);
+    const absStep = Math.abs(totalStep);
+    const sign = totalStep >= 0 ? 1 : -1;
+
+    let rise90 = null;
+    let maxOs = 0;
+    let settleT = 0;
+    for (const s of samples) {
+      const err = normAxisErrDeg(targetDeg - s.pods[i]);
+      const progress = absStep - sign * err;
+      if (rise90 === null && absStep > 8 && progress >= 0.90 * absStep) {
+        rise90 = s.t;
+      }
+      const os = progress - absStep;
+      if (os > maxOs) maxOs = os;
+      if (Math.abs(err) > SETTLE_TOL_DEG) settleT = s.t;
+    }
+
+    const endT = samples[samples.length - 1].t;
+    const tail = samples.filter(s => s.t >= Math.max(0.25, endT - 0.35));
+    const errs = tail.map(s => normAxisErrDeg(targetDeg - s.pods[i]));
+    const meanErr = errs.reduce((a, b) => a + b, 0) / Math.max(1, errs.length);
+    const variance = errs.reduce((a, e) => a + Math.pow(e - meanErr, 2), 0) / Math.max(1, errs.length);
+    const std = Math.sqrt(variance);
+
+    document.getElementById(`podStat${i}`).innerHTML =
+      `t90 ${rise90 !== null ? rise90.toFixed(2) + "s" : "--"} | OS ${maxOs.toFixed(1)}°<br/>` +
+      `收斂 ${settleT.toFixed(2)}s | 靜差 ${meanErr >= 0 ? "+" : ""}${meanErr.toFixed(1)}° (±${std.toFixed(2)}°)`;
+  }
+}
+
+// ===================== WEBSOCKET / PANELS =====================
+function toggleConnect() {
+  if (simMode) stopSimulation();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    ws.close();
+    return;
+  }
+  const ip = document.getElementById("hostIp").value.trim();
+  const port = document.getElementById("wsPort").value.trim();
+  const url = `ws://${ip}:${port}/`;
+  log(`正在連線到 ${url} ...`, "info");
+  setConnBadge("連線中...", "warn");
+
+  try {
+    ws = new WebSocket(url);
+  } catch (e) {
+    log("WebSocket 建立失敗：" + e.message, "err");
+    setConnBadge("連線失敗", "err");
+    return;
+  }
+
+  ws.onopen = () => {
+    connected = true;
+    setConnBadge("已連線 Panels", "ok");
+    document.getElementById("btnConnect").textContent = "中斷連線";
+    setControlsEnabled(true);
+    log("已成功連線至 Panels WebSocket！可點「啟動 OpMode」後調整 PIDF 並開始來回轉。", "ok");
+  };
+
+  ws.onclose = () => {
+    connected = false;
+    stopOscillation();
+    setConnBadge("已斷線", "err");
+    document.getElementById("btnConnect").textContent = "連線 Panels";
+    setControlsEnabled(simMode);
+    log("Panels WebSocket 已中斷連線。", "warn");
+  };
+
+  ws.onerror = () => {
+    log("WebSocket 發生錯誤（請確認已連上 Control Hub Wi-Fi 且 Panels 正在執行）。", "err");
+  };
+
+  ws.onmessage = (ev) => {
+    try { handlePanelsMessage(JSON.parse(ev.data)); } catch {}
+  };
+}
+
+function sendWs(obj) {
+  if (simMode) { handleSimSend(obj); return; }
+  if (!ws || ws.readyState !== WebSocket.OPEN) throw new Error("WebSocket 尚未連線");
+  ws.send(JSON.stringify(obj));
+}
+
+function initAndStartOpMode() {
+  if (!connected && !simMode) return;
+  const opModeName = document.getElementById("opModeSelect").value;
+  if (!opModeName) { FTCToast.show("尚未偵測到 OpMode", "warn"); return; }
+  log(`正在 Init & Start OpMode：${opModeName}...`, "info");
+  sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "initOpMode", data: opModeName });
+  setTimeout(() => {
+    try {
+      sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "startActiveOpMode", data: "" });
+      setTimeout(() => applyPidfToRobot(true), 350);
+    } catch {}
+  }, simMode ? 120 : 1000);
+}
+
+function handlePanelsMessage(m) {
+  if (!m || !m.pluginID) return;
+
+  if (m.pluginID === "com.bylazar.configurables" &&
+      (m.messageID === "initialConfigurables" || m.messageID === "configurables")) {
+    const data = m.data || {};
+    configurablesMap = {};
+    for (const [cls, items] of Object.entries(data)) {
+      if (!Array.isArray(items)) continue;
+      configurablesMap[cls] = {};
+      for (const it of items) {
+        configurablesMap[cls][it.fieldName] = { id: it.id, value: it.value, type: it.type };
+      }
+    }
+    populateConfigClasses();
+  } else if (m.pluginID === "com.bylazar.opmodecontrol") {
+    if (m.messageID === "opModesList") {
+      const list = Array.isArray(m.data) ? m.data : (m.data?.opModes || m.data?.list || []);
+      populateOpModes(list);
+    } else if (m.messageID === "activeOpMode") {
+      const name = m.data?.opMode?.name || "None";
+      const status = m.data?.status || "--";
+      const badge = document.getElementById("opModeBadge");
+      badge.textContent = `OpMode: ${name || "None"} (${status})`;
+      badge.className = "badge " + (status === "RUNNING" ? "ok" : (status === "INIT" ? "warn" : ""));
+    }
+  } else if (m.pluginID === "com.bylazar.battery") {
+    const v = typeof m.data === "number" ? m.data : (m.data?.voltage ?? m.data?.value);
+    if (typeof v === "number" && isFinite(v)) {
+      const vb = document.getElementById("voltBadge");
+      vb.textContent = `電壓: ${v.toFixed(2)} V`;
+      vb.className = "badge " + (v >= 12.2 ? "ok" : (v >= 11.5 ? "warn" : "err"));
+    }
+  } else if (m.pluginID === "com.bylazar.telemetry") {
+    const lines = Array.isArray(m.data) ? m.data : (m.data?.lines || []);
+    let tDeg = null;
+    const pods = [null, null, null, null];
+    for (const line of lines) {
+      const s = String(line);
+      const idx = s.indexOf(":");
+      if (idx < 0) continue;
+      const k = s.slice(0, idx).trim().toLowerCase();
+      const val = parseFloat(s.slice(idx + 1).trim());
+      if (!isFinite(val)) continue;
+      if (k === "targetdeg") tDeg = val;
+      else if (k === "lf_deg") pods[0] = val;
+      else if (k === "rf_deg") pods[1] = val;
+      else if (k === "lb_deg") pods[2] = val;
+      else if (k === "rb_deg") pods[3] = val;
+    }
+    if (pods.every(v => v !== null)) {
+      onTelemetrySample(tDeg ?? activeTargetDeg, pods);
+    }
+  }
+}
+
+function populateOpModes(list) {
+  const sel = document.getElementById("opModeSelect");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const names = [];
+  for (const item of list) {
+    const n = typeof item === "string" ? item : item?.name;
+    if (n && !n.startsWith("$Stop")) names.push(n);
+  }
+  names.sort();
+  for (const n of names) {
+    const opt = document.createElement("option");
+    opt.value = n; opt.textContent = n;
+    sel.appendChild(opt);
+  }
+  if (prev && names.includes(prev)) sel.value = prev;
+  else {
+    const preferred = names.find(n => /Test_4_TurnPID|swerve.*pid/i.test(n)) || names[0];
+    if (preferred) sel.value = preferred;
+  }
+}
+
+function populateConfigClasses() {
+  const sel = document.getElementById("configClassSelect");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const classes = Object.keys(configurablesMap).sort();
+  for (const c of classes) {
+    const opt = document.createElement("option");
+    opt.value = c; opt.textContent = c;
+    sel.appendChild(opt);
+  }
+  if (prev && classes.includes(prev)) sel.value = prev;
+  else {
+    const preferred = classes.find(c => /_4_TurnPidTest|SwervePIDTuner/i.test(c)) || classes.find(c => /TurnPid|swerve/i.test(c)) || classes[0];
+    if (preferred) sel.value = preferred;
+  }
+}
+
+function setFields(map) {
+  const cls = document.getElementById("configClassSelect").value;
+  const fields = configurablesMap[cls];
+  if (!fields) throw new Error(`找不到 @Configurable 類別：${cls}`);
+
+  const payload = [];
+  for (const [fieldName, val] of Object.entries(map)) {
+    const info = fields[fieldName];
+    if (!info) continue;
+    payload.push({ id: info.id, newValueString: String(val) });
+  }
+  if (!payload.length) return;
+  sendWs({
+    pluginID: "com.bylazar.configurables",
+    messageID: "updatedConfigurable",
+    data: payload
+  });
+}
+
+// ===================== OFFLINE SIMULATION =====================
+function initSimPods() {
+  simPods = [
+    { deg: 0, vel: 0, prevErr: 0, integral: 0, breakaway: 0.023, gain: 600, damping: 14.0 },
+    { deg: 0, vel: 0, prevErr: 0, integral: 0, breakaway: 0.018, gain: 645, damping: 14.5 },
+    { deg: 0, vel: 0, prevErr: 0, integral: 0, breakaway: 0.027, gain: 560, damping: 15.2 },
+    { deg: 0, vel: 0, prevErr: 0, integral: 0, breakaway: 0.021, gain: 620, damping: 13.5 }
+  ];
+}
+
+function toggleSimulation() {
+  if (simMode) { stopSimulation(); return; }
+  if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+  simMode = true;
+  initSimPods();
+  simCtrl.running = true;
+  simCtrl.outputEnabled = true;
+
+  setConnBadge("離線模擬模式", "warn");
+  document.getElementById("btnSim").textContent = "退出模擬";
+  document.getElementById("voltBadge").textContent = "電壓: 12.65 V (模擬)";
+  document.getElementById("opModeBadge").textContent = "OpMode: 3. SwervePID調適 (RUNNING)";
+  document.getElementById("opModeBadge").className = "badge ok";
+
+  const simFields = {
+    podIndex: { id: "sim-podIndex", value: "4", type: "INT" },
+    perPodPidf: { id: "sim-perPodPidf", value: "false", type: "BOOLEAN" },
+    kP: { id: "sim-kP", value: "0.35", type: "DOUBLE" },
+    kI: { id: "sim-kI", value: "0", type: "DOUBLE" },
+    kD: { id: "sim-kD", value: "0.0085", type: "DOUBLE" },
+    kF: { id: "sim-kF", value: "0.015", type: "DOUBLE" },
+    targetDeg: { id: "sim-targetDeg", value: "0", type: "DOUBLE" },
+    autoOscillate: { id: "sim-autoOsc", value: "false", type: "BOOLEAN" },
+    outputEnabled: { id: "sim-outEn", value: "true", type: "BOOLEAN" },
+    openLoopTest: { id: "sim-olTest", value: "false", type: "BOOLEAN" },
+    openLoopPower: { id: "sim-olPow", value: "0", type: "DOUBLE" }
+  };
+  for (const pre of POD_PREFIX) {
+    simFields[`${pre}_kP`] = { id: `sim-${pre}_kP`, value: "0.35", type: "DOUBLE" };
+    simFields[`${pre}_kI`] = { id: `sim-${pre}_kI`, value: "0", type: "DOUBLE" };
+    simFields[`${pre}_kD`] = { id: `sim-${pre}_kD`, value: "0.0085", type: "DOUBLE" };
+    simFields[`${pre}_kF`] = { id: `sim-${pre}_kF`, value: "0.015", type: "DOUBLE" };
+  }
+  configurablesMap = { SwervePIDTuner: simFields };
+  populateOpModes(["3. SwervePID調適"]);
+  populateConfigClasses();
+  setControlsEnabled(true);
+  applyPidfToRobot(true);
+  log("已進入離線模擬模式，直接按「▶ 開始自動來回轉」即可即時改 PIDF 看圖表變化！", "info");
+
+  simTimer = setInterval(() => {
+    if (!simCtrl.running) return;
+    const dt = 0.02;
+    for (let i = 0; i < 4; i++) {
+      const p = simPods[i];
+      const active = simCtrl.outputEnabled && (simCtrl.podIndex === 4 || simCtrl.podIndex === i);
+      let cmd = 0;
+      if (active) {
+        const g = simCtrl.perPodPidf ? simCtrl.pods[i] : simCtrl;
+        const errRad = normAxisErrDeg(simCtrl.targetDeg - p.deg) * Math.PI / 180.0;
+        const dErrRad = (errRad - p.prevErr) / dt;
+        p.prevErr = errRad;
+        p.integral = clamp(p.integral + errRad * dt, -0.5, 0.5);
+        const ff = Math.abs(errRad) > 0.005 ? Math.sign(errRad) * g.kF : 0;
+        const dNoise = ((Math.random() - 0.5) * 0.016) / dt;
+        cmd = clamp(g.kP * errRad + g.kI * p.integral + g.kD * (dErrRad + dNoise) + ff, -1, 1);
+      }
+      let eff = 0;
+      if (Math.abs(cmd) > p.breakaway) eff = Math.sign(cmd) * (Math.abs(cmd) - p.breakaway);
+      else if (Math.abs(p.vel) > 5) eff = cmd;
+      const accel = eff * p.gain * 14.0 - p.damping * p.vel;
+      p.vel += accel * dt;
+      if (Math.abs(cmd) <= p.breakaway && Math.abs(p.vel) < 4) p.vel = 0;
+      p.deg += p.vel * dt;
+    }
+    const noisy = simPods.map(p => p.deg + (Math.random() - 0.5) * 0.22);
+    onTelemetrySample(simCtrl.targetDeg, noisy);
+  }, 20);
+}
+
+function stopSimulation() {
+  simMode = false;
+  stopOscillation();
+  if (simTimer) { clearInterval(simTimer); simTimer = null; }
+  document.getElementById("btnSim").textContent = "離線模擬預覽";
+  setConnBadge("未連線", "");
+  setControlsEnabled(connected);
+}
+
+function handleSimSend(obj) {
+  if (obj.pluginID === "com.bylazar.opmodecontrol") {
+    if (obj.messageID === "startActiveOpMode") { simCtrl.running = true; }
+    else if (obj.messageID === "stopActiveOpMode") { simCtrl.running = false; }
+  } else if (obj.pluginID === "com.bylazar.configurables" && obj.messageID === "updatedConfigurable") {
+    for (const item of obj.data) {
+      const s = item.newValueString;
+      if (item.id === "sim-podIndex") simCtrl.podIndex = parseInt(s, 10);
+      if (item.id === "sim-perPodPidf") simCtrl.perPodPidf = (s === "true");
+      if (item.id === "sim-kP") simCtrl.kP = parseFloat(s);
+      if (item.id === "sim-kI") simCtrl.kI = parseFloat(s);
+      if (item.id === "sim-kD") simCtrl.kD = parseFloat(s);
+      if (item.id === "sim-kF") simCtrl.kF = parseFloat(s);
+      if (item.id === "sim-targetDeg") simCtrl.targetDeg = parseFloat(s);
+      if (item.id === "sim-outEn") simCtrl.outputEnabled = (s === "true");
+      for (let i = 0; i < 4; i++) {
+        const pre = POD_PREFIX[i];
+        if (item.id === `sim-${pre}_kP`) simCtrl.pods[i].kP = parseFloat(s);
+        if (item.id === `sim-${pre}_kI`) simCtrl.pods[i].kI = parseFloat(s);
+        if (item.id === `sim-${pre}_kD`) simCtrl.pods[i].kD = parseFloat(s);
+        if (item.id === `sim-${pre}_kF`) simCtrl.pods[i].kF = parseFloat(s);
+      }
+    }
+  }
+}
+
+// ===================== TELEMETRY & DUAL CHARTS =====================
+function onTelemetrySample(targetDeg, pods) {
+  const now = performance.now();
+  latestState = { targetDeg, pods: pods.slice(), ts: now };
+  const errs = pods.map(deg => normAxisErrDeg(targetDeg - deg));
+
+  for (let i = 0; i < 4; i++) {
+    document.getElementById(`podDeg${i}`).textContent = `${pods[i] >= 0 ? "+" : ""}${pods[i].toFixed(1)}°`;
+    document.getElementById(`podErr${i}`).textContent = `err ${errs[i] >= 0 ? "+" : ""}${errs[i].toFixed(1)}°`;
+  }
+
+  packetTimestamps.push(now);
+  while (packetTimestamps.length && now - packetTimestamps[0] > 1000) packetTimestamps.shift();
+  document.getElementById("hudHz").textContent = `${packetTimestamps.length} Hz`;
+
+  if (!chartFrozen) {
+    chartPoints.push({ tMs: now, target: targetDeg, pods: pods.slice(), errs });
+    while (chartPoints.length && now - chartPoints[0].tMs > 22000) chartPoints.shift();
+  }
+
+  if (stepTrack) {
+    const t = (now - stepTrack.startMs) / 1000.0;
+    if (t <= 4.0) {
+      stepTrack.samples.push({ t, pods: pods.slice() });
+      if (stepTrack.samples.length % 3 === 0) updateStepMetrics();
+    }
+  }
+}
+
+function toggleFreeze() {
+  chartFrozen = !chartFrozen;
+  frozenNowMs = performance.now();
+  const btn = document.getElementById("btnFreeze");
+  btn.textContent = chartFrozen ? "恢復即時" : "凍結圖表";
+  btn.className = chartFrozen ? "purple xs" : "secondary xs";
+}
+
+function clearChartData() {
+  chartPoints = [];
+}
+
+function drawDualCharts() {
+  const winMs = (parseInt(document.getElementById("winSecSelect").value, 10) || 12) * 1000;
+  const now = chartFrozen ? frozenNowMs : performance.now();
+  const isLight = document.documentElement.getAttribute("data-theme") === "light";
+  const visTarget = document.getElementById("visTarget").checked;
+  const visPod = [0, 1, 2, 3].map(i => document.getElementById(`vis${i}`).checked);
+
+  // ---- 1. ANGLE CHART ----
+  {
+    const canvas = document.getElementById("angleChart");
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    const w = rect.width, h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 44, padR = 14, padT = 12, padB = 20;
+    const plotW = w - padL - padR, plotH = h - padT - padB;
+    const minY = -95, maxY = 95;
+    const xOf = (tMs) => padL + ((tMs - (now - winMs)) / winMs) * plotW;
+    const yOf = (deg) => padT + plotH - ((clamp(deg, minY, maxY) - minY) / (maxY - minY)) * plotH;
+
+    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.08)" : "#1c2944";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = isLight ? "#64748b" : "#7a8fb0";
+    ctx.font = "11px Consolas, monospace";
+    ctx.textAlign = "right";
+    for (let deg = -90; deg <= 90; deg += 30) {
+      const y = yOf(deg);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillText(`${deg}°`, padL - 6, y + 4);
+    }
+
+    const visiblePts = chartPoints.filter(p => p.tMs >= now - winMs - 200 && p.tMs <= now + 50);
+    if (visiblePts.length > 1) {
+      if (visTarget) {
+        ctx.fillStyle = "rgba(245, 158, 11, 0.09)";
+        ctx.beginPath();
+        visiblePts.forEach((pt, idx) => {
+          const x = xOf(pt.tMs), y = yOf(pt.target + SETTLE_TOL_DEG);
+          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        for (let i = visiblePts.length - 1; i >= 0; i--) {
+          ctx.lineTo(xOf(visiblePts[i].tMs), yOf(visiblePts[i].target - SETTLE_TOL_DEG));
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1.9;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        visiblePts.forEach((pt, idx) => {
+          const x = xOf(pt.tMs), y = yOf(pt.target);
+          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      for (let p = 0; p < 4; p++) {
+        if (!visPod[p]) continue;
+        ctx.strokeStyle = POD_COLORS[p];
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        visiblePts.forEach((pt, idx) => {
+          const displayDeg = pt.target - pt.errs[p];
+          const x = xOf(pt.tMs), y = yOf(displayDeg);
+          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // ---- 2. ZOOMED ERROR CHART (±25°) ----
+  {
+    const canvas = document.getElementById("errorChart");
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    const w = rect.width, h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 44, padR = 14, padT = 10, padB = 18;
+    const plotW = w - padL - padR, plotH = h - padT - padB;
+    const minY = -25, maxY = 25;
+    const xOf = (tMs) => padL + ((tMs - (now - winMs)) / winMs) * plotW;
+    const yOf = (err) => padT + plotH - ((clamp(err, minY, maxY) - minY) / (maxY - minY)) * plotH;
+
+    // Tolerance band ±2.5°
+    ctx.fillStyle = "rgba(34, 197, 94, 0.10)";
+    ctx.fillRect(padL, yOf(SETTLE_TOL_DEG), plotW, yOf(-SETTLE_TOL_DEG) - yOf(SETTLE_TOL_DEG));
+
+    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.08)" : "#1c2944";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = isLight ? "#64748b" : "#7a8fb0";
+    ctx.font = "11px Consolas, monospace";
+    ctx.textAlign = "right";
+    for (const deg of [-20, -10, 0, 10, 20]) {
+      const y = yOf(deg);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillText(`${deg > 0 ? "+" : ""}${deg}°`, padL - 6, y + 4);
+    }
+
+    const visiblePts = chartPoints.filter(p => p.tMs >= now - winMs - 200 && p.tMs <= now + 50);
+    if (visiblePts.length > 1) {
+      for (let p = 0; p < 4; p++) {
+        if (!visPod[p]) continue;
+        ctx.strokeStyle = POD_COLORS[p];
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        visiblePts.forEach((pt, idx) => {
+          const x = xOf(pt.tMs), y = yOf(pt.errs[p]);
+          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  requestAnimationFrame(drawDualCharts);
+}
+requestAnimationFrame(drawDualCharts);
+
+// ===================== SAFETY & EXPORT =====================
+function emergencyStop() {
+  stopOscillation();
+  outputEnabled = false;
+  document.getElementById("btnOutToggle").textContent = "輸出: 關";
+  try { setFields({ outputEnabled: false, autoOscillate: false, openLoopTest: false, openLoopPower: 0 }); } catch {}
+  try { sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "stopActiveOpMode", data: "" }); } catch {}
+  log("!!! 已送出緊急停止指令（停止輸出 + Stop OpMode）!!!", "err");
+}
+
+function copyCode() {
+  const txt = document.getElementById("javaCode").textContent;
+  FTCClipboard.copy(txt, "已複製 SwerveConstants Java 程式碼！");
+}
+
+function exportWaveformCsv() {
+  if (!chartPoints.length) { FTCToast.show("尚無波形數據可匯出", "warn"); return; }
+  const t0 = chartPoints[0].tMs;
+  const header = "Time_s,Target_deg,LF_deg,RF_deg,LB_deg,RB_deg,LF_err,RF_err,LB_err,RB_err";
+  const rows = chartPoints.map(pt => [
+    ((pt.tMs - t0) / 1000).toFixed(3),
+    pt.target.toFixed(2),
+    ...pt.pods.map(v => v.toFixed(2)),
+    ...pt.errs.map(v => v.toFixed(2))
+  ].join(","));
+  const blob = new Blob(["\uFEFF" + [header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `swerve_manual_pidf_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+  a.click();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") emergencyStop();
+});
+
+updateJavaSnippet();
+</script>
+</body>
+</html>

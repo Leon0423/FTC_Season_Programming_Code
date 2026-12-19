@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC Turret 砲台雙模式調適插件（Servo / CR Mode）</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #f59e0b; }
+  .tab-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn {
+    height: 34px; padding: 0 14px; border-radius: 8px; font-weight: 600; font-size: 13px;
+    background: var(--panel-2); color: var(--text-dim); border: 1px solid var(--border);
+  }
+  .tab-btn.active {
+    background: var(--amber-dim); color: var(--amber); border-color: rgba(245, 158, 11, 0.5);
+  }
+  .viz-grid { display: grid; grid-template-columns: 230px 1fr; gap: 14px; align-items: stretch; }
+  @media (max-width: 920px) { .viz-grid { grid-template-columns: 1fr; } }
+  .compass-card {
+    background: var(--canvas-bg); border: 1px solid var(--border); border-radius: 10px;
+    display: grid; place-items: center; padding: 10px;
+  }
+  .chart-wrap { height: 245px; }
+  .code-box {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 11px 13px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 12px; color: #86efac; white-space: pre; overflow-x: auto; line-height: 1.5;
+  }
+  html[data-theme="light"] .code-box { background: #f8fafc; color: #15803d; }
+  .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+</style>
+</head>
+<body data-tool="turret" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background:var(--amber-dim); color:var(--amber);">05</div>
+    <h1>Turret 砲台雙模式調適插件（Test_5_Turret_Tuner）</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="opModeBadge" class="badge">OpMode: --</span>
+    <span id="voltBadge" class="badge">電壓: --</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSimulation()">離線模擬預覽</button>
+    <button class="danger" onclick="emergencyStop()">■ 緊急停止 (ESC)</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <!-- LEFT SIDEBAR -->
+  <div class="col">
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">1</span>OpMode 與運作模式</h2>
+        <button class="green sm" onclick="startTurretOpMode()">▶ 啟動 Test_5</button>
+      </div>
+      <div class="tab-bar">
+        <button id="btnModeServo" class="tab-btn active" onclick="setUiMode('SERVO')">Servo Mode（位置伺服）</button>
+        <button id="btnModeCr" class="tab-btn" onclick="setUiMode('CR')">CR Mode（360° PIDF）</button>
+      </div>
+      <div class="form-grid" style="margin-top:12px;">
+        <div class="field"><label>DIRECTION (+1 / -1)</label><input id="cfgDir" type="number" step="1" value="-1.0" oninput="renderJava()" /></div>
+        <div class="field"><label>MIN_AIM_DISTANCE (in)</label><input id="cfgMinDist" type="number" step="0.1" value="1.0" oninput="renderJava()" /></div>
+        <div class="field"><label>TURRET_OFFSET_X (in)</label><input id="cfgOffX" type="number" step="0.1" value="-1.5" oninput="renderJava()" /></div>
+        <div class="field"><label>TURRET_OFFSET_Y (in)</label><input id="cfgOffY" type="number" step="0.1" value="0.0" oninput="renderJava()" /></div>
+      </div>
+    </div>
+
+    <!-- SERVO MODE CONTROLS -->
+    <div id="servoPanel" class="card">
+      <div class="card-head">
+        <h2><span class="step-num">2</span>Servo Mode 位置與限位校正</h2>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label>即時伺服位置 (servoPosition): <strong id="servoPosText" style="color:var(--amber)">0.870</strong></label>
+        <input id="servoSlider" type="range" min="0" max="1" step="0.005" value="0.87" oninput="setServoPos(parseFloat(this.value))" />
+      </div>
+      <div class="pill-row" style="margin-bottom:10px;">
+        <button class="secondary sm" onclick="stepServo(-0.05)">-0.05</button>
+        <button class="secondary sm" onclick="stepServo(-0.01)">-0.01</button>
+        <button class="secondary sm" onclick="stepServo(0.01)">+0.01</button>
+        <button class="secondary sm" onclick="stepServo(0.05)">+0.05</button>
+      </div>
+      <div class="pill-row" style="margin-bottom:12px;">
+        <button class="green sm" onclick="recordServo('center')">設為中心點</button>
+        <button class="secondary sm" onclick="recordServo('min')">設為下限</button>
+        <button class="secondary sm" onclick="recordServo('max')">設為上限</button>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>GEAR_RATIO</label><input id="sGear" value="10.0 / 11.0" oninput="renderJava()" /></div>
+        <div class="field"><label>SERVO_RANGE_DEG</label><input id="sRange" type="number" step="5" value="350.0" oninput="renderJava()" /></div>
+        <div class="field"><label>TURRET_CENTER</label><input id="sCenter" type="number" step="0.005" value="0.87" oninput="renderJava()" /></div>
+        <div class="field"><label>MIN_POSITION</label><input id="sMin" type="number" step="0.01" value="0.0" oninput="renderJava()" /></div>
+        <div class="field full"><label>MAX_POSITION</label><input id="sMax" type="number" step="0.01" value="1.0" oninput="renderJava()" /></div>
+      </div>
+    </div>
+
+    <!-- CR MODE CONTROLS -->
+    <div id="crPanel" class="col" style="display:none;">
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">2</span>CR 手動旋轉與編碼器零點</h2>
+          <button class="secondary sm" onclick="sendCrFields({ resetVoltageTrigger: true })">重設電壓</button>
+        </div>
+        <div class="pill-row" style="margin-bottom:10px;">
+          <button class="green sm" onclick="setCrManual(1)">↺ 逆時針慢轉</button>
+          <button class="amber sm" onclick="setCrManual(-1)">↻ 順時針慢轉</button>
+          <button class="secondary sm" onclick="setCrManual(0)">■ 停止</button>
+        </div>
+        <div class="pill-row" style="margin-bottom:10px;">
+          <button class="secondary sm" onclick="captureCrVoltage()">帶入實測電壓 min/max</button>
+          <button class="green sm" onclick="captureCrOffset()">正前方 → 設為 OFFSET</button>
+        </div>
+        <div class="form-grid">
+          <div class="field full"><label>ENCODER_NAME</label><input id="crEncName" value="turnEncoder" oninput="renderJava()" /></div>
+          <div class="field"><label>ANALOG_MIN_VOLTS</label><input id="crMinV" type="number" step="0.001" value="0.000" oninput="renderJava()" /></div>
+          <div class="field"><label>ANALOG_MAX_VOLTS</label><input id="crMaxV" type="number" step="0.001" value="3.300" oninput="renderJava()" /></div>
+          <div class="field"><label>ENCODER_DIRECTION</label><input id="crEncDir" type="number" step="1" value="1.0" oninput="renderJava()" /></div>
+          <div class="field"><label>ENCODER_OFFSET_DEG</label><input id="crOffsetDeg" type="number" step="0.1" value="0.0" oninput="renderJava()" /></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">3</span>CR 閉迴路 360° PIDF 調參</h2>
+          <button id="btnPidToggle" class="green sm" onclick="toggleCrPid()">▶ 開啟 PID 測試</button>
+        </div>
+        <div class="pill-row" style="margin-bottom:10px;">
+          <button class="secondary sm" onclick="setCrTarget(0)">0°</button>
+          <button class="secondary sm" onclick="setCrTarget(90)">+90°</button>
+          <button class="secondary sm" onclick="setCrTarget(-90)">-90°</button>
+          <button class="secondary sm" onclick="setCrTarget(180)">180°</button>
+          <button id="btnAutoSwing" class="amber sm" onclick="toggleAutoSwing()">自動 0°↔90°</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>CR_KP</label><input id="crKp" type="number" step="0.002" value="0.020" oninput="pushCrPid()" /></div>
+          <div class="field"><label>CR_KI</label><input id="crKi" type="number" step="0.0005" value="0.000" oninput="pushCrPid()" /></div>
+          <div class="field"><label>CR_KD</label><input id="crKd" type="number" step="0.0005" value="0.000" oninput="pushCrPid()" /></div>
+          <div class="field"><label>CR_KF (靜摩擦)</label><input id="crKf" type="number" step="0.005" value="0.000" oninput="pushCrPid()" /></div>
+          <div class="field"><label>CR_DEADBAND_DEG</label><input id="crDead" type="number" step="0.1" value="1.5" oninput="pushCrPid()" /></div>
+          <div class="field"><label>CR_MAX_POWER</label><input id="crMaxP" type="number" step="0.05" value="1.0" oninput="pushCrPid()" /></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT MAIN -->
+  <div class="col">
+    <div class="hud-grid cols-4">
+      <div class="hud-box">
+        <div class="hud-label">目標角度 Target</div>
+        <div id="hudTarget" class="hud-val" style="color:var(--amber)">0.0°</div>
+        <div id="hudModeSub" class="hud-sub">SERVO</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">目前角度 Current</div>
+        <div id="hudCurrent" class="hud-val" style="color:var(--green)">0.0°</div>
+        <div id="hudRawSub" class="hud-sub">raw: --°</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">角度誤差 Error</div>
+        <div id="hudError" class="hud-val" style="color:var(--accent)">0.0°</div>
+        <div id="hudPowerSub" class="hud-sub">power: 0.00</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">編碼器電壓</div>
+        <div id="hudVolts" class="hud-val" style="font-size:20px">-- V</div>
+        <div id="hudVRange" class="hud-sub">min -- / max --</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>360° 砲台羅盤與即時角度響應曲線（近 15 秒）</h2>
+        <span style="font-size:12px; color:var(--muted);">
+          <span style="color:var(--amber)">--- 目標角</span> &nbsp;|&nbsp;
+          <span style="color:var(--green)">━━ 實際角</span>
+        </span>
+      </div>
+      <div class="viz-grid">
+        <div class="compass-card">
+          <canvas id="turretCompass" width="205" height="205"></canvas>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="turretChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>匯出至 config/Config.java（turretConfig）</h2>
+        <button class="green sm" onclick="FTCClipboard.copy(document.getElementById('javaCode').textContent, '已複製 TurretConfig Java 程式碼！')">📋 複製 Java 程式碼</button>
+      </div>
+      <div id="javaCode" class="code-box"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+let ws = null, connected = false, simMode = false, simTimer = null, swingTimer = null;
+let configurablesMap = {};
+let uiMode = "SERVO";
+let pidEnabled = false;
+let state = {
+  servoPos: 0.87, targetDeg: 0, currentDeg: 0, rawDeg: 0, errorDeg: 0,
+  volts: 1.65, minV: 0.005, maxV: 3.245, power: 0, manualCmd: 0
+};
+let simVel = 0;
+let chartPts = [];
+
+function setConnBadge(text, cls) {
+  const el = document.getElementById("connBadge");
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function setUiMode(m) {
+  uiMode = m;
+  document.getElementById("btnModeServo").classList.toggle("active", m === "SERVO");
+  document.getElementById("btnModeCr").classList.toggle("active", m === "CR");
+  document.getElementById("servoPanel").style.display = (m === "SERVO") ? "block" : "none";
+  document.getElementById("crPanel").style.display = (m === "CR") ? "flex" : "none";
+  document.getElementById("hudModeSub").textContent = m;
+  renderJava();
+}
+
+function toggleConnect() {
+  if (simMode) stopSimulation();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) { ws.close(); return; }
+  const url = `ws://${document.getElementById("hostIp").value.trim()}:${document.getElementById("wsPort").value.trim()}/`;
+  setConnBadge("連線中...", "warn");
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    connected = true; setConnBadge("已連線 Panels", "ok");
+    document.getElementById("btnConnect").textContent = "中斷連線";
+    FTCToast.show("已連線至 Panels", "ok");
+  };
+  ws.onclose = () => {
+    connected = false; setConnBadge("已斷線", "err");
+    document.getElementById("btnConnect").textContent = "連線 Panels";
+  };
+  ws.onmessage = (ev) => { try { handlePanelsMessage(JSON.parse(ev.data)); } catch {} };
+}
+
+function sendWs(obj) {
+  if (simMode) { handleSimSend(obj); return; }
+  if (!ws || ws.readyState !== WebSocket.OPEN) { FTCToast.show("尚未連線 Panels", "warn"); return; }
+  ws.send(JSON.stringify(obj));
+}
+
+function sendTurretFields(map) {
+  if (simMode) { handleSimFields(map); return; }
+  const cls = Object.keys(configurablesMap).find(c => /TurretTuner/i.test(c));
+  if (!cls) { FTCToast.show("找不到 _5_TurretTuner，請先啟動 OpMode", "warn"); return; }
+  const fields = configurablesMap[cls] || {};
+  const payload = [];
+  for (const [k, v] of Object.entries(map)) {
+    if (fields[k]) payload.push({ id: fields[k].id, newValueString: String(v) });
+  }
+  if (payload.length) sendWs({ pluginID: "com.bylazar.configurables", messageID: "updatedConfigurable", data: payload });
+}
+const sendCrFields = sendTurretFields;
+
+function startTurretOpMode() {
+  sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "initOpMode", data: "Test_5_Turret_Tuner" });
+  setTimeout(() => sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "startActiveOpMode", data: "" }), simMode ? 120 : 900);
+  FTCToast.show("正在啟動 Test_5_Turret_Tuner...", "ok");
+}
+
+function emergencyStop() {
+  pidEnabled = false; state.manualCmd = 0;
+  if (swingTimer) { clearInterval(swingTimer); swingTimer = null; document.getElementById("btnAutoSwing").textContent = "自動 0°↔90°"; }
+  document.getElementById("btnPidToggle").textContent = "▶ 開啟 PID 測試";
+  if (connected || simMode) sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "stopActiveOpMode", data: "" });
+  FTCToast.show("已緊急停止 Turret", "warn");
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") emergencyStop(); });
+
+// Servo actions
+function setServoPos(pos) {
+  const p = Math.max(0, Math.min(1, pos));
+  state.servoPos = p;
+  document.getElementById("servoSlider").value = p;
+  document.getElementById("servoPosText").textContent = p.toFixed(3);
+  sendTurretFields({ servoPosition: p });
+}
+function stepServo(delta) { setServoPos(state.servoPos + delta); }
+function recordServo(which) {
+  const v = state.servoPos.toFixed(3);
+  if (which === "center") document.getElementById("sCenter").value = v;
+  if (which === "min") document.getElementById("sMin").value = v;
+  if (which === "max") document.getElementById("sMax").value = v;
+  renderJava();
+  FTCToast.show(`已記錄 ${which.toUpperCase()} = ${v}`, "ok");
+}
+
+// CR actions
+function setCrManual(cmd) {
+  pidEnabled = false;
+  state.manualCmd = cmd;
+  document.getElementById("btnPidToggle").textContent = "▶ 開啟 PID 測試";
+  sendCrFields({ enablePidTest: false, manualCommand: cmd });
+}
+function captureCrVoltage() {
+  document.getElementById("crMinV").value = state.minV.toFixed(3);
+  document.getElementById("crMaxV").value = state.maxV.toFixed(3);
+  renderJava();
+  FTCToast.show("已帶入實測電壓範圍", "ok");
+}
+function captureCrOffset() {
+  document.getElementById("crOffsetDeg").value = state.rawDeg.toFixed(1);
+  renderJava();
+  FTCToast.show(`已設 ENCODER_OFFSET_DEG = ${state.rawDeg.toFixed(1)}°`, "ok");
+}
+function toggleCrPid() {
+  pidEnabled = !pidEnabled;
+  state.manualCmd = 0;
+  document.getElementById("btnPidToggle").textContent = pidEnabled ? "■ 停止 PID 測試" : "▶ 開啟 PID 測試";
+  pushCrPid();
+}
+function setCrTarget(deg) {
+  state.targetDeg = deg;
+  sendCrFields({ targetDeg: deg, enablePidTest: pidEnabled });
+}
+function toggleAutoSwing() {
+  if (swingTimer) {
+    clearInterval(swingTimer); swingTimer = null;
+    document.getElementById("btnAutoSwing").textContent = "自動 0°↔90°";
+    return;
+  }
+  pidEnabled = true;
+  document.getElementById("btnPidToggle").textContent = "■ 停止 PID 測試";
+  pushCrPid();
+  let flip = false;
+  const tick = () => { flip = !flip; setCrTarget(flip ? 90 : 0); };
+  tick();
+  swingTimer = setInterval(tick, 1800);
+  document.getElementById("btnAutoSwing").textContent = "■ 停止來回";
+}
+function pushCrPid() {
+  renderJava();
+  sendCrFields({
+    enablePidTest: pidEnabled,
+    manualCommand: 0,
+    targetDeg: state.targetDeg,
+    crKp: parseFloat(document.getElementById("crKp").value) || 0,
+    crKi: parseFloat(document.getElementById("crKi").value) || 0,
+    crKd: parseFloat(document.getElementById("crKd").value) || 0,
+    crKf: parseFloat(document.getElementById("crKf").value) || 0,
+    crDeadbandDeg: parseFloat(document.getElementById("crDead").value) || 0,
+    crMaxPower: parseFloat(document.getElementById("crMaxP").value) || 1
+  });
+}
+
+function handlePanelsMessage(m) {
+  if (!m || !m.pluginID) return;
+  if (m.pluginID === "com.bylazar.configurables" && (m.messageID === "initialConfigurables" || m.messageID === "configurables")) {
+    configurablesMap = {};
+    for (const [cls, items] of Object.entries(m.data || {})) {
+      if (!Array.isArray(items)) continue;
+      configurablesMap[cls] = {};
+      for (const it of items) configurablesMap[cls][it.fieldName] = { id: it.id, value: it.value };
+    }
+  } else if (m.pluginID === "com.bylazar.opmodecontrol" && m.messageID === "activeOpMode") {
+    const name = m.data?.opMode?.name || "None", st = m.data?.status || "--";
+    const el = document.getElementById("opModeBadge");
+    el.textContent = `OpMode: ${name} (${st})`;
+    el.className = "badge " + (st === "RUNNING" ? "ok" : (st === "INIT" ? "warn" : ""));
+  } else if (m.pluginID === "com.bylazar.battery") {
+    const v = typeof m.data === "number" ? m.data : (m.data?.voltage ?? m.data?.value);
+    if (typeof v === "number" && isFinite(v)) document.getElementById("voltBadge").textContent = `電壓: ${v.toFixed(2)} V`;
+  } else if (m.pluginID === "com.bylazar.telemetry") {
+    const map = {};
+    for (const line of (Array.isArray(m.data) ? m.data : (m.data?.lines || []))) {
+      const s = String(line), idx = s.indexOf(":");
+      if (idx > 0) map[s.slice(0, idx).trim()] = s.slice(idx + 1).trim();
+    }
+    ingestTelemetry(map);
+  }
+}
+
+function ingestTelemetry(map) {
+  if (map.mode) {
+    document.getElementById("hudModeSub").textContent = map.mode;
+    if (map.mode.startsWith("CR") && uiMode !== "CR") setUiMode("CR");
+  }
+  if (map.servoPosition !== undefined) {
+    const p = parseFloat(map.servoPosition);
+    if (isFinite(p)) {
+      state.servoPos = p;
+      const center = parseFloat(document.getElementById("sCenter").value) || 0.87;
+      const range = parseFloat(document.getElementById("sRange").value) || 350;
+      const dir = parseFloat(document.getElementById("cfgDir").value) || -1;
+      const deg = ((p - center) * range) / dir;
+      state.targetDeg = deg; state.currentDeg = deg; state.errorDeg = 0;
+    }
+  }
+  if (map.currentDeg !== undefined) {
+    state.volts = parseFloat(map.volts) || 0;
+    state.minV = parseFloat(map.minVolts) || 0;
+    state.maxV = parseFloat(map.maxVolts) || 0;
+    state.rawDeg = parseFloat(map["rawDeg (ENCODER_OFFSET_DEG)"]) || 0;
+    state.currentDeg = parseFloat(map.currentDeg) || 0;
+    state.targetDeg = parseFloat(map.targetDeg) || 0;
+    state.errorDeg = parseFloat(map.errorDeg) || 0;
+    state.power = parseFloat(map.power) || 0;
+  }
+  updateHud();
+}
+
+function updateHud() {
+  document.getElementById("hudTarget").textContent = `${state.targetDeg.toFixed(1)}°`;
+  document.getElementById("hudCurrent").textContent = `${state.currentDeg.toFixed(1)}°`;
+  document.getElementById("hudError").textContent = `${state.errorDeg >= 0 ? "+" : ""}${state.errorDeg.toFixed(1)}°`;
+  document.getElementById("hudRawSub").textContent = uiMode === "CR" ? `raw: ${state.rawDeg.toFixed(1)}°` : `pos: ${state.servoPos.toFixed(3)}`;
+  document.getElementById("hudPowerSub").textContent = `power: ${state.power.toFixed(2)}`;
+  document.getElementById("hudVolts").textContent = uiMode === "CR" ? `${state.volts.toFixed(3)} V` : "-- V";
+  document.getElementById("hudVRange").textContent = uiMode === "CR" ? `min ${state.minV.toFixed(3)} / max ${state.maxV.toFixed(3)}` : "Servo 模式免編碼器";
+
+  const now = performance.now();
+  chartPts.push({ t: now, target: state.targetDeg, cur: state.currentDeg });
+  while (chartPts.length && now - chartPts[0].t > 15000) chartPts.shift();
+}
+
+function renderJava() {
+  document.getElementById("javaCode").textContent =
+`public static TurretConfig turretConfig = new TurretConfig()
+        .MODE(TurretConfig.Mode.${uiMode})
+        .TURRET_OFFSET_X(${document.getElementById("cfgOffX").value})
+        .TURRET_OFFSET_Y(${document.getElementById("cfgOffY").value})
+        .MIN_AIM_DISTANCE(${document.getElementById("cfgMinDist").value})
+        .DIRECTION(${document.getElementById("cfgDir").value})
+        // Servo Mode
+        .GEAR_RATIO(${document.getElementById("sGear").value})
+        .SERVO_RANGE_DEG(${document.getElementById("sRange").value})
+        .TURRET_CENTER(${document.getElementById("sCenter").value})
+        .MIN_POSITION(${document.getElementById("sMin").value})
+        .MAX_POSITION(${document.getElementById("sMax").value})
+        // CR Mode
+        .ENCODER_NAME("${document.getElementById("crEncName").value}")
+        .ANALOG_MIN_VOLTS(${document.getElementById("crMinV").value})
+        .ANALOG_MAX_VOLTS(${document.getElementById("crMaxV").value})
+        .ENCODER_DIRECTION(${document.getElementById("crEncDir").value})
+        .ENCODER_OFFSET_DEG(${document.getElementById("crOffsetDeg").value})
+        .CR_DEADBAND_DEG(${document.getElementById("crDead").value})
+        .CR_MAX_POWER(${document.getElementById("crMaxP").value})
+        .CR_KP(${document.getElementById("crKp").value})
+        .CR_KI(${document.getElementById("crKi").value})
+        .CR_KD(${document.getElementById("crKd").value})
+        .CR_KF(${document.getElementById("crKf").value});`;
+}
+
+function drawViz() {
+  // 1. Compass
+  const c = document.getElementById("turretCompass"), ctx = c.getContext("2d");
+  const w = c.width, h = c.height, cx = w / 2, cy = h / 2, r = 74;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px monospace"; ctx.textAlign = "center";
+  ctx.fillText("0° 前", cx, cy - r - 6); ctx.fillText("180°", cx, cy + r + 14);
+  ctx.fillText("+90°", cx - r - 18, cy + 4); ctx.fillText("-90°", cx + r + 18, cy + 4);
+
+  const drawArrow = (deg, color, len, dash) => {
+    const rad = -deg * Math.PI / 180 - Math.PI / 2;
+    ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 3;
+    if (dash) ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(rad) * len, cy + Math.sin(rad) * len); ctx.stroke();
+    ctx.restore();
+  };
+  drawArrow(state.targetDeg, "#f59e0b", r - 8, true);
+  drawArrow(state.currentDeg, "#22c55e", r - 14, false);
+
+  // 2. Time-series chart
+  const ch = document.getElementById("turretChart"), rect = ch.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  if (ch.width !== Math.round(rect.width * dpr) || ch.height !== Math.round(rect.height * dpr)) {
+    ch.width = Math.round(rect.width * dpr); ch.height = Math.round(rect.height * dpr);
+  }
+  const g = ch.getContext("2d");
+  g.save(); g.scale(dpr, dpr);
+  const cw = rect.width, chh = rect.height, padL = 42, padR = 12, padT = 12, padB = 20;
+  g.clearRect(0, 0, cw, chh);
+  const yOf = (deg) => padT + (chh - padT - padB) * (1 - (deg + 180) / 360);
+  const now = performance.now();
+  const xOf = (t) => padL + ((t - (now - 15000)) / 15000) * (cw - padL - padR);
+
+  g.strokeStyle = "#1c2944"; g.fillStyle = "#7a8fb0"; g.font = "11px monospace"; g.textAlign = "right";
+  [-180, -90, 0, 90, 180].forEach(d => {
+    const y = yOf(d);
+    g.beginPath(); g.moveTo(padL, y); g.lineTo(cw - padR, y); g.stroke();
+    g.fillText(`${d}°`, padL - 5, y + 4);
+  });
+
+  if (chartPts.length > 1) {
+    g.strokeStyle = "#f59e0b"; g.lineWidth = 1.6; g.setLineDash([5, 4]);
+    g.beginPath();
+    chartPts.forEach((p, i) => i ? g.lineTo(xOf(p.t), yOf(p.target)) : g.moveTo(xOf(p.t), yOf(p.target)));
+    g.stroke(); g.setLineDash([]);
+
+    g.strokeStyle = "#22c55e"; g.lineWidth = 2.2;
+    g.beginPath();
+    chartPts.forEach((p, i) => i ? g.lineTo(xOf(p.t), yOf(p.cur)) : g.moveTo(xOf(p.t), yOf(p.cur)));
+    g.stroke();
+  }
+  g.restore();
+  requestAnimationFrame(drawViz);
+}
+requestAnimationFrame(drawViz);
+
+// Offline simulation
+function normDeg(d) { return ((d + 180) % 360 + 360) % 360 - 180; }
+function toggleSimulation() {
+  if (simMode) { stopSimulation(); return; }
+  if (ws) ws.close();
+  simMode = true;
+  setConnBadge("離線模擬模式", "warn");
+  document.getElementById("btnSim").textContent = "退出模擬";
+  document.getElementById("voltBadge").textContent = "電壓: 12.65 V (模擬)";
+  simTimer = setInterval(() => {
+    if (uiMode === "CR") {
+      const err = normDeg(state.targetDeg - state.currentDeg);
+      let pwr = 0;
+      if (state.manualCmd !== 0) pwr = state.manualCmd * 0.25;
+      else if (pidEnabled && Math.abs(err) > (parseFloat(document.getElementById("crDead").value) || 1.5)) {
+        const kp = parseFloat(document.getElementById("crKp").value) || 0.02;
+        const kd = parseFloat(document.getElementById("crKd").value) || 0;
+        const kf = parseFloat(document.getElementById("crKf").value) || 0;
+        pwr = Math.max(-1, Math.min(1, kp * err - kd * simVel + kf * Math.sign(err)));
+      }
+      simVel = simVel * 0.78 + pwr * 260 * 0.22;
+      state.currentDeg = normDeg(state.currentDeg + simVel * 0.05);
+      state.rawDeg = (state.currentDeg + 360) % 360;
+      state.volts = 0.005 + (state.rawDeg / 360) * 3.24;
+      state.minV = Math.min(state.minV, state.volts);
+      state.maxV = Math.max(state.maxV, state.volts);
+      state.errorDeg = normDeg(state.targetDeg - state.currentDeg);
+      state.power = pwr;
+    } else {
+      const center = parseFloat(document.getElementById("sCenter").value) || 0.87;
+      const range = parseFloat(document.getElementById("sRange").value) || 350;
+      const dir = parseFloat(document.getElementById("cfgDir").value) || -1;
+      const deg = normDeg(((state.servoPos - center) * range) / dir);
+      state.targetDeg = deg; state.currentDeg = deg; state.errorDeg = 0; state.power = 0;
+    }
+    updateHud();
+  }, 50);
+}
+function stopSimulation() {
+  simMode = false;
+  if (simTimer) { clearInterval(simTimer); simTimer = null; }
+  setConnBadge("未連線", "");
+  document.getElementById("btnSim").textContent = "離線模擬預覽";
+}
+function handleSimSend(obj) {
+  if (obj.messageID === "initOpMode") document.getElementById("opModeBadge").textContent = `OpMode: ${obj.data} (RUNNING)`;
+  if (obj.messageID === "stopActiveOpMode") document.getElementById("opModeBadge").textContent = `OpMode: None (STOPPED)`;
+}
+function handleSimFields(map) {
+  if (map.resetVoltageTrigger) { state.minV = 3.3; state.maxV = 0; }
+}
+
+renderJava();
+</script>
+</body>
+</html>

@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Foresight 即時調參插件（Test_8）</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #a78bfa; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+  .param-list { display: flex; flex-direction: column; gap: 10px; }
+  .param-row {
+    display: grid; grid-template-columns: 1fr 120px 84px; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .param-label { display: flex; flex-direction: column; gap: 2px; }
+  .param-label strong { font-size: 12.5px; color: var(--text); font-family: ui-monospace, monospace; }
+  .param-label small { font-size: 11px; color: var(--muted); }
+  .param-row input[type="range"] { width: 100%; accent-color: var(--tool-accent); }
+  .param-row input[type="number"] {
+    width: 100%; padding: 5px 7px; border-radius: 6px; font-size: 12.5px; text-align: right;
+    font-family: ui-monospace, monospace; background: var(--input-bg); color: var(--text); border: 1px solid var(--border);
+  }
+  .mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; }
+  .mode-btn {
+    height: auto; padding: 10px; flex-direction: column; align-items: flex-start; gap: 3px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+  }
+  .mode-btn.active { background: rgba(167, 139, 250, 0.18); border-color: rgba(167, 139, 250, 0.65); color: #c4b5fd; }
+  .mode-btn small { font-size: 10.5px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .telem-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .telem-box {
+    padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .telem-box .k { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .telem-box .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .code-box {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px 14px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 12px; color: #c4b5fd; white-space: pre; overflow-x: auto; line-height: 1.5;
+  }
+  html[data-theme="light"] .code-box { background: #f8fafc; color: #5b21b6; }
+</style>
+</head>
+<body data-tool="foresight" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background:rgba(167,139,250,0.18); color:#a78bfa;">08</div>
+    <h1>Foresight 即時調參插件（Test_8_Foresight_LiveTuner）</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="opModeBadge" class="badge">OpMode: --</span>
+    <span id="voltBadge" class="badge">電壓: --</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSimulation()">離線模擬</button>
+    <button class="danger" onclick="emergencyStop()">■ 緊急停止 (ESC)</button>
+  </div>
+</header>
+
+<main class="workspace" style="grid-template-columns: 1fr; max-width: 1180px;">
+  <div class="col">
+    <!-- 1. 測試模式與即時遙測 -->
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">1</span>即時測試與遙測反饋</h2>
+        <div class="conn-bar">
+          <label style="font-size:12px; color:var(--muted); display:inline-flex; align-items:center; gap:6px;">
+            測試距離(in)
+            <input id="testDist" type="number" value="36" min="6" max="96" step="6" style="width:64px; height:30px;" onchange="pushTestDist()" />
+          </label>
+          <button class="green sm" onclick="startOpMode()">▶ 啟動 Test_8</button>
+          <button class="sm" onclick="pushAllParams()">↻ 同步全部參數</button>
+        </div>
+      </div>
+
+      <div class="mode-grid" id="modeGrid" style="margin-bottom:12px;">
+        <button class="mode-btn active" data-m="STOP" onclick="setCmd('STOP')"><strong>STOP 停止</strong><small>馬達不出力</small></button>
+        <button class="mode-btn" data-m="HOLD" onclick="setCmd('HOLD')"><strong>HOLD 定點鎖定</strong><small>鎖在目前位置</small></button>
+        <button class="mode-btn" data-m="LINE" onclick="setCmd('LINE')"><strong>LINE 前後來回</strong><small>測前後追蹤/煞車</small></button>
+        <button class="mode-btn" data-m="STRAFE" onclick="setCmd('STRAFE')"><strong>STRAFE 左右來回</strong><small>測平移追蹤/煞車</small></button>
+        <button class="mode-btn" data-m="CURVE" onclick="setCmd('CURVE')"><strong>CURVE 曲線來回</strong><small>測貝茲曲線追蹤</small></button>
+        <button class="mode-btn" data-m="TURN90" onclick="setCmd('TURN90')"><strong>TURN90 轉 90°</strong><small>測航向 kP/煞車</small></button>
+        <button class="mode-btn" data-m="RETURN" onclick="setCmd('RETURN')"><strong>RETURN 回原點</strong><small>回到 (0, 0, 0°)</small></button>
+      </div>
+
+      <div class="telem-grid">
+        <div class="telem-box"><div class="k">X (in)</div><div class="v" id="tX">0.00</div></div>
+        <div class="telem-box"><div class="k">Y (in)</div><div class="v" id="tY">0.00</div></div>
+        <div class="telem-box"><div class="k">Heading (°)</div><div class="v" id="tH">0.0</div></div>
+        <div class="telem-box"><div class="k">ΔX 偏移 (in)</div><div class="v" id="tErrX" style="color:var(--amber)">+0.00</div></div>
+        <div class="telem-box"><div class="k">ΔY 偏移 (in)</div><div class="v" id="tErrY" style="color:var(--amber)">+0.00</div></div>
+        <div class="telem-box"><div class="k">距離偏移 (in)</div><div class="v" id="tErrD" style="color:var(--amber)">0.00</div></div>
+        <div class="telem-box"><div class="k">航向偏移 (°)</div><div class="v" id="tErrH" style="color:var(--amber)">+0.0</div></div>
+        <div class="telem-box"><div class="k">Vx (in/s)</div><div class="v" id="tVx">0.0</div></div>
+        <div class="telem-box"><div class="k">Vy (in/s)</div><div class="v" id="tVy">0.0</div></div>
+        <div class="telem-box"><div class="k">ω (rad/s)</div><div class="v" id="tW">0.00</div></div>
+        <div class="telem-box"><div class="k">參數同步次數</div><div class="v" id="tSync">0</div></div>
+      </div>
+    </div>
+
+    <!-- 2. 即時參數調整 -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><h2><span class="step-num">2</span>平移回饋與前饋</h2></div>
+        <div class="param-list" id="groupTranslational"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2><span class="step-num">3</span>航向控制與旋轉煞車</h2></div>
+        <div class="param-list" id="groupHeading"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2><span class="step-num">4</span>平移煞車預測係數</h2></div>
+        <div class="param-list" id="groupBraking"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2><span class="step-num">5</span>底盤物理極限 (in/s, in/s²)</h2></div>
+        <div class="param-list" id="groupLimits"></div>
+      </div>
+    </div>
+
+    <!-- 3. 匯出程式碼 -->
+    <div class="card">
+      <div class="card-head">
+        <h2>匯出至 pedro/Constants.java</h2>
+        <button class="green sm" onclick="FTCClipboard.copy(document.getElementById('javaCode').textContent, '已複製 ForesightConfig 程式碼！')">📋 複製程式碼</button>
+      </div>
+      <div id="javaCode" class="code-box"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const PARAMS = [
+  // groupTranslational
+  { key: "forwardTranslationalKP", group: "groupTranslational", label: "前後位置 kP", min: 0, max: 1.0, step: 0.005, val: 0.1 },
+  { key: "strafeTranslationalKP",  group: "groupTranslational", label: "左右位置 kP", min: 0, max: 1.0, step: 0.005, val: 0.1 },
+  { key: "coastKV",                group: "groupTranslational", label: "巡航前饋 coast kV", min: 0, max: 0.1, step: 0.001, val: 0.01 },
+  { key: "brakeKV",                group: "groupTranslational", label: "煞車前饋 brake kV", min: 0, max: 0.1, step: 0.001, val: 0.01 },
+  // groupHeading
+  { key: "headingKP",              group: "groupHeading", label: "航向比例 heading kP", min: 0, max: 5.0, step: 0.02, val: 0.3 },
+  { key: "headingBrakeLinear",     group: "groupHeading", label: "旋轉煞車線性係數", min: 0, max: 1.0, step: 0.005, val: 0.1 },
+  { key: "headingBrakeQuadratic",  group: "groupHeading", label: "旋轉煞車二次係數", min: 0, max: 0.2, step: 0.001, val: 0.0 },
+  // groupBraking
+  { key: "forwardBrakeLinear",     group: "groupBraking", label: "前後煞車線性係數", min: 0, max: 1.0, step: 0.005, val: 0.1 },
+  { key: "strafeBrakeLinear",      group: "groupBraking", label: "左右煞車線性係數", min: 0, max: 1.0, step: 0.005, val: 0.1 },
+  { key: "forwardBrakeQuadratic",  group: "groupBraking", label: "前後煞車二次係數", min: 0, max: 0.05, step: 0.0005, val: 0.001 },
+  { key: "strafeBrakeQuadratic",   group: "groupBraking", label: "左右煞車二次係數", min: 0, max: 0.05, step: 0.0005, val: 0.001 },
+  // groupLimits
+  { key: "maxForwardVelocity",     group: "groupLimits", label: "最大前進速度 (in/s)", min: 10, max: 120, step: 1, val: 60.0 },
+  { key: "maxStrafeVelocity",      group: "groupLimits", label: "最大平移速度 (in/s)", min: 10, max: 120, step: 1, val: 60.0 },
+  { key: "naturalForwardDecel",    group: "groupLimits", label: "前後自然減速度 (in/s²)", min: 10, max: 150, step: 1, val: 60.0 },
+  { key: "naturalStrafeDecel",     group: "groupLimits", label: "左右自然減速度 (in/s²)", min: 10, max: 150, step: 1, val: 60.0 }
+];
+
+const state = Object.fromEntries(PARAMS.map(p => [p.key, p.val]));
+let ws = null, connected = false, simMode = false, simSync = 0;
+let configurablesMap = {};
+
+function buildParamUI() {
+  for (const p of PARAMS) {
+    const container = document.getElementById(p.group);
+    const row = document.createElement("div");
+    row.className = "param-row";
+    row.innerHTML = `
+      <div class="param-label"><strong>${p.key}</strong><small>${p.label}</small></div>
+      <input type="range" id="r_${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.val}" />
+      <input type="number" id="n_${p.key}" step="${p.step}" value="${p.val}" />
+    `;
+    container.appendChild(row);
+    const r = row.querySelector(`#r_${p.key}`);
+    const n = row.querySelector(`#n_${p.key}`);
+    r.addEventListener("input", () => { n.value = r.value; onParamChange(p.key, parseFloat(r.value)); });
+    n.addEventListener("change", () => {
+      const v = parseFloat(n.value);
+      if (isFinite(v)) { r.value = Math.max(p.min, Math.min(p.max, v)); onParamChange(p.key, v); }
+    });
+  }
+}
+
+function setConnBadge(text, cls) {
+  const el = document.getElementById("connBadge");
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function toggleConnect() {
+  if (simMode) stopSimulation();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) { ws.close(); return; }
+  const url = `ws://${document.getElementById("hostIp").value.trim()}:${document.getElementById("wsPort").value.trim()}/`;
+  setConnBadge("連線中...", "warn");
+  ws = new WebSocket(url);
+  ws.onopen = () => { connected = true; setConnBadge("已連線 Panels", "ok"); document.getElementById("btnConnect").textContent = "中斷連線"; };
+  ws.onclose = () => { connected = false; setConnBadge("已斷線", "err"); document.getElementById("btnConnect").textContent = "連線 Panels"; };
+  ws.onmessage = (ev) => { try { handlePanelsMessage(JSON.parse(ev.data)); } catch {} };
+}
+
+function sendWs(obj) {
+  if (simMode) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(obj));
+}
+
+function findClass(regex) {
+  return Object.keys(configurablesMap).find(c => regex.test(c));
+}
+
+function onParamChange(key, val) {
+  state[key] = val;
+  renderCode();
+  if (simMode) {
+    simSync++;
+    document.getElementById("tSync").textContent = simSync;
+    return;
+  }
+  const cls = findClass(/ForesightLiveConfig/i);
+  if (!cls || !configurablesMap[cls][key]) return;
+  sendWs({
+    pluginID: "com.bylazar.configurables",
+    messageID: "updatedConfigurable",
+    data: [{ id: configurablesMap[cls][key].id, newValueString: String(val) }]
+  });
+}
+
+function pushAllParams() {
+  if (simMode) { FTCToast.show("模擬模式已同步全部參數", "ok"); return; }
+  const cls = findClass(/ForesightLiveConfig/i);
+  if (!cls) { FTCToast.show("尚未收到 ForesightLiveConfig，請確認已連線 Panels", "warn"); return; }
+  const batch = [];
+  for (const p of PARAMS) {
+    if (configurablesMap[cls][p.key]) {
+      batch.push({ id: configurablesMap[cls][p.key].id, newValueString: String(state[p.key]) });
+    }
+  }
+  if (batch.length) {
+    sendWs({ pluginID: "com.bylazar.configurables", messageID: "updatedConfigurable", data: batch });
+    FTCToast.show(`已同步 ${batch.length} 個 Foresight 參數到機器`, "ok");
+  }
+}
+
+function pushTestDist() {
+  const dist = parseFloat(document.getElementById("testDist").value) || 36;
+  const cls = findClass(/ForesightLiveTuner/i);
+  if (cls && configurablesMap[cls].testDistanceIn) {
+    sendWs({
+      pluginID: "com.bylazar.configurables",
+      messageID: "updatedConfigurable",
+      data: [{ id: configurablesMap[cls].testDistanceIn.id, newValueString: String(dist) }]
+    });
+  }
+}
+
+function startOpMode() {
+  if (simMode) { document.getElementById("opModeBadge").textContent = "OpMode: Test_8_Foresight_LiveTuner (RUNNING)"; return; }
+  if (!connected) { FTCToast.show("請先連線 Panels", "warn"); return; }
+  sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "initOpMode", data: "Test_8_Foresight_LiveTuner" });
+  setTimeout(() => sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "startActiveOpMode", data: "" }), 900);
+}
+
+function setCmd(m) {
+  document.querySelectorAll("#modeGrid .mode-btn").forEach(b => b.classList.toggle("active", b.dataset.m === m));
+  if (simMode) return;
+  const cls = findClass(/ForesightLiveTuner/i);
+  if (!cls || !configurablesMap[cls].remoteCommand) { FTCToast.show("請先連線並啟動 Test_8_Foresight_LiveTuner", "warn"); return; }
+  pushTestDist();
+  sendWs({
+    pluginID: "com.bylazar.configurables",
+    messageID: "updatedConfigurable",
+    data: [{ id: configurablesMap[cls].remoteCommand.id, newValueString: m }]
+  });
+}
+
+function emergencyStop() {
+  setCmd("STOP");
+  if (connected) sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "stopActiveOpMode", data: "" });
+  FTCToast.show("已緊急停止底盤", "warn");
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") emergencyStop(); });
+
+function handlePanelsMessage(m) {
+  if (!m || !m.pluginID) return;
+  if (m.pluginID === "com.bylazar.configurables" && (m.messageID === "initialConfigurables" || m.messageID === "configurables")) {
+    configurablesMap = {};
+    for (const [cls, items] of Object.entries(m.data || {})) {
+      if (!Array.isArray(items)) continue;
+      configurablesMap[cls] = {};
+      for (const it of items) configurablesMap[cls][it.fieldName] = { id: it.id, value: it.value };
+    }
+    const fCls = findClass(/ForesightLiveConfig/i);
+    if (fCls) {
+      for (const p of PARAMS) {
+        const it = configurablesMap[fCls][p.key];
+        if (it && isFinite(parseFloat(it.value))) {
+          const v = parseFloat(it.value);
+          state[p.key] = v;
+          document.getElementById(`n_${p.key}`).value = v;
+          document.getElementById(`r_${p.key}`).value = Math.max(p.min, Math.min(p.max, v));
+        }
+      }
+      renderCode();
+    }
+  } else if (m.pluginID === "com.bylazar.opmodecontrol" && m.messageID === "activeOpMode") {
+    const name = m.data?.opMode?.name || "None", st = m.data?.status || "--";
+    document.getElementById("opModeBadge").textContent = `OpMode: ${name} (${st})`;
+  } else if (m.pluginID === "com.bylazar.battery") {
+    const v = typeof m.data === "number" ? m.data : (m.data?.voltage ?? m.data?.value);
+    if (typeof v === "number" && isFinite(v)) document.getElementById("voltBadge").textContent = `電壓: ${v.toFixed(2)} V`;
+  } else if (m.pluginID === "com.bylazar.telemetry") {
+    const map = {};
+    for (const line of (Array.isArray(m.data) ? m.data : (m.data?.lines || []))) {
+      const s = String(line), idx = s.indexOf(":");
+      if (idx > 0) map[s.slice(0, idx).trim()] = s.slice(idx + 1).trim();
+    }
+    if (map.x !== undefined) {
+      document.getElementById("tX").textContent = map.x;
+      document.getElementById("tY").textContent = map.y ?? "0.00";
+      document.getElementById("tH").textContent = map.headingDeg ?? "0.0";
+      document.getElementById("tErrX").textContent = map.errX ?? "+0.00";
+      document.getElementById("tErrY").textContent = map.errY ?? "+0.00";
+      document.getElementById("tErrD").textContent = map.errDist ?? "0.00";
+      document.getElementById("tErrH").textContent = map.errHeadingDeg ?? "+0.0";
+      document.getElementById("tVx").textContent = map.vx ?? "0.0";
+      document.getElementById("tVy").textContent = map.vy ?? "0.0";
+      document.getElementById("tW").textContent = map.omega ?? "0.00";
+      document.getElementById("tSync").textContent = map.syncCount ?? "0";
+    }
+  }
+}
+
+function renderCode() {
+  const s = state;
+  document.getElementById("javaCode").textContent =
+`    public static ForesightConfig foresightConfig = new ForesightConfig(c -> {
+        c.forwardTranslational.set(Controller.proportional(${s.forwardTranslationalKP}));
+        c.strafeTranslational.set(Controller.proportional(${s.strafeTranslationalKP}));
+
+        c.coast.set(Controller.proportionalFeedforward(${s.coastKV}));
+        c.brake.set(Controller.proportionalFeedforward(${s.brakeKV}));
+
+        c.headingFeedback.set(Controller.proportional(${s.headingKP}));
+        c.headingBrakeCoefficients.set(Vector2D.cartesian(${s.headingBrakeLinear}, ${s.headingBrakeQuadratic}));
+
+        c.linearBrakeCoefficients.set(Matrix.diag(${s.forwardBrakeLinear}, ${s.strafeBrakeLinear}));
+        c.quadraticBrakeCoefficients.set(Matrix.diag(${s.forwardBrakeQuadratic}, ${s.strafeBrakeQuadratic}));
+
+        c.maxAchievableForwardVelocity.set(${s.maxForwardVelocity});   // in/s
+        c.maxAchievableStrafeVelocity.set(${s.maxStrafeVelocity});    // in/s
+        c.naturalForwardDeceleration.set(${s.naturalForwardDecel});     // in/s²
+        c.naturalStrafeDeceleration.set(${s.naturalStrafeDecel});
+    });`;
+}
+
+function toggleSimulation() {
+  if (simMode) { stopSimulation(); return; }
+  if (ws) ws.close();
+  simMode = true;
+  setConnBadge("離線模擬模式", "warn");
+  document.getElementById("btnSim").textContent = "退出模擬";
+  document.getElementById("voltBadge").textContent = "電壓: 12.80 V (模擬)";
+}
+function stopSimulation() {
+  simMode = false; setConnBadge("未連線", "");
+  document.getElementById("btnSim").textContent = "離線模擬";
+}
+
+buildParamUI();
+renderCode();
+</script>
+</body>
+</html>

@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TEAM 19153 — FTC Web Driver Station</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root {
+    --dragon-dark: #284459;
+    --dragon-mid: #4a7490;
+    --dragon-light: #7fb2d1;
+    --dragon-ice: #b7dcf2;
+    --sticker-red: #dc2626;
+    --sticker-red-glow: rgba(220, 38, 38, 0.35);
+    --tongue-pink: #f8b6d8;
+    --tongue-pink-strong: #f472b6;
+    --tool-accent: #7fb2d1;
+    --tool-accent-rgb: 127, 178, 209;
+  }
+
+  /* ==================== COCKPIT HEADER ==================== */
+  header.tool-header {
+    background: linear-gradient(90deg, rgba(16, 26, 36, 0.92) 0%, rgba(22, 37, 50, 0.86) 55%, rgba(16, 26, 36, 0.92) 100%);
+    border-bottom: 1.5px solid rgba(127, 178, 209, 0.25);
+  }
+  html[data-theme="light"] header.tool-header {
+    background: linear-gradient(90deg, rgba(244, 249, 253, 0.95) 0%, rgba(255, 255, 255, 0.95) 100%);
+    border-bottom: 1.5px solid rgba(74, 116, 144, 0.2);
+  }
+
+  .brand-title-wrap { display: flex; flex-direction: column; gap: 1px; }
+  .brand-eyebrow {
+    font-size: 10px; font-weight: 800; letter-spacing: 0.12em;
+    color: var(--tongue-pink); text-transform: uppercase;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  html[data-theme="light"] .brand-eyebrow { color: #db2777; }
+  .brand-title-wrap h1 {
+    margin: 0; font-size: 16px; font-weight: 800; letter-spacing: -0.02em;
+    background: linear-gradient(90deg, var(--text) 20%, var(--dragon-light) 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  html[data-theme="light"] .brand-title-wrap h1 {
+    background: linear-gradient(90deg, #0f172a 20%, #284459 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+
+  .batt-chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 28px; padding: 0 10px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 700;
+  }
+  .batt-mini {
+    width: 24px; height: 11px; border-radius: 3px; padding: 1.5px;
+    border: 1.5px solid currentColor; position: relative; display: flex; align-items: center;
+  }
+  .batt-mini::after {
+    content: ""; position: absolute; right: -3.5px; top: 2px; bottom: 2px; width: 2px;
+    background: currentColor; border-radius: 0 1px 1px 0;
+  }
+  .batt-mini-fill { height: 100%; width: 75%; background: currentColor; border-radius: 1px; transition: width 0.25s; }
+
+  .estop-pill {
+    background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%) !important;
+    border: 1.5px solid #fecaca !important;
+    color: #ffffff !important; font-weight: 800 !important;
+    box-shadow: 0 4px 16px -3px var(--sticker-red-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+  .estop-pill:hover { filter: brightness(1.06); }
+
+  /* ==================== MAIN COCKPIT GRID ==================== */
+  .ds-grid {
+    display: grid; grid-template-columns: 410px 1fr; gap: 18px;
+    width: 100%; max-width: 1380px; margin: 0 auto; padding: 18px 24px 48px;
+  }
+  @media (max-width: 1060px) { .ds-grid { grid-template-columns: 1fr; } }
+
+  /* ==================== DRAGON HERO MISSION CARD ==================== */
+  .dragon-hero {
+    position: relative; overflow: hidden;
+    border-radius: 18px; padding: 18px;
+    background:
+      radial-gradient(120% 90% at 100% 0%, rgba(248, 182, 216, 0.14) 0%, transparent 55%),
+      radial-gradient(100% 100% at 0% 100%, rgba(74, 116, 144, 0.34) 0%, transparent 65%),
+      linear-gradient(155deg, rgba(22, 36, 49, 0.92) 0%, rgba(12, 18, 26, 0.96) 100%);
+    border: 1.5px solid rgba(127, 178, 209, 0.32);
+    box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    transition: border-color 0.25s, box-shadow 0.25s;
+  }
+  html[data-theme="light"] .dragon-hero {
+    background:
+      radial-gradient(110% 90% at 100% 0%, rgba(248, 182, 216, 0.28) 0%, transparent 55%),
+      radial-gradient(100% 100% at 0% 100%, rgba(127, 178, 209, 0.22) 0%, transparent 65%),
+      linear-gradient(155deg, #ffffff 0%, #f0f6fb 100%);
+    border-color: rgba(74, 116, 144, 0.28);
+    box-shadow: 0 14px 32px -14px rgba(40, 68, 89, 0.22), inset 0 1px 0 #ffffff;
+  }
+  .dragon-hero.state-init {
+    border-color: rgba(245, 158, 11, 0.65);
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25), 0 16px 36px -14px rgba(245, 158, 11, 0.35);
+  }
+  .dragon-hero.state-running {
+    border-color: rgba(34, 197, 94, 0.7);
+    box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.28), 0 16px 36px -12px rgba(34, 197, 94, 0.35);
+  }
+
+  .hero-top { display: flex; align-items: center; gap: 15px; }
+
+  .hero-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .team-pill {
+    display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+    padding: 2px 9px; border-radius: 999px;
+    background: rgba(74, 116, 144, 0.28); border: 1px solid rgba(127, 178, 209, 0.4);
+    color: var(--dragon-ice); font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  html[data-theme="light"] .team-pill {
+    background: rgba(74, 116, 144, 0.12); color: var(--dragon-dark); border-color: rgba(74, 116, 144, 0.32);
+  }
+  .active-op-title {
+    font-size: 18px; font-weight: 800; letter-spacing: -0.02em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .timer-strip {
+    margin-top: 14px; padding: 11px 14px; border-radius: 12px;
+    background: rgba(9, 13, 19, 0.58); border: 1px solid rgba(127, 178, 209, 0.2);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  html[data-theme="light"] .timer-strip {
+    background: rgba(241, 246, 251, 0.9); border-color: rgba(74, 116, 144, 0.2);
+  }
+  .timer-val {
+    font-size: 32px; font-weight: 900; line-height: 1;
+    font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em; color: var(--dragon-ice);
+  }
+  html[data-theme="light"] .timer-val { color: var(--dragon-dark); }
+  .timer-progress {
+    height: 4px; border-radius: 999px; background: rgba(127, 178, 209, 0.16);
+    margin-top: 10px; overflow: hidden;
+  }
+  .timer-progress-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--dragon-light), var(--tongue-pink-strong));
+    transition: width 0.2s linear;
+  }
+
+  /* ==================== OPMODE & ARCADE DS BUTTONS ==================== */
+  .filter-pills { display: flex; gap: 6px; margin-bottom: 10px; }
+  .pill-btn {
+    height: 29px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+  }
+  .pill-btn.active {
+    background: rgba(74, 116, 144, 0.28); color: var(--dragon-ice);
+    border-color: rgba(127, 178, 209, 0.55);
+  }
+  html[data-theme="light"] .pill-btn.active {
+    background: var(--dragon-mid); color: #ffffff; border-color: var(--dragon-dark);
+  }
+
+  .ds-btn-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .ds-big-btn {
+    height: 68px; font-size: 16px; font-weight: 800; letter-spacing: 0.04em;
+    border-radius: 13px; flex-direction: column; gap: 2px;
+    border: 2px solid #0f1720 !important;
+    box-shadow: 0 4px 0 #0f1720, inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.15s;
+  }
+  .ds-big-btn:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 #0f1720;
+  }
+  .ds-big-btn small { font-size: 10.5px; font-weight: 600; opacity: 0.9; }
+  .ds-big-btn.init-btn { background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%); color: #fff; }
+  .ds-big-btn.start-btn { background: linear-gradient(180deg, #22c55e 0%, #15803d 100%); color: #fff; }
+  .ds-big-btn.stop-btn { background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%); color: #fff; }
+
+  /* ==================== DUAL GAMEPAD COCKPIT ==================== */
+  .gp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .gp-grid { grid-template-columns: 1fr; } }
+
+  .gp-card {
+    background: var(--panel); border: 1px solid rgba(127, 178, 209, 0.22);
+    border-top: 3px solid var(--gp-accent, var(--dragon-light));
+    border-radius: 16px; padding: 15px; display: flex; flex-direction: column; gap: 11px;
+    box-shadow: var(--shadow), var(--specular);
+  }
+  .gp-sticks { display: flex; align-items: center; justify-content: space-around; gap: 8px; }
+  .stick-wrap { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .stick-wrap span {
+    font-size: 11px; color: var(--muted); font-family: ui-monospace, Consolas, monospace;
+    background: var(--panel-2); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);
+  }
+  .stick-canvas {
+    background: radial-gradient(circle at center, rgba(40, 68, 89, 0.35) 0%, rgba(9, 13, 19, 0.92) 75%);
+    border: 1.5px solid rgba(127, 178, 209, 0.32); border-radius: 50%;
+    box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.55);
+  }
+  .trig-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .trig-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .trig-bar { height: 8px; background: var(--input-bg); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-top: 3px; }
+  .trig-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--dragon-light), var(--tongue-pink-strong));
+    transition: width 0.04s;
+  }
+  .btn-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+  .gbtn {
+    padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    font-family: ui-monospace, monospace; background: var(--panel-2); color: var(--muted);
+    border: 1px solid var(--border); transition: all 0.06s;
+  }
+  .gbtn.on {
+    background: var(--tongue-pink); color: #1e1b2e;
+    border-color: var(--tongue-pink-strong);
+    box-shadow: 0 0 12px rgba(248, 182, 216, 0.65);
+    transform: translateY(-1px);
+  }
+
+  /* ==================== TELEMETRY TERMINAL ==================== */
+  .telemetry-card {
+    border: 1px solid rgba(127, 178, 209, 0.24);
+    border-radius: 16px;
+  }
+  .telemetry-box {
+    min-height: 225px; max-height: 330px; overflow-y: auto;
+    background:
+      linear-gradient(180deg, rgba(40, 68, 89, 0.14) 0%, transparent 45%),
+      var(--code-bg);
+    border: 1px solid rgba(127, 178, 209, 0.2); border-radius: 12px;
+    padding: 13px 15px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 12.5px; line-height: 1.68; color: #e2e8f0;
+  }
+  html[data-theme="light"] .telemetry-box {
+    background: #f6f9fc; color: #1e293b; border-color: rgba(74, 116, 144, 0.2);
+  }
+  .tel-line { padding: 1px 0; }
+  .tel-line.loop-line {
+    color: var(--dragon-ice); font-weight: 700;
+    padding: 4px 8px; margin-bottom: 5px; border-radius: 6px;
+    background: rgba(74, 116, 144, 0.22); border-left: 3px solid var(--tongue-pink-strong);
+  }
+  html[data-theme="light"] .tel-line.loop-line {
+    color: var(--dragon-dark); background: rgba(74, 116, 144, 0.12);
+  }
+
+  /* ==================== KEYBOARD GUIDE ==================== */
+  .kbd-hint {
+    font-size: 11.5px; color: var(--muted); background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; line-height: 1.7;
+  }
+  .kbd-hint kbd {
+    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 700;
+    background: var(--input-bg); border: 1px solid rgba(127, 178, 209, 0.35); color: var(--text);
+    font-family: ui-monospace, monospace;
+  }
+  .safety-note {
+    display: flex; align-items: center; gap: 7px; margin-top: 8px;
+    font-size: 11.5px; color: var(--tongue-pink); font-weight: 600;
+  }
+  html[data-theme="light"] .safety-note { color: #be185d; }
+
+  .gp-warn-banner {
+    display: none; flex-direction: column; gap: 7px;
+    margin-bottom: 10px; padding: 10px 12px; border-radius: 10px;
+    background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45);
+    font-size: 12px; line-height: 1.5; color: #fde68a;
+  }
+  html[data-theme="light"] .gp-warn-banner { color: #92400e; background: rgba(245, 158, 11, 0.12); }
+  .gp-warn-banner.show { display: flex; }
+
+  .gp-diag-box {
+    margin-top: 8px; padding: 7px 10px; border-radius: 8px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+    color: var(--muted); line-height: 1.45; word-break: break-all;
+  }
+</style>
+</head>
+<body data-tool="ds" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-title-wrap">
+      <span class="brand-eyebrow">FTC TEAM 19153 · BACKUP COCKPIT</span>
+      <h1>Web Driver Station</h1>
+    </div>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="voltChip" class="batt-chip" style="color:var(--muted);">
+      <span class="batt-mini"><span id="battFill" class="batt-mini-fill"></span></span>
+      <span id="voltText">-- V</span>
+    </span>
+    <span id="gpRateBadge" class="badge">GP: 0 Hz</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group">
+      <input id="hostIp" value="192.168.43.1" style="width:118px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:54px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Control Hub</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSimulation()">離線模擬</button>
+    <button class="estop-pill" onclick="stopOpMode()">■ STOP (ESC)</button>
+  </div>
+</header>
+
+<main class="ds-grid">
+  <!-- LEFT COLUMN: TEAM 19153 MISSION DECK -->
+  <div class="col">
+    <section id="dragonHero" class="dragon-hero">
+      <div class="hero-top">
+        <div class="hero-meta">
+          <span class="team-pill">FTC #19153 · DRAGON DS</span>
+          <div id="heroOpName" class="active-op-title">尚未選擇 OpMode</div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span id="opStatusPill" class="badge"><span class="dot"></span>STOPPED</span>
+            <span id="heroHint" style="font-size:11.5px; color:var(--muted);">連上 Control Hub 後按 INIT</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="timer-strip">
+        <div>
+          <div style="font-size:10.5px; color:var(--muted); margin-bottom:4px; letter-spacing:0.05em;">MATCH TIMER</div>
+          <select id="timerMode" style="height:28px; font-size:12px;" onchange="resetTimerDisplay()">
+            <option value="0">正計時（練習無上限）</option>
+            <option value="30">自動 0:30（到時停）</option>
+            <option value="120">手動 2:00（到時停）</option>
+            <option value="150">全場 2:30（到時停）</option>
+          </select>
+        </div>
+        <div id="timerText" class="timer-val">00:00</div>
+      </div>
+      <div class="timer-progress"><div id="timerFill" class="timer-progress-fill"></div></div>
+    </section>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">1</span>OpMode 控制面板</h2>
+      </div>
+      <div class="filter-pills">
+        <button class="pill-btn active" data-f="ALL" onclick="setFilter('ALL')">全部</button>
+        <button class="pill-btn" data-f="TELEOP" onclick="setFilter('TELEOP')">TeleOp</button>
+        <button class="pill-btn" data-f="AUTONOMOUS" onclick="setFilter('AUTONOMOUS')">Autonomous</button>
+      </div>
+      <div class="field">
+        <label>目標 OpMode</label>
+        <select id="opModeSelect"></select>
+      </div>
+      <div class="ds-btn-row">
+        <button id="btnInit" class="ds-big-btn init-btn" onclick="initOpMode()" disabled>
+          INIT<small>初始化</small>
+        </button>
+        <button id="btnStart" class="ds-big-btn start-btn" onclick="startOpMode()" disabled>
+          ▶ START<small>開始駕駛</small>
+        </button>
+        <button id="btnStop" class="ds-big-btn stop-btn" onclick="stopOpMode()" disabled>
+          ■ STOP<small>急停 ESC</small>
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">2</span>手把綁定與鍵盤備援</h2>
+        <button class="secondary xs" onclick="rescanGamepads()">🔄 重新掃描</button>
+      </div>
+
+      <div id="gpSecureWarn" class="gp-warn-banner">
+        <div><strong>⚠️ 偵測到目前以 <code>file://</code> 開啟（非安全環境）</strong><br/>Chrome / Edge 在 <code>file://</code> 下會封鎖瀏覽器 Gamepad API，導致實體手把完全無反應。</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btnSwitchLocalhost" class="amber sm" onclick="switchToLocalServer()">⚡ 改用本機安全網址開啟 (127.0.0.1:8765)</button>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field full">
+          <label>Gamepad 1（手把按 Start + A 自動綁定）</label>
+          <select id="gp1Select" onchange="gp1Index = parseInt(this.value, 10)"></select>
+        </div>
+        <div class="field full">
+          <label>Gamepad 2（手把按 Start + B 自動綁定）</label>
+          <select id="gp2Select" onchange="gp2Index = parseInt(this.value, 10)"></select>
+        </div>
+      </div>
+
+      <div id="gpDiagBox" class="gp-diag-box">手把偵測中... 請按一下手把任意按鍵喚醒瀏覽器</div>
+
+      <label class="check-row" style="margin-top:10px;">
+        <input id="chkKbd" type="checkbox" onchange="kbdEnabled = this.checked" />
+        啟用鍵盤模擬 Gamepad 1（沒帶手把時應急使用）
+      </label>
+
+      <label class="check-row" style="margin-top:6px;">
+        <input id="chkFocusSafety" type="checkbox" checked onchange="focusSafety = this.checked" />
+        視窗失焦時自動歸零傳送（死手保護）
+      </label>
+
+      <div class="kbd-hint" style="margin-top:8px;">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 平移 &nbsp;·&nbsp;
+        <kbd>←</kbd><kbd>→</kbd> / <kbd>J</kbd><kbd>L</kbd> 旋轉<br/>
+        <kbd>Q</kbd> LT 吸球 &nbsp;·&nbsp; <kbd>E</kbd> RT 射球 &nbsp;·&nbsp; <kbd>R</kbd> LB 吐球<br/>
+        <kbd>Z</kbd> A 重設朝向 &nbsp;·&nbsp; <kbd>X</kbd> B &nbsp;·&nbsp; <kbd>C</kbd> X &nbsp;·&nbsp; <kbd>V</kbd> Y/△ 解鎖航向
+        <div class="safety-note">● 若使用 Logitech F310，請確認背面開關切在 <code>X</code>（XInput）模式</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT COLUMN: GAMEPAD MONITORS & TELEMETRY -->
+  <div class="col">
+    <div class="gp-grid">
+      <div class="gp-card" style="--gp-accent: var(--dragon-light);">
+        <div class="card-head" style="margin-bottom:0;">
+          <h2>Gamepad 1 · 主駕駛</h2>
+          <span id="gp1Badge" class="badge">未連接</span>
+        </div>
+        <div class="gp-sticks">
+          <div class="stick-wrap">
+            <canvas id="gp1L" class="stick-canvas" width="102" height="102"></canvas>
+            <span id="gp1LTxt">L 0.00, 0.00</span>
+          </div>
+          <div class="stick-wrap">
+            <canvas id="gp1R" class="stick-canvas" width="102" height="102"></canvas>
+            <span id="gp1RTxt">R 0.00, 0.00</span>
+          </div>
+        </div>
+        <div class="trig-row">
+          <div>
+            <div class="trig-label"><span>LT</span><span id="gp1L2">0.00</span></div>
+            <div class="trig-bar"><div id="gp1L2Bar" class="trig-fill"></div></div>
+          </div>
+          <div>
+            <div class="trig-label"><span>RT</span><span id="gp1R2">0.00</span></div>
+            <div class="trig-bar"><div id="gp1R2Bar" class="trig-fill"></div></div>
+          </div>
+        </div>
+        <div id="gp1Btns" class="btn-pills"></div>
+      </div>
+
+      <div class="gp-card" style="--gp-accent: var(--tongue-pink-strong);">
+        <div class="card-head" style="margin-bottom:0;">
+          <h2>Gamepad 2 · 副駕駛</h2>
+          <span id="gp2Badge" class="badge">未連接</span>
+        </div>
+        <div class="gp-sticks">
+          <div class="stick-wrap">
+            <canvas id="gp2L" class="stick-canvas" width="102" height="102"></canvas>
+            <span id="gp2LTxt">L 0.00, 0.00</span>
+          </div>
+          <div class="stick-wrap">
+            <canvas id="gp2R" class="stick-canvas" width="102" height="102"></canvas>
+            <span id="gp2RTxt">R 0.00, 0.00</span>
+          </div>
+        </div>
+        <div class="trig-row">
+          <div>
+            <div class="trig-label"><span>LT</span><span id="gp2L2">0.00</span></div>
+            <div class="trig-bar"><div id="gp2L2Bar" class="trig-fill"></div></div>
+          </div>
+          <div>
+            <div class="trig-label"><span>RT</span><span id="gp2R2">0.00</span></div>
+            <div class="trig-bar"><div id="gp2R2Bar" class="trig-fill"></div></div>
+          </div>
+        </div>
+        <div id="gp2Btns" class="btn-pills"></div>
+      </div>
+    </div>
+
+    <div class="card telemetry-card">
+      <div class="card-head">
+        <h2>Driver Station 即時遙測終端（Telemetry）</h2>
+        <div class="conn-bar">
+          <span id="telHzBadge" class="badge">0 Hz</span>
+          <button class="secondary xs" onclick="renderTelemetryLines(['（已清除遙測畫面）'])">清除</button>
+        </div>
+      </div>
+      <div id="telemetryBox" class="telemetry-box">
+        <div class="tel-line">等待連線至 Control Hub（ws://192.168.43.1:8002/）...</div>
+        <div class="tel-line" style="color:var(--muted);">1. 筆電連上 Control Hub Wi-Fi，插上 USB/藍牙手把（Xbox / PS4 / PS5 / Logitech）</div>
+        <div class="tel-line" style="color:var(--muted);">2. 點「連線 Control Hub」→ 選擇 OpMode → INIT → START 即可操作</div>
+        <div class="tel-line" style="color:var(--muted);">3. 可直接點右上「離線模擬」預覽完整畫面與操作手感</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const BTN_DEFS = [
+  ["cross", "A/✕"], ["circle", "B/○"], ["square", "X/□"], ["triangle", "Y/△"],
+  ["l1", "LB"], ["r1", "RB"], ["dpad_up", "↑"], ["dpad_down", "↓"],
+  ["dpad_left", "←"], ["dpad_right", "→"], ["options", "START"], ["share", "BACK"]
+];
+
+let ws = null, connected = false, simMode = false, simTimer = null;
+let allOpModes = [];
+let flavorFilter = "ALL";
+let activeStatus = "STOPPED";
+let activeOpName = "None";
+let runStartMs = null;
+
+let gp1Index = -1, gp2Index = -1;
+let kbdEnabled = false;
+let focusSafety = true;
+const keysDown = new Set();
+let windowFocused = true;
+let gpSendCount = 0, lastRateTs = performance.now();
+let telTimestamps = [];
+let lastPadSig = "";
+
+function emptyGamepad() {
+  return {
+    l1: false, l2: 0.0, r1: false, r2: 0.0,
+    leftStick: { x: 0.0, y: 0.0, value: false },
+    rightStick: { x: 0.0, y: 0.0, value: false },
+    cross: false, circle: false, square: false, triangle: false,
+    dpad_up: false, dpad_left: false, dpad_right: false, dpad_down: false,
+    touchpad: false, options: false, share: false, ps: false
+  };
+}
+
+function initBtnPills() {
+  ["gp1Btns", "gp2Btns"].forEach(id => {
+    document.getElementById(id).innerHTML = BTN_DEFS.map(([k, lbl]) =>
+      `<span class="gbtn" data-k="${k}">${lbl}</span>`
+    ).join("");
+  });
+}
+
+function setConnBadge(text, cls) {
+  const el = document.getElementById("connBadge");
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function updateBatteryUi(v) {
+  const chip = document.getElementById("voltChip");
+  const txt = document.getElementById("voltText");
+  const fill = document.getElementById("battFill");
+  txt.textContent = `${v.toFixed(2)} V`;
+  const pct = Math.max(5, Math.min(100, ((v - 10.5) / 2.8) * 100));
+  fill.style.width = `${pct}%`;
+  chip.style.color = v >= 12.2 ? "#4ade80" : (v >= 11.5 ? "#fbbf24" : "#f87171");
+}
+
+function updateStatusUi(name, status) {
+  activeOpName = name || "None";
+  activeStatus = status || "STOPPED";
+  document.getElementById("heroOpName").textContent = activeOpName === "None" ? "待機中（未執行 OpMode）" : activeOpName;
+  const pill = document.getElementById("opStatusPill");
+  const cls = activeStatus === "RUNNING" ? "ok" : (activeStatus === "INIT" ? "warn" : "");
+  pill.className = "badge " + cls;
+  pill.innerHTML = `<span class="dot"></span>${activeStatus}`;
+
+  const hero = document.getElementById("dragonHero");
+  hero.classList.toggle("state-init", activeStatus === "INIT");
+  hero.classList.toggle("state-running", activeStatus === "RUNNING");
+
+  const hint = document.getElementById("heroHint");
+  hint.textContent = activeStatus === "RUNNING"
+    ? "運轉中 · 隨時可按 ESC 急停"
+    : (activeStatus === "INIT" ? "初始化完成 · 按 START 開始" : "選擇 OpMode 後按 INIT");
+  syncButtonsEnabled();
+}
+
+function syncButtonsEnabled() {
+  const ok = connected || simMode;
+  document.getElementById("btnInit").disabled = !ok || activeStatus === "RUNNING";
+  document.getElementById("btnStart").disabled = !ok || activeStatus !== "INIT";
+  document.getElementById("btnStop").disabled = !ok;
+}
+
+function renderTelemetryLines(lines) {
+  const box = document.getElementById("telemetryBox");
+  if (!lines || !lines.length) {
+    box.innerHTML = `<div class="tel-line" style="color:var(--muted);">（無遙測資料）</div>`;
+    return;
+  }
+  box.innerHTML = "";
+  for (const raw of lines) {
+    const s = String(raw);
+    const div = document.createElement("div");
+    div.className = /^Loop:/i.test(s.trim()) ? "tel-line loop-line" : "tel-line";
+    div.textContent = s;
+    box.appendChild(div);
+  }
+}
+
+function toggleConnect() {
+  if (simMode) stopSimulation();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    ws.close(); return;
+  }
+  const url = `ws://${document.getElementById("hostIp").value.trim()}:${document.getElementById("wsPort").value.trim()}/`;
+  setConnBadge("連線中...", "warn");
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    connected = true;
+    setConnBadge("已連線 Control Hub", "ok");
+    document.getElementById("btnConnect").textContent = "中斷連線";
+    syncButtonsEnabled();
+    FTCToast.show("已連線至 Control Hub Panels！", "ok");
+  };
+  ws.onclose = () => {
+    connected = false;
+    updateStatusUi("None", "STOPPED");
+    setConnBadge("已斷線", "err");
+    document.getElementById("btnConnect").textContent = "連線 Control Hub";
+  };
+  ws.onerror = () => FTCToast.show("無法連線，請確認已連上 Control Hub Wi-Fi", "err");
+  ws.onmessage = (ev) => { try { handlePanelsMessage(JSON.parse(ev.data)); } catch {} };
+}
+
+function sendWs(obj) {
+  if (simMode) { handleSimSend(obj); return; }
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(obj));
+}
+
+function initOpMode() {
+  const name = document.getElementById("opModeSelect").value;
+  if (!name) { FTCToast.show("請先選擇 OpMode", "warn"); return; }
+  sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "initOpMode", data: name });
+  FTCToast.show(`INIT: ${name}`, "ok");
+}
+
+function startOpMode() {
+  sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "startActiveOpMode", data: "" });
+  runStartMs = performance.now();
+  FTCToast.show("START OpMode", "ok");
+}
+
+function stopOpMode() {
+  sendWs({ pluginID: "com.bylazar.gamepad", messageID: "gamepad0", data: emptyGamepad() });
+  sendWs({ pluginID: "com.bylazar.gamepad", messageID: "gamepad1", data: emptyGamepad() });
+  sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "stopActiveOpMode", data: "" });
+  runStartMs = null;
+  document.getElementById("timerFill").style.width = "0%";
+  FTCToast.show("STOP！已停止 OpMode 並歸零手把", "warn");
+}
+
+function setFilter(f) {
+  flavorFilter = f;
+  document.querySelectorAll(".filter-pills .pill-btn").forEach(b => b.classList.toggle("active", b.dataset.f === f));
+  renderOpModeSelect();
+}
+
+function renderOpModeSelect() {
+  const sel = document.getElementById("opModeSelect");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const filtered = allOpModes.filter(o => flavorFilter === "ALL" || o.flavour === flavorFilter);
+  filtered.sort((a, b) => a.name.localeCompare(b.name));
+  for (const o of filtered) {
+    const opt = document.createElement("option");
+    opt.value = o.name;
+    opt.textContent = `[${o.flavour === "AUTONOMOUS" ? "Auto" : "TeleOp"}] ${o.name}`;
+    sel.appendChild(opt);
+  }
+  if (prev && filtered.some(o => o.name === prev)) sel.value = prev;
+  else {
+    const pref = filtered.find(o => /^TeleOp$/i.test(o.name)) || filtered[0];
+    if (pref) sel.value = pref.name;
+  }
+}
+
+function handlePanelsMessage(m) {
+  if (!m || !m.pluginID) return;
+  if (m.pluginID === "com.bylazar.opmodecontrol") {
+    if (m.messageID === "opModesList") {
+      const raw = Array.isArray(m.data) ? m.data : (m.data?.opModes || m.data?.list || []);
+      allOpModes = raw
+        .map(it => typeof it === "string" ? { name: it, flavour: "TELEOP" } : { name: it?.name, flavour: String(it?.flavour || "TELEOP").toUpperCase() })
+        .filter(o => o.name && !o.name.startsWith("$Stop"));
+      renderOpModeSelect();
+    } else if (m.messageID === "activeOpMode") {
+      const name = m.data?.opMode?.name || "None";
+      const st = String(m.data?.status || "STOPPED").toUpperCase();
+      if (st === "RUNNING" && runStartMs === null) runStartMs = performance.now();
+      if (st !== "RUNNING") runStartMs = null;
+      updateStatusUi(name, st);
+    }
+  } else if (m.pluginID === "com.bylazar.battery") {
+    const v = typeof m.data === "number" ? m.data : (m.data?.voltage ?? m.data?.value);
+    if (typeof v === "number" && isFinite(v)) updateBatteryUi(v);
+  } else if (m.pluginID === "com.bylazar.telemetry") {
+    const lines = Array.isArray(m.data) ? m.data : (m.data?.lines || []);
+    renderTelemetryLines(lines);
+    const now = performance.now();
+    telTimestamps.push(now);
+    while (telTimestamps.length && now - telTimestamps[0] > 1000) telTimestamps.shift();
+    document.getElementById("telHzBadge").textContent = `${telTimestamps.length} Hz`;
+  }
+}
+
+// ==================== GAMEPAD + KEYBOARD ENGINE ====================
+function getRawGamepads() {
+  if (!navigator.getGamepads) return [];
+  try {
+    return Array.from(navigator.getGamepads()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function checkSecureGamepadContext() {
+  const warnEl = document.getElementById("gpSecureWarn");
+  if (!warnEl) return;
+  const insecure = (!window.isSecureContext) || location.protocol === "file:";
+  warnEl.classList.toggle("show", insecure);
+}
+
+async function switchToLocalServer() {
+  const btn = document.getElementById("btnSwitchLocalhost");
+  const targetUrl = "http://127.0.0.1:8765/driver-station/index.html";
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ 偵測本機服務..."; }
+  const ping = async () => {
+    try {
+      const r = await fetch("http://127.0.0.1:8765/api/health", { cache: "no-store" });
+      return r.ok;
+    } catch { return false; }
+  };
+  if (await ping()) {
+    location.href = targetUrl;
+    return;
+  }
+  // 透過 ftc-codesync:// 喚起本機服務，最多等待 10 秒後自動跳轉
+  try { window.location.href = "ftc-codesync://start"; } catch {}
+  if (btn) btn.textContent = "⏳ 啟動本機服務中...";
+  for (let i = 0; i < 20; i++) {
+    await new Promise(r => setTimeout(r, 500));
+    if (await ping()) {
+      location.href = targetUrl;
+      return;
+    }
+  }
+  if (btn) { btn.disabled = false; btn.textContent = "⚡ 改用本機安全網址開啟 (127.0.0.1:8765)"; }
+  FTCToast.show("尚未偵測到 127.0.0.1:8765，請先雙擊 code-sync\\啟動程式碼自動更新.bat", "warn");
+}
+
+function rescanGamepads() {
+  refreshGamepadDropdowns();
+  const pads = getRawGamepads();
+  if (pads.length > 0) {
+    FTCToast.show(`已偵測到 ${pads.length} 支手把：${pads[0].id.slice(0, 36)}`, "ok");
+  } else if (!window.isSecureContext || location.protocol === "file:") {
+    FTCToast.show("file:// 模式下瀏覽器會封鎖手把，請點「改用本機安全網址開啟」", "warn");
+  } else {
+    FTCToast.show("尚未偵測到手把：請先按一下手把任意按鍵（Chrome 需按鍵喚醒）", "warn");
+  }
+}
+
+function refreshGamepadDropdowns() {
+  const pads = getRawGamepads();
+  if (gp1Index === -1 && pads.length > 0) gp1Index = pads[0].index;
+  if (gp2Index === -1 && pads.length > 1) gp2Index = pads[1].index;
+
+  const fill = (selId, curIdx) => {
+    const sel = document.getElementById(selId);
+    sel.innerHTML = `<option value="-1">（未指派）</option>` +
+      pads.map(p => `<option value="${p.index}">#${p.index} ${p.id.slice(0, 34)}</option>`).join("");
+    sel.value = pads.some(p => p.index === curIdx) ? String(curIdx) : "-1";
+  };
+  fill("gp1Select", gp1Index);
+  fill("gp2Select", gp2Index);
+  lastPadSig = pads.map(p => `${p.index}:${p.id}`).join("|");
+}
+window.addEventListener("gamepadconnected", (e) => {
+  refreshGamepadDropdowns();
+  FTCToast.show(`已偵測到手把 #${e.gamepad.index}`, "ok");
+});
+window.addEventListener("gamepaddisconnected", () => refreshGamepadDropdowns());
+
+function readPhysicalGamepad(idx) {
+  if (idx < 0) return null;
+  const gp = getRawGamepads().find(p => p.index === idx);
+  if (!gp) return null;
+  const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
+  const bv = (i) => (gp.buttons[i] ? Number(gp.buttons[i].value || 0) : 0);
+  const ax = (i) => (gp.axes[i] !== undefined ? Number(gp.axes[i]) : 0);
+  const dz = (v) => Math.abs(v) < 0.04 ? 0.0 : Math.max(-1, Math.min(1, v));
+
+  // 非 standard 映射（例如 Logitech F310 切在 D 模式）相容處理
+  const isNonStandard = gp.mapping && gp.mapping !== "standard" ? true : (gp.mapping === "" && gp.buttons.length <= 12);
+  if (isNonStandard) {
+    // 常見 DirectInput (F310 D-mode)：btn 0=X, 1=A, 2=B, 3=Y, 4=LB, 5=RB, 6=LT, 7=RT, 8=Back, 9=Start, 10=L3, 11=R3；POV hat 在 axes[9]
+    const pov = gp.axes.length > 9 ? ax(9) : 3.28;
+    const povActive = pov >= -1.05 && pov <= 1.05;
+    const dUp    = povActive && (pov <= -0.7 || pov >= 0.7);
+    const dRight = povActive && (pov >= -0.75 && pov <= -0.1);
+    const dDown  = povActive && (pov >= -0.15 && pov <= 0.45);
+    const dLeft  = povActive && (pov >= 0.4 && pov <= 0.9);
+    return {
+      l1: b(4), l2: bv(6), r1: b(5), r2: bv(7),
+      leftStick: { x: dz(ax(0)), y: dz(ax(1)), value: b(10) },
+      rightStick: { x: dz(ax(2)), y: dz(ax(3)), value: b(11) },
+      cross: b(1), circle: b(2), square: b(0), triangle: b(3),
+      dpad_up: dUp, dpad_down: dDown, dpad_left: dLeft, dpad_right: dRight,
+      share: b(8), options: b(9), ps: b(12), touchpad: false
+    };
+  }
+
+  return {
+    l1: b(4), l2: bv(6), r1: b(5), r2: bv(7),
+    leftStick: { x: dz(ax(0)), y: dz(ax(1)), value: b(10) },
+    rightStick: { x: dz(ax(2)), y: dz(ax(3)), value: b(11) },
+    cross: b(0), circle: b(1), square: b(2), triangle: b(3),
+    dpad_up: b(12), dpad_down: b(13), dpad_left: b(14), dpad_right: b(15),
+    share: b(8), options: b(9), ps: b(16), touchpad: b(17)
+  };
+}
+
+function readKeyboardGamepad() {
+  const g = emptyGamepad();
+  if (!kbdEnabled || !windowFocused) return g;
+  if (keysDown.has("KeyW")) g.leftStick.y -= 1.0;
+  if (keysDown.has("KeyS")) g.leftStick.y += 1.0;
+  if (keysDown.has("KeyA")) g.leftStick.x -= 1.0;
+  if (keysDown.has("KeyD")) g.leftStick.x += 1.0;
+  if (keysDown.has("ArrowLeft") || keysDown.has("KeyJ")) g.rightStick.x -= 1.0;
+  if (keysDown.has("ArrowRight") || keysDown.has("KeyL")) g.rightStick.x += 1.0;
+  if (keysDown.has("KeyQ")) g.l2 = 1.0;
+  if (keysDown.has("KeyE")) g.r2 = 1.0;
+  if (keysDown.has("KeyR")) g.l1 = true;
+  if (keysDown.has("KeyZ")) g.cross = true;
+  if (keysDown.has("KeyX")) g.circle = true;
+  if (keysDown.has("KeyC")) g.square = true;
+  if (keysDown.has("KeyV")) g.triangle = true;
+  return g;
+}
+
+function mergeKbd(phys, kbd) {
+  if (!phys) return kbd;
+  if (!kbdEnabled) return phys;
+  return {
+    l1: phys.l1 || kbd.l1,
+    l2: Math.max(phys.l2, kbd.l2),
+    r1: phys.r1 || kbd.r1,
+    r2: Math.max(phys.r2, kbd.r2),
+    leftStick: {
+      x: phys.leftStick.x !== 0 ? phys.leftStick.x : kbd.leftStick.x,
+      y: phys.leftStick.y !== 0 ? phys.leftStick.y : kbd.leftStick.y,
+      value: phys.leftStick.value
+    },
+    rightStick: {
+      x: phys.rightStick.x !== 0 ? phys.rightStick.x : kbd.rightStick.x,
+      y: phys.rightStick.y !== 0 ? phys.rightStick.y : kbd.rightStick.y,
+      value: phys.rightStick.value
+    },
+    cross: phys.cross || kbd.cross,
+    circle: phys.circle || kbd.circle,
+    square: phys.square || kbd.square,
+    triangle: phys.triangle || kbd.triangle,
+    dpad_up: phys.dpad_up, dpad_down: phys.dpad_down,
+    dpad_left: phys.dpad_left, dpad_right: phys.dpad_right,
+    touchpad: phys.touchpad, options: phys.options, share: phys.share, ps: phys.ps
+  };
+}
+
+function drawStick(canvasId, x, y, pressed) {
+  const c = document.getElementById(canvasId), ctx = c.getContext("2d");
+  const w = c.width, h = c.height, cx = w / 2, cy = h / 2, r = w / 2 - 8;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = "rgba(127, 178, 209, 0.28)"; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy); ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, r * 0.52, 0, Math.PI * 2); ctx.stroke();
+
+  const dx = cx + x * (r - 7), dy = cy + y * (r - 7);
+  ctx.strokeStyle = "#7fb2d1"; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(dx, dy); ctx.stroke();
+
+  ctx.fillStyle = pressed ? "#dc2626" : "#f8b6d8";
+  ctx.strokeStyle = "#0f1720"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(dx, dy, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+}
+
+function renderGamepadCard(prefix, g, badgeText, badgeCls) {
+  const b = document.getElementById(`${prefix}Badge`);
+  b.textContent = badgeText; b.className = "badge " + badgeCls;
+  drawStick(`${prefix}L`, g.leftStick.x, g.leftStick.y, g.leftStick.value);
+  drawStick(`${prefix}R`, g.rightStick.x, g.rightStick.y, g.rightStick.value);
+  document.getElementById(`${prefix}LTxt`).textContent = `L ${g.leftStick.x.toFixed(2)}, ${g.leftStick.y.toFixed(2)}`;
+  document.getElementById(`${prefix}RTxt`).textContent = `R ${g.rightStick.x.toFixed(2)}, ${g.rightStick.y.toFixed(2)}`;
+  document.getElementById(`${prefix}L2`).textContent = g.l2.toFixed(2);
+  document.getElementById(`${prefix}R2`).textContent = g.r2.toFixed(2);
+  document.getElementById(`${prefix}L2Bar`).style.width = `${g.l2 * 100}%`;
+  document.getElementById(`${prefix}R2Bar`).style.width = `${g.r2 * 100}%`;
+  document.querySelectorAll(`#${prefix}Btns .gbtn`).forEach(el => {
+    el.classList.toggle("on", !!g[el.dataset.k]);
+  });
+}
+
+let gp2WasSent = false;
+setInterval(() => {
+  // 即時同步視窗聚焦狀態，避免 blur/focus 漏接導致搖桿永久卡住
+  if (typeof document.hasFocus === "function") {
+    windowFocused = document.hasFocus();
+  }
+  const rawPads = getRawGamepads();
+  const sig = rawPads.map(p => `${p.index}:${p.id}`).join("|");
+  if (sig !== lastPadSig) {
+    if (gp1Index === -1 && rawPads.length > 0) gp1Index = rawPads[0].index;
+    else if (gp1Index !== -1 && !rawPads.some(p => p.index === gp1Index)) {
+      gp1Index = rawPads.length > 0 ? rawPads[0].index : -1;
+    }
+    refreshGamepadDropdowns();
+  }
+  for (const gp of rawPads) {
+    const start = gp.buttons[9]?.pressed;
+    const isNonStd = gp.mapping === "" && gp.buttons.length <= 12;
+    const aPressed = isNonStd ? gp.buttons[1]?.pressed : gp.buttons[0]?.pressed;
+    const bPressed = isNonStd ? gp.buttons[2]?.pressed : gp.buttons[1]?.pressed;
+    if (start && aPressed && gp1Index !== gp.index) {
+      gp1Index = gp.index;
+      if (gp2Index === gp.index) gp2Index = -1;
+      refreshGamepadDropdowns();
+      FTCToast.show(`手把 #${gp.index} 已綁定為 Gamepad 1 (Start+A)`, "ok");
+    } else if (start && bPressed && gp2Index !== gp.index) {
+      gp2Index = gp.index;
+      if (gp1Index === gp.index) gp1Index = -1;
+      refreshGamepadDropdowns();
+      FTCToast.show(`手把 #${gp.index} 已綁定為 Gamepad 2 (Start+B)`, "ok");
+    }
+  }
+
+  // 即時診斷列：顯示安全環境與原始手把資料
+  const diagEl = document.getElementById("gpDiagBox");
+  if (diagEl) {
+    if (!navigator.getGamepads) {
+      diagEl.textContent = "❌ 此瀏覽器不支援 Gamepad API";
+    } else if (rawPads.length === 0) {
+      const ctxInfo = window.isSecureContext ? "Secure OK" : "⚠️ file:// 非安全環境";
+      diagEl.textContent = `[${ctxInfo}] 偵測到手把: 0 支 · 請按手把任意鍵喚醒（若仍為 0，請用 127.0.0.1:8765 開啟）`;
+    } else {
+      const p0 = rawPads.find(p => p.index === gp1Index) || rawPads[0];
+      const axTxt = Array.from(p0.axes || []).slice(0, 4).map(v => Number(v).toFixed(2)).join(",");
+      const pressedIdx = [];
+      (p0.buttons || []).forEach((bt, i) => { if (bt && bt.pressed) pressedIdx.push(i); });
+      diagEl.textContent = `✅ 偵測 ${rawPads.length} 支 · mapping=${p0.mapping || "non-standard"} · axes=[${axTxt}] · btn=[${pressedIdx.join(",")}]`;
+    }
+  }
+
+  const phys1 = readPhysicalGamepad(gp1Index);
+  const phys2 = readPhysicalGamepad(gp2Index);
+  // 畫面監視器永遠即時顯示實體手把動作；傳給機器人時依「死手保護」決定是否在失焦時歸零
+  const allowOutput = !focusSafety || windowFocused;
+  const g1Preview = mergeKbd(phys1, readKeyboardGamepad());
+  const g2Preview = phys2 || emptyGamepad();
+  const g1Send = allowOutput ? g1Preview : emptyGamepad();
+  const g2Send = allowOutput ? g2Preview : emptyGamepad();
+
+  const gp1Label = phys1
+    ? (allowOutput ? `USB #${gp1Index}` : `USB #${gp1Index} (未聚焦鎖定)`)
+    : (kbdEnabled ? "鍵盤模擬" : "未連接");
+  const gp1Cls = phys1 ? (allowOutput ? "ok" : "warn") : (kbdEnabled ? "ok" : "");
+  const gp2Label = phys2 ? (allowOutput ? `USB #${gp2Index}` : `USB #${gp2Index} (未聚焦)`) : "未連接";
+  const gp2Cls = phys2 ? (allowOutput ? "ok" : "warn") : "";
+
+  renderGamepadCard("gp1", g1Preview, gp1Label, gp1Cls);
+  renderGamepadCard("gp2", g2Preview, gp2Label, gp2Cls);
+
+  if ((connected || simMode) && (activeStatus === "RUNNING" || activeStatus === "INIT")) {
+    sendWs({ pluginID: "com.bylazar.gamepad", messageID: "gamepad0", data: g1Send });
+    if (phys2 || gp2WasSent) {
+      sendWs({ pluginID: "com.bylazar.gamepad", messageID: "gamepad1", data: g2Send });
+      gp2WasSent = !!phys2;
+    }
+    gpSendCount++;
+  }
+
+  const now = performance.now();
+  if (now - lastRateTs >= 1000) {
+    document.getElementById("gpRateBadge").textContent = `GP: ${gpSendCount} Hz`;
+    gpSendCount = 0;
+    lastRateTs = now;
+  }
+
+  if (activeStatus === "RUNNING" && runStartMs !== null) {
+    const limitSec = parseInt(document.getElementById("timerMode").value, 10) || 0;
+    const elapsedSec = (now - runStartMs) / 1000;
+    if (limitSec > 0) {
+      const rem = Math.max(0, limitSec - elapsedSec);
+      document.getElementById("timerText").textContent = formatSec(rem);
+      document.getElementById("timerFill").style.width = `${Math.min(100, (elapsedSec / limitSec) * 100)}%`;
+      if (rem <= 0) stopOpMode();
+    } else {
+      document.getElementById("timerText").textContent = formatSec(elapsedSec);
+      document.getElementById("timerFill").style.width = "100%";
+    }
+  }
+}, 20);
+
+function formatSec(s) {
+  const sec = Math.ceil(s);
+  const m = Math.floor(sec / 60), r = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+function resetTimerDisplay() {
+  const limit = parseInt(document.getElementById("timerMode").value, 10) || 0;
+  document.getElementById("timerText").textContent = formatSec(limit);
+  document.getElementById("timerFill").style.width = "0%";
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { stopOpMode(); return; }
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+  keysDown.add(e.code);
+});
+document.addEventListener("keyup", (e) => keysDown.delete(e.code));
+document.addEventListener("pointerdown", () => { windowFocused = true; });
+window.addEventListener("blur", () => { windowFocused = false; keysDown.clear(); });
+window.addEventListener("focus", () => { windowFocused = true; });
+
+let simPose = { x: 24, y: 24, h: 0 };
+function toggleSimulation() {
+  if (simMode) { stopSimulation(); return; }
+  if (ws) ws.close();
+  simMode = true;
+  setConnBadge("離線模擬模式", "warn");
+  document.getElementById("btnSim").textContent = "退出模擬";
+  updateBatteryUi(12.74);
+  allOpModes = [
+    { name: "TeleOp", flavour: "TELEOP" },
+    { name: "ExampleAuto", flavour: "AUTONOMOUS" },
+    { name: "Test_5_Turret_Tuner", flavour: "TELEOP" },
+    { name: "Test_6_Flywheel_PIDF", flavour: "TELEOP" }
+  ];
+  renderOpModeSelect();
+  syncButtonsEnabled();
+  simTimer = setInterval(() => {
+    if (activeStatus !== "RUNNING") return;
+    const g1 = mergeKbd(readPhysicalGamepad(gp1Index), readKeyboardGamepad());
+    simPose.x += (-g1.leftStick.y) * 1.4;
+    simPose.y += (-g1.leftStick.x) * 1.4;
+    simPose.h += (-g1.rightStick.x) * 4.0;
+    const mode = g1.l2 > 0.5 ? "INTAKE" : (g1.r2 > 0.5 ? "SHOOT" : (g1.l1 ? "OUT" : "IDLE"));
+    renderTelemetryLines([
+      `Loop: 3.12 ms (321 Hz) | avg 3.18 ms | max 4.40 ms`,
+      `pose:( ${Math.round(simPose.x)} , ${Math.round(simPose.y)} ) heading=${simPose.h.toFixed(1)}°`,
+      `Intake Mode: ${mode}`,
+      `current RPM: 3420.5`
+    ]);
+    document.getElementById("telHzBadge").textContent = "10 Hz";
+  }, 100);
+}
+function stopSimulation() {
+  simMode = false;
+  if (simTimer) { clearInterval(simTimer); simTimer = null; }
+  updateStatusUi("None", "STOPPED");
+  setConnBadge("未連線", "");
+  document.getElementById("btnSim").textContent = "離線模擬";
+}
+function handleSimSend(obj) {
+  if (obj.pluginID === "com.bylazar.opmodecontrol") {
+    if (obj.messageID === "initOpMode") updateStatusUi(obj.data, "INIT");
+    else if (obj.messageID === "startActiveOpMode") { runStartMs = performance.now(); updateStatusUi(activeOpName, "RUNNING"); }
+    else if (obj.messageID === "stopActiveOpMode") { runStartMs = null; updateStatusUi("None", "STOPPED"); }
+  }
+}
+
+initBtnPills();
+checkSecureGamepadContext();
+refreshGamepadDropdowns();
+updateStatusUi("None", "STOPPED");
+</script>
+</body>
+</html>

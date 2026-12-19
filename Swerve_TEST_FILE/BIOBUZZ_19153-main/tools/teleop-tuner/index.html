@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC #19153 — TeleOp 手感與操作調校</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #f59e0b; }
+  .curve-wrap { height: 260px; }
+  .slider-row { display: flex; align-items: center; gap: 10px; }
+  .slider-row input[type="range"] { flex: 1; }
+  .slider-val { width: 54px; text-align: right; font-family: ui-monospace, monospace; font-weight: 700; color: var(--amber-fg); }
+</style>
+</head>
+<body data-tool="teleop" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background: var(--amber-dim); color: var(--amber); border-color: rgba(245,158,11,0.45);">09</div>
+    <h1>TeleOp 手感與操作調校（OIConstants）</h1>
+    <span class="badge ok"><span class="dot"></span>即時曲線預覽</span>
+  </div>
+  <div class="conn-bar">
+    <button class="secondary sm" onclick="applyPreset('precise')">精準射擊手感</button>
+    <button class="secondary sm" onclick="applyPreset('balanced')">均衡比賽手感</button>
+    <button class="secondary sm" onclick="applyPreset('fast')">極速衝刺手感</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <div class="col">
+    <div class="card">
+      <div class="card-head"><h2><span class="step-num">1</span>搖桿曲線與死區</h2></div>
+      <div class="form-grid">
+        <div class="field full">
+          <label>搖桿死區 Deadband</label>
+          <div class="slider-row">
+            <input id="deadband" type="range" min="0.01" max="0.20" step="0.01" value="0.05" oninput="refresh()" />
+            <span id="deadbandVal" class="slider-val">0.05</span>
+          </div>
+        </div>
+        <div class="field full">
+          <label>指數曲線 Expo（0 = 線性，1 = 純三次方）</label>
+          <div class="slider-row">
+            <input id="expo" type="range" min="0" max="1" step="0.05" value="0.45" oninput="refresh()" />
+            <span id="expoVal" class="slider-val">0.45</span>
+          </div>
+        </div>
+        <div class="field">
+          <label>一般限速倍率</label>
+          <input id="normScale" type="number" step="0.05" min="0.2" max="1.0" value="0.85" oninput="refresh()" />
+        </div>
+        <div class="field">
+          <label>精細慢速倍率</label>
+          <input id="slowScale" type="number" step="0.05" min="0.1" max="0.6" value="0.30" oninput="refresh()" />
+        </div>
+        <div class="field">
+          <label>平移加速度上限 (u/s)</label>
+          <input id="maxAcc" type="number" step="0.2" value="3.0" oninput="refresh()" />
+        </div>
+        <div class="field">
+          <label>旋轉加速度上限 (u/s)</label>
+          <input id="maxAngAcc" type="number" step="0.2" value="3.0" oninput="refresh()" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2><span class="step-num">2</span>Heading Hold 轉向鎖定與電壓補償</h2></div>
+      <div class="form-grid">
+        <div class="field"><label>Heading Hold kP</label><input id="hhP" type="number" step="0.05" value="1.20" oninput="refresh()" /></div>
+        <div class="field"><label>Heading Hold kD</label><input id="hhD" type="number" step="0.01" value="0.08" oninput="refresh()" /></div>
+        <div class="field"><label>基準電壓 (V)</label><input id="nomVolt" type="number" step="0.1" value="12.0" oninput="refresh()" /></div>
+        <div class="field"><label>靜摩擦補償 kS</label><input id="kS" type="number" step="0.01" value="0.10" oninput="refresh()" /></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <div class="card-head">
+        <h2>搖桿輸入 → 輸出響應曲線（即時對照）</h2>
+        <span style="font-size:12px; color:var(--muted);">黃線：目前手感曲線 • 灰虛線：線性參考</span>
+      </div>
+      <div class="chart-wrap curve-wrap"><canvas id="curveCanvas"></canvas></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>匯出至 <code>Swerve/Constants.java</code></h2>
+        <button class="green xs" onclick="copyCode()">📋 複製程式碼</button>
+      </div>
+      <pre><code id="javaCode"></code></pre>
+    </div>
+  </div>
+</main>
+
+<script>
+function v(id) { const n = parseFloat(document.getElementById(id).value); return isFinite(n) ? n : 0; }
+
+function applyPreset(name) {
+  const p = {
+    precise:  { deadband: 0.06, expo: 0.65, normScale: 0.75, slowScale: 0.25, maxAcc: 2.4, maxAngAcc: 2.5 },
+    balanced: { deadband: 0.05, expo: 0.45, normScale: 0.85, slowScale: 0.30, maxAcc: 3.0, maxAngAcc: 3.0 },
+    fast:     { deadband: 0.04, expo: 0.25, normScale: 1.00, slowScale: 0.40, maxAcc: 4.5, maxAngAcc: 4.2 }
+  }[name];
+  Object.entries(p).forEach(([k, val]) => document.getElementById(k).value = val);
+  refresh();
+  FTCToast.show("已套用手感預設", "ok");
+}
+
+function shape(x, db, expo, scale) {
+  const ax = Math.abs(x);
+  if (ax <= db) return 0;
+  const n = (ax - db) / (1 - db);
+  const out = ((1 - expo) * n + expo * n * n * n) * scale;
+  return x >= 0 ? out : -out;
+}
+
+function drawCurve() {
+  const cv = document.getElementById("curveCanvas");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const pad = 28, gw = w - pad * 2, gh = h - pad * 2;
+  const db = v("deadband"), expo = v("expo"), scale = v("normScale"), slow = v("slowScale");
+
+  // Grid
+  ctx.strokeStyle = "rgba(125, 179, 226, 0.16)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const x = pad + (gw * i) / 4, y = pad + (gh * i) / 4;
+    ctx.beginPath(); ctx.moveTo(x, pad); ctx.lineTo(x, pad + gh); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + gw, y); ctx.stroke();
+  }
+
+  // Linear reference
+  ctx.setLineDash([5, 5]);
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+  ctx.beginPath(); ctx.moveTo(pad, pad + gh); ctx.lineTo(pad + gw, pad); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Slow curve
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i <= 100; i++) {
+    const xVal = i / 100;
+    const yVal = shape(xVal, db, expo, slow);
+    const px = pad + xVal * gw, py = pad + (1 - yVal) * gh;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // Normal curve
+  ctx.strokeStyle = "#f59e0b";
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  for (let i = 0; i <= 100; i++) {
+    const xVal = i / 100;
+    const yVal = shape(xVal, db, expo, scale);
+    const px = pad + xVal * gw, py = pad + (1 - yVal) * gh;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+}
+
+function refresh() {
+  document.getElementById("deadbandVal").textContent = v("deadband").toFixed(2);
+  document.getElementById("expoVal").textContent = v("expo").toFixed(2);
+  drawCurve();
+  document.getElementById("javaCode").textContent =
+`// Swerve/Constants.java — DriveConstants 2-5 & OIConstants
+public static final double kNominalVoltageVolts = ${v("nomVolt").toFixed(1)};
+public static final double kStaticFrictionCoefficient = ${v("kS").toFixed(2)};
+public static final double kTeleDriveMaxAccelerationUnitsPerSecond = ${v("maxAcc").toFixed(1)};
+public static final double kTeleDriveMaxAngularAccelerationUnitsPerSecond = ${v("maxAngAcc").toFixed(1)};
+
+public static final double kDeadband = ${v("deadband").toFixed(2)};
+public static final double kJoystickExpo = ${v("expo").toFixed(2)};
+public static final double kNormalSpeedScale = ${v("normScale").toFixed(2)};
+public static final double kSlowSpeedScale = ${v("slowScale").toFixed(2)};
+public static final double kHeadingHoldKP = ${v("hhP").toFixed(2)};
+public static final double kHeadingHoldKD = ${v("hhD").toFixed(2)};`;
+}
+
+function copyCode() { FTCToast.copy(document.getElementById("javaCode").textContent, "已複製 TeleOp 手感設定碼"); }
+window.addEventListener("resize", drawCurve);
+refresh();
+</script>
+</body>
+</html>

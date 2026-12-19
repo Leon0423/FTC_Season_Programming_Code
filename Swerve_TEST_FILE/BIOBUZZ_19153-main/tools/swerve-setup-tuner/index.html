@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC 底盤校正精靈（Test 1 / 2 / 3）</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #38bdf8; }
+  .tab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tab-btn {
+    height: 36px; padding: 0 14px; border-radius: 8px; font-weight: 600; font-size: 13px;
+    background: var(--panel-2); color: var(--text-dim); border: 1px solid var(--border);
+  }
+  .tab-btn.active {
+    background: var(--accent-dim); color: var(--accent); border-color: rgba(56, 189, 248, 0.5);
+  }
+  .pod-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  @media (max-width: 1020px) { .pod-grid { grid-template-columns: repeat(2, 1fr); } }
+  .pod-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px; border-top: 2.5px solid var(--pod-color, var(--accent));
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .pod-head { display: flex; justify-content: space-between; align-items: center; }
+  .pod-name { font-weight: 700; font-size: 13px; color: var(--pod-color, var(--accent)); font-family: ui-monospace, monospace; }
+  .pod-big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pod-sub { font-size: 11.5px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .volt-bar { height: 7px; background: var(--input-bg); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; position: relative; }
+  .volt-fill { height: 100%; background: var(--pod-color, var(--accent)); transition: width 0.08s; }
+  .code-box {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 11px 13px; font-family: Consolas, "JetBrains Mono", monospace;
+    font-size: 12px; color: #86efac; white-space: pre; overflow-x: auto; line-height: 1.5;
+  }
+  html[data-theme="light"] .code-box { background: #f8fafc; color: #15803d; }
+  .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill-btn {
+    height: 30px; padding: 0 11px; border-radius: 6px; font-size: 12px; font-weight: 600;
+    background: var(--panel-2); color: var(--text-dim); border: 1px solid var(--border);
+  }
+  .pill-btn.active { background: var(--accent-dim); color: var(--accent); border-color: rgba(56, 189, 248, 0.5); }
+  .pp-grid { display: grid; grid-template-columns: 1fr 240px; gap: 14px; align-items: center; }
+  @media (max-width: 820px) { .pp-grid { grid-template-columns: 1fr; } }
+  .compass-box {
+    background: var(--canvas-bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px; display: grid; place-items: center;
+  }
+</style>
+</head>
+<body data-tool="swerve-setup" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background:var(--accent-dim); color:var(--accent);">01-03</div>
+    <h1>Swerve 底盤前置校正精靈（Test 1 / 2 / 3）</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="opModeBadge" class="badge">OpMode: --</span>
+    <span id="voltBadge" class="badge">電壓: --</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSimulation()">離線模擬預覽</button>
+    <button class="danger" onclick="emergencyStop()">■ 緊急停止 (ESC)</button>
+  </div>
+</header>
+
+<main class="workspace" style="grid-template-columns: 1fr; max-width: 1280px;">
+  <div class="col">
+    <div class="tab-bar">
+      <button id="tabBtn1" class="tab-btn active" onclick="switchTab(1)">階段 1：轉向方向與電壓 (Test_1)</button>
+      <button id="tabBtn2" class="tab-btn" onclick="switchTab(2)">階段 2：零點 Offset 與驅動 (Test_2)</button>
+      <button id="tabBtn3" class="tab-btn" onclick="switchTab(3)">階段 3：Pinpoint 方向與朝向 (Test_3)</button>
+      <button class="secondary sm" style="margin-left:auto" onclick="const p=document.getElementById('rawTelemPre'); p.style.display=p.style.display==='none'?'block':'none';">原始 Telemetry</button>
+    </div>
+    <pre id="rawTelemPre" class="code-box" style="display:none; max-height:180px; color:var(--text-dim); margin:0;">（尚無封包）</pre>
+
+    <!-- ==================== TAB 1: TEST 1 ==================== -->
+    <section id="tab1" class="col">
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">1</span>Test_1_ServoDirection_Voltage 控制列</h2>
+          <div class="conn-bar">
+            <button class="green sm" onclick="startTargetOpMode('Test_1_ServoDirection_Voltage', '_1_ServoDirectionVoltageTest')">▶ 啟動 Test_1</button>
+            <button class="secondary sm" onclick="sendT1Reset()">重設電壓紀錄</button>
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:14px; align-items:center; justify-content:space-between;">
+          <div>
+            <div style="font-size:11.5px; color:var(--muted); margin-bottom:5px;">選擇測試輪組 (podIndex)</div>
+            <div class="pill-row" id="t1PodBar">
+              <button class="pill-btn active" onclick="setT1Pod(4)">全部 4 輪</button>
+              <button class="pill-btn" onclick="setT1Pod(0)">FL</button>
+              <button class="pill-btn" onclick="setT1Pod(1)">FR</button>
+              <button class="pill-btn" onclick="setT1Pod(2)">BL</button>
+              <button class="pill-btn" onclick="setT1Pod(3)">BR</button>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:11.5px; color:var(--muted); margin-bottom:5px;">轉向伺服輸出（從上往下看正轉應為「逆時針 CCW」）</div>
+            <div class="pill-row">
+              <button class="green sm" onclick="setT1Power(0.3)">↺ 正轉 (+0.3)</button>
+              <button class="amber sm" onclick="setT1Power(-0.3)">↻ 反轉 (-0.3)</button>
+              <button class="secondary sm" onclick="setT1Power(0.0)">■ 停止</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pod-grid" id="t1Cards"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>匯出至 Swerve/Constants.java（DriveConstants 2-2）</h2>
+          <button class="green sm" onclick="FTCClipboard.copy(document.getElementById('t1Code').textContent, '已複製階段 1 Java 程式碼！')">📋 複製程式碼</button>
+        </div>
+        <div id="t1Code" class="code-box"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: TEST 2 ==================== -->
+    <section id="tab2" class="col" style="display:none;">
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">2</span>Test_2_AutoSetOffset 控制列</h2>
+          <div class="conn-bar">
+            <button class="green sm" onclick="startTargetOpMode('Test_2_AutoSetOffset', '_2_AutoSetOffset')">▶ 啟動 Test_2</button>
+          </div>
+        </div>
+        <div class="pill-row">
+          <button class="green" onclick="sendT2Action('save')">✓ 四輪擺正 → 存成零點 Offset (A)</button>
+          <button class="secondary" onclick="sendT2Action('clear')">清除 Control Hub 存檔 (X)</button>
+          <button id="btnDriveTest" class="amber" onclick="toggleT2Drive()">▶ 驅動馬達正轉測試 (B)：關</button>
+          <span id="t2ActionBadge" class="badge">狀態：NONE</span>
+        </div>
+        <p style="margin:10px 0 0; font-size:12.5px; color:var(--muted);">
+          操作：先將四顆輪子擺正朝正前方 → 點「存成零點 Offset」，確認角度接近 0°；再將車架高點「驅動馬達正轉測試」，若某輪往後滾請勾選下方對應的「往後滾→反轉」。
+        </p>
+        <div id="t2HwHint" style="display:none; margin-top:8px; padding:7px 10px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); font-size:12px; color:var(--amber); font-family:Consolas,monospace;"></div>
+      </div>
+
+      <div class="pod-grid" id="t2Cards"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>匯出至 Swerve/Constants.java（DriveConstants 2-3）</h2>
+          <button class="green sm" onclick="FTCClipboard.copy(document.getElementById('t2Code').textContent, '已複製階段 2 Java 程式碼！')">📋 複製程式碼</button>
+        </div>
+        <div id="t2Code" class="code-box"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: TEST 3 ==================== -->
+    <section id="tab3" class="col" style="display:none;">
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">3</span>Test_3_Pinpoint 里程計方向確認</h2>
+          <div class="conn-bar">
+            <button class="green sm" onclick="startTargetOpMode('Test_3_Pinpoint', '_3_PinpointTest')">▶ 啟動 Test_3</button>
+            <button class="amber sm" onclick="sendT3Reset()">↺ 歸零 Pinpoint & IMU (B)</button>
+          </div>
+        </div>
+        <div class="pp-grid">
+          <div class="hud-grid cols-2">
+            <div class="hud-box">
+              <div class="hud-label">Pinpoint 狀態</div>
+              <div id="ppStatus" class="hud-val" style="font-size:18px">--</div>
+              <div class="hud-sub">應為 READY</div>
+            </div>
+            <div class="hud-box">
+              <div class="hud-label">朝向 Heading</div>
+              <div id="ppHeading" class="hud-val" style="color:var(--purple)">0.0°</div>
+              <div class="hud-sub">逆時針轉 90° 應為 +90°</div>
+            </div>
+            <div class="hud-box">
+              <div class="hud-label">前後位移 X</div>
+              <div id="ppX" class="hud-val" style="color:var(--green)">0.0 cm</div>
+              <div id="ppXDir" class="hud-sub">判定：請往前推 30cm</div>
+            </div>
+            <div class="hud-box">
+              <div class="hud-label">左右位移 Y</div>
+              <div id="ppY" class="hud-val" style="color:var(--accent)">0.0 cm</div>
+              <div id="ppYDir" class="hud-sub">判定：請往左推 30cm</div>
+            </div>
+          </div>
+          <div class="compass-box">
+            <canvas id="ppCompass" width="210" height="210"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>匯出至 Swerve/Constants.java（GyroConstants 3-2）</h2>
+          <button class="green sm" onclick="FTCClipboard.copy(document.getElementById('t3Code').textContent, '已複製階段 3 Java 程式碼！')">📋 複製程式碼</button>
+        </div>
+        <div id="t3Code" class="code-box"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const PODS = [
+  { key: "fl", alt: "lf", label: "FL", constPre: "kFrontLeft",  color: "#22c55e" },
+  { key: "fr", alt: "rf", label: "FR", constPre: "kFrontRight", color: "#38bdf8" },
+  { key: "bl", alt: "lb", label: "BL", constPre: "kBackLeft",   color: "#a78bfa" },
+  { key: "br", alt: "rb", label: "BR", constPre: "kBackRight",  color: "#f472b6" }
+];
+
+let ws = null, connected = false, simMode = false, simTimer = null;
+let configurablesMap = {};
+let activeTab = 1;
+
+const t1 = {
+  podIndex: 4, power: 0,
+  v: [1.5, 1.5, 1.5, 1.5], min: [null, null, null, null], max: [null, null, null, null],
+  fb: ["WAIT", "WAIT", "WAIT", "WAIT"], rev: [true, true, true, true], flip: [false, false, false, false]
+};
+const t2 = {
+  driveOn: false, lastAction: "NONE",
+  deg: [0, 0, 0, 0], raw: [134.7, 178.2, 148.1, 244.0], src: ["CONSTANTS", "CONSTANTS", "CONSTANTS", "CONSTANTS"],
+  vel: [0, 0, 0, 0], rev: [true, false, true, false], flip: [false, false, false, false]
+};
+const t3 = { status: "--", xCm: 0, yCm: 0, headingDeg: 0, xDir: "WAIT", yDir: "WAIT" };
+
+function buildPodCards() {
+  document.getElementById("t1Cards").innerHTML = PODS.map((p, i) => `
+    <div class="pod-card" style="--pod-color:${p.color}">
+      <div class="pod-head">
+        <span class="pod-name">${p.label} (${p.constPre})</span>
+        <span id="t1Fb${i}" class="badge">WAIT</span>
+      </div>
+      <div id="t1V${i}" class="pod-big">0.000 V</div>
+      <div class="volt-bar"><div id="t1Bar${i}" class="volt-fill" style="width:0%"></div></div>
+      <div id="t1Range${i}" class="pod-sub">min: -- V  |  max: -- V</div>
+      <label class="check-row" style="margin-top:2px; font-size:12px;">
+        <input type="checkbox" onchange="t1.flip[${i}]=this.checked; renderT1Code();" /> 正轉變順時針（需反轉）
+      </label>
+    </div>
+  `).join("");
+
+  document.getElementById("t2Cards").innerHTML = PODS.map((p, i) => `
+    <div class="pod-card" style="--pod-color:${p.color}">
+      <div class="pod-head">
+        <span class="pod-name">${p.label}</span>
+        <span id="t2Src${i}" class="badge">--</span>
+      </div>
+      <div id="t2Deg${i}" class="pod-big">0.0°</div>
+      <div id="t2Raw${i}" class="pod-sub">raw: 0.0° | vel: 0.00 m/s</div>
+      <label class="check-row" style="margin-top:2px; font-size:12px;">
+        <input type="checkbox" onchange="t2.flip[${i}]=this.checked; renderT2Code();" /> 驅動往後滾（需反轉）
+      </label>
+    </div>
+  `).join("");
+  renderT1Code(); renderT2Code(); renderT3Code(); drawCompass();
+}
+
+function switchTab(n) {
+  activeTab = n;
+  [1, 2, 3].forEach(i => {
+    document.getElementById(`tab${i}`).style.display = (i === n) ? "flex" : "none";
+    document.getElementById(`tabBtn${i}`).classList.toggle("active", i === n);
+  });
+}
+
+function setConnBadge(text, cls) {
+  const el = document.getElementById("connBadge");
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function toggleConnect() {
+  if (simMode) stopSimulation();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    ws.close(); return;
+  }
+  const url = `ws://${document.getElementById("hostIp").value.trim()}:${document.getElementById("wsPort").value.trim()}/`;
+  setConnBadge("連線中...", "warn");
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    connected = true;
+    setConnBadge("已連線 Panels", "ok");
+    document.getElementById("btnConnect").textContent = "中斷連線";
+    FTCToast.show("已連線至 Panels WebSocket", "ok");
+  };
+  ws.onclose = () => {
+    connected = false;
+    setConnBadge("已斷線", "err");
+    document.getElementById("btnConnect").textContent = "連線 Panels";
+  };
+  ws.onmessage = (ev) => { try { handlePanelsMessage(JSON.parse(ev.data)); } catch {} };
+}
+
+function sendWs(obj) {
+  if (simMode) { handleSimSend(obj); return; }
+  if (!ws || ws.readyState !== WebSocket.OPEN) { FTCToast.show("尚未連線 Panels", "warn"); return; }
+  ws.send(JSON.stringify(obj));
+}
+
+function findConfigClass(pattern) {
+  return Object.keys(configurablesMap).find(c => pattern.test(c));
+}
+
+function setClassFields(pattern, map) {
+  if (simMode) { handleSimFields(map); return; }
+  const cls = findConfigClass(pattern);
+  if (!cls) { FTCToast.show("找不到對應 @Configurable 類別，請先啟動 OpMode", "warn"); return; }
+  const fields = configurablesMap[cls] || {};
+  const payload = [];
+  for (const [k, v] of Object.entries(map)) {
+    if (fields[k]) payload.push({ id: fields[k].id, newValueString: String(v) });
+  }
+  if (payload.length) {
+    sendWs({ pluginID: "com.bylazar.configurables", messageID: "updatedConfigurable", data: payload });
+  }
+}
+
+function startTargetOpMode(opModeName) {
+  sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "initOpMode", data: opModeName });
+  setTimeout(() => sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "startActiveOpMode", data: "" }), simMode ? 120 : 900);
+  FTCToast.show(`正在啟動 ${opModeName}...`, "ok");
+}
+
+function emergencyStop() {
+  t1.power = 0; t2.driveOn = false;
+  document.getElementById("btnDriveTest").textContent = "▶ 驅動馬達正轉測試 (B)：關";
+  if (connected || simMode) {
+    sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "stopActiveOpMode", data: "" });
+  }
+  FTCToast.show("已送出緊急停止！", "warn");
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") emergencyStop(); });
+
+// Tab 1 actions
+function setT1Pod(idx) {
+  t1.podIndex = idx;
+  const order = [4, 0, 1, 2, 3];
+  document.querySelectorAll("#t1PodBar .pill-btn").forEach((b, i) => b.classList.toggle("active", order[i] === idx));
+  setClassFields(/ServoDirectionVoltage/i, { podIndex: idx });
+}
+function setT1Power(p) { t1.power = p; setClassFields(/ServoDirectionVoltage/i, { remotePower: p, podIndex: t1.podIndex }); }
+function sendT1Reset() { setClassFields(/ServoDirectionVoltage/i, { resetTrigger: true }); FTCToast.show("已重設電壓紀錄", "ok"); }
+
+// Tab 2 actions
+function sendT2Action(type) {
+  if (type === "save") setClassFields(/AutoSetOffset/i, { saveOffsetTrigger: true });
+  else setClassFields(/AutoSetOffset/i, { clearOffsetTrigger: true });
+}
+function toggleT2Drive() {
+  t2.driveOn = !t2.driveOn;
+  document.getElementById("btnDriveTest").textContent = `▶ 驅動馬達正轉測試 (B)：${t2.driveOn ? "開" : "關"}`;
+  setClassFields(/AutoSetOffset/i, { driveTestEnable: t2.driveOn });
+}
+
+// Tab 3 actions
+function sendT3Reset() { setClassFields(/PinpointTest/i, { resetTrigger: true }); FTCToast.show("已歸零 Pinpoint & IMU", "ok"); }
+
+function handlePanelsMessage(m) {
+  if (!m || !m.pluginID) return;
+  if (m.pluginID === "com.bylazar.configurables" && (m.messageID === "initialConfigurables" || m.messageID === "configurables")) {
+    configurablesMap = {};
+    for (const [cls, items] of Object.entries(m.data || {})) {
+      if (!Array.isArray(items)) continue;
+      configurablesMap[cls] = {};
+      for (const it of items) configurablesMap[cls][it.fieldName] = { id: it.id, value: it.value };
+    }
+  } else if (m.pluginID === "com.bylazar.opmodecontrol" && m.messageID === "activeOpMode") {
+    const name = m.data?.opMode?.name || "None", st = m.data?.status || "--";
+    const el = document.getElementById("opModeBadge");
+    el.textContent = `OpMode: ${name} (${st})`;
+    el.className = "badge " + (st === "RUNNING" ? "ok" : (st === "INIT" ? "warn" : ""));
+  } else if (m.pluginID === "com.bylazar.battery") {
+    const v = typeof m.data === "number" ? m.data : (m.data?.voltage ?? m.data?.value);
+    if (typeof v === "number" && isFinite(v)) {
+      const vb = document.getElementById("voltBadge");
+      vb.textContent = `電壓: ${v.toFixed(2)} V`;
+      vb.className = "badge " + (v >= 12.2 ? "ok" : "warn");
+    }
+  } else if (m.pluginID === "com.bylazar.telemetry") {
+    const rawLines = Array.isArray(m.data) ? m.data : (m.data?.lines || []);
+    const map = {};
+    for (const line of rawLines) {
+      const s = String(line), idx = s.indexOf(":");
+      if (idx > 0) map[s.slice(0, idx).trim().toLowerCase()] = s.slice(idx + 1).trim();
+    }
+    const rawEl = document.getElementById("rawTelemPre");
+    if (rawEl && rawEl.style.display !== "none") {
+      rawEl.textContent = rawLines.map(String).join("\n") || "(空封包)";
+    }
+    updateFromTelemetry(map);
+  }
+}
+
+function getPodField(map, pod, suffix) {
+  const k1 = `${pod.key}_${suffix}`;
+  if (map[k1] !== undefined) return map[k1];
+  const k2 = `${pod.alt}_${suffix}`;
+  if (map[k2] !== undefined) return map[k2];
+  return undefined;
+}
+
+function updateFromTelemetry(rawMap) {
+  const map = {};
+  for (const [k, v] of Object.entries(rawMap || {})) map[k.toLowerCase()] = v;
+  const hasT1 = PODS.some(p => getPodField(map, p, "v") !== undefined);
+  if (hasT1) {
+    if (map.selectedpod !== undefined) {
+      const sp = parseInt(map.selectedpod, 10);
+      if (isFinite(sp)) {
+        t1.podIndex = sp;
+        const order = [4, 0, 1, 2, 3];
+        document.querySelectorAll("#t1PodBar .pill-btn").forEach((b, i) => b.classList.toggle("active", order[i] === sp));
+      }
+    }
+    PODS.forEach((p, i) => {
+      const okVal = getPodField(map, p, "ok");
+      const errVal = getPodField(map, p, "err");
+      const vRaw = getPodField(map, p, "v");
+      if (vRaw !== undefined) {
+        const pv = parseFloat(vRaw);
+        t1.v[i] = isFinite(pv) ? pv : 0;
+      }
+      const minRaw = getPodField(map, p, "min");
+      if (minRaw !== undefined) {
+        const pMin = parseFloat(minRaw);
+        t1.min[i] = (isFinite(pMin) && pMin > 0) ? pMin : null;
+      }
+      const maxRaw = getPodField(map, p, "max");
+      if (maxRaw !== undefined) {
+        const pMax = parseFloat(maxRaw);
+        t1.max[i] = (isFinite(pMax) && pMax > 0) ? pMax : null;
+      }
+      t1.fb[i] = getPodField(map, p, "fb") || (okVal === "false" ? "MISSING" : "WAIT");
+      const revRaw = getPodField(map, p, "rev");
+      if (revRaw !== undefined) t1.rev[i] = revRaw === "true";
+
+      const isMissing = (okVal === "false" || t1.fb[i] === "MISSING");
+      document.getElementById(`t1V${i}`).textContent = isMissing ? "未偵測" : `${t1.v[i].toFixed(3)} V`;
+      document.getElementById(`t1Bar${i}`).style.width = isMissing ? "0%" : `${Math.max(0, Math.min(100, (t1.v[i] / 3.3) * 100))}%`;
+      const minTxt = t1.min[i] !== null ? `${t1.min[i].toFixed(3)} V` : "-- V";
+      const maxTxt = t1.max[i] !== null ? `${t1.max[i].toFixed(3)} V` : "-- V";
+      document.getElementById(`t1Range${i}`).textContent = isMissing
+        ? (errVal || "請檢查 Robot Configuration 硬體名稱")
+        : `min: ${minTxt}  |  max: ${maxTxt}`;
+      const fb = document.getElementById(`t1Fb${i}`);
+      fb.textContent = t1.fb[i];
+      fb.className = "badge " + (t1.fb[i] === "OK" ? "ok" : ((t1.fb[i] === "ERR" || isMissing) ? "err" : "warn"));
+    });
+    renderT1Code();
+  }
+  const hasT2 = PODS.some(p => getPodField(map, p, "deg") !== undefined);
+  if (hasT2) {
+    t2.lastAction = map.lastaction || "NONE";
+    document.getElementById("t2ActionBadge").textContent = `狀態：${t2.lastAction}`;
+    let anyMissing = false;
+    PODS.forEach((p, i) => {
+      const okVal = getPodField(map, p, "ok");
+      const errVal = getPodField(map, p, "err");
+      const healthVal = getPodField(map, p, "health");
+      const vRaw = getPodField(map, p, "v");
+      const vVal = vRaw !== undefined ? parseFloat(vRaw) : null;
+      const degRaw = getPodField(map, p, "deg");
+      if (degRaw !== undefined) t2.deg[i] = parseFloat(degRaw) || 0;
+      const rawRaw = getPodField(map, p, "raw");
+      if (rawRaw !== undefined) t2.raw[i] = parseFloat(rawRaw) || 0;
+      t2.src[i] = getPodField(map, p, "src") || (okVal === "false" ? "MISSING" : "--");
+      const velRaw = getPodField(map, p, "vel");
+      if (velRaw !== undefined) t2.vel[i] = parseFloat(velRaw) || 0;
+      const revRaw = getPodField(map, p, "rev");
+      if (revRaw !== undefined) t2.rev[i] = revRaw === "true";
+
+      const isMissing = (okVal === "false" || t2.src[i] === "MISSING");
+      const isZeroVolt = (!isMissing && vVal !== null && isFinite(vVal) && vVal <= 0.0005);
+      if (isMissing) anyMissing = true;
+      document.getElementById(`t2Deg${i}`).textContent = isMissing ? "未偵測" : `${t2.deg[i].toFixed(1)}°`;
+      document.getElementById(`t2Raw${i}`).textContent = isMissing
+        ? (errVal || "請檢查 Robot Configuration 硬體名稱")
+        : (isZeroVolt
+            ? `⚠ 編碼器 0.000V（檢查供電 / Analog 腳位）`
+            : `raw: ${t2.raw[i].toFixed(1)}° | ${vVal !== null ? vVal.toFixed(3) + "V | " : ""}vel: ${t2.vel[i].toFixed(2)} m/s${healthVal && healthVal !== "OK" ? " | ⚠ " + healthVal : ""}`);
+      const sb = document.getElementById(`t2Src${i}`);
+      sb.textContent = isZeroVolt ? "0V 異常" : t2.src[i];
+      sb.className = "badge " + (isZeroVolt ? "err" : (t2.src[i] === "PREFERENCES" ? "ok" : (isMissing ? "err" : "warn")));
+    });
+    const hwHint = document.getElementById("t2HwHint");
+    if (hwHint) {
+      if (anyMissing && map.hwmotors !== undefined) {
+        hwHint.style.display = "block";
+        hwHint.textContent = `⚠ 部分模組初始化失敗｜程式預設驅動馬達名稱：lf, rf, lb, rb｜Robot Configuration 現有馬達：${map.hwmotors || "(無)"}`;
+      } else {
+        hwHint.style.display = "none";
+      }
+    }
+    renderT2Code();
+  }
+  if (map.xcm !== undefined) {
+    t3.status = map.status || "--";
+    t3.xCm = parseFloat(map.xcm) || 0;
+    t3.yCm = parseFloat(map.ycm) || 0;
+    t3.headingDeg = parseFloat(map.headingdeg) || 0;
+    t3.xDir = map.xdir || "WAIT";
+    t3.yDir = map.ydir || "WAIT";
+    document.getElementById("ppStatus").textContent = t3.status;
+    document.getElementById("ppX").textContent = `${t3.xCm.toFixed(1)} cm`;
+    document.getElementById("ppY").textContent = `${t3.yCm.toFixed(1)} cm`;
+    document.getElementById("ppHeading").textContent = `${t3.headingDeg.toFixed(1)}°`;
+    document.getElementById("ppXDir").textContent = `判定：${t3.xDir}`;
+    document.getElementById("ppYDir").textContent = `判定：${t3.yDir}`;
+    renderT3Code();
+    drawCompass();
+  }
+}
+
+function renderT1Code() {
+  const revLines = PODS.map((p, i) => `public static final boolean ${p.constPre}TurnServoReversed = ${t1.flip[i] ? !t1.rev[i] : t1.rev[i]};`);
+  const voltLines = PODS.flatMap((p, i) => [
+    `public static final double ${p.constPre}AnalogMinVolts = ${(t1.min[i] !== null ? t1.min[i] : 0.0).toFixed(3)};`,
+    `public static final double ${p.constPre}AnalogMaxVolts = ${(t1.max[i] !== null ? t1.max[i] : 3.3).toFixed(3)};`
+  ]);
+  document.getElementById("t1Code").textContent = [...revLines, "", ...voltLines].join("\n");
+}
+function renderT2Code() {
+  const offLines = PODS.map((p, i) => `public static final double ${p.constPre}FallbackOffsetDeg = ${t2.raw[i].toFixed(1)};`);
+  const drvLines = PODS.map((p, i) => `public static final boolean ${p.constPre}DriveMotorReversed = ${t2.flip[i] ? !t2.rev[i] : t2.rev[i]};`);
+  document.getElementById("t2Code").textContent = [...offLines, "", ...drvLines].join("\n");
+}
+function renderT3Code() {
+  const xd = (t3.xDir === "FORWARD" || t3.xDir === "REVERSED") ? t3.xDir : "FORWARD";
+  const yd = (t3.yDir === "FORWARD" || t3.yDir === "REVERSED") ? t3.yDir : "FORWARD";
+  document.getElementById("t3Code").textContent =
+    `public static final GoBildaPinpointDriver.EncoderDirection kPinpointXPodDirection =\n` +
+    `        GoBildaPinpointDriver.EncoderDirection.${xd};\n` +
+    `public static final GoBildaPinpointDriver.EncoderDirection kPinpointYPodDirection =\n` +
+    `        GoBildaPinpointDriver.EncoderDirection.${yd};`;
+}
+
+function drawCompass() {
+  const c = document.getElementById("ppCompass"), ctx = c.getContext("2d");
+  const w = c.width, h = c.height, cx = w / 2, cy = h / 2, r = 78;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy); ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px monospace"; ctx.textAlign = "center";
+  ctx.fillText("+X 前", cx, cy - r - 6); ctx.fillText("+Y 左", cx - r - 18, cy + 4);
+  const rad = -t3.headingDeg * Math.PI / 180 - Math.PI / 2;
+  ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(rad) * (r - 12), cy + Math.sin(rad) * (r - 12)); ctx.stroke();
+}
+
+// Offline Simulation
+let simPhase = 0;
+function toggleSimulation() {
+  if (simMode) { stopSimulation(); return; }
+  if (ws) ws.close();
+  simMode = true;
+  setConnBadge("離線模擬模式", "warn");
+  document.getElementById("btnSim").textContent = "退出模擬";
+  document.getElementById("voltBadge").textContent = "電壓: 12.68 V (模擬)";
+  simTimer = setInterval(() => {
+    simPhase += 0.08;
+    const map = {};
+    if (activeTab === 1) {
+      PODS.forEach((p, i) => {
+        const v = (t1.power !== 0 && (t1.podIndex === 4 || t1.podIndex === i))
+          ? ((t1.v[i] + t1.power * 0.12 + 3.2) % 3.2) : t1.v[i];
+        const safeV = Math.max(0.002, v);
+        const nextMin = t1.min[i] !== null ? Math.min(t1.min[i], safeV) : safeV;
+        const nextMax = t1.max[i] !== null ? Math.max(t1.max[i], safeV) : safeV;
+        map[`${p.key}_v`] = safeV.toFixed(3);
+        map[`${p.key}_min`] = nextMin.toFixed(3);
+        map[`${p.key}_max`] = nextMax.toFixed(3);
+        map[`${p.key}_fb`] = t1.power !== 0 ? "OK" : t1.fb[i];
+        map[`${p.key}_rev`] = String(t1.rev[i]);
+      });
+    } else if (activeTab === 2) {
+      map.lastAction = t2.lastAction;
+      PODS.forEach((p, i) => {
+        map[`${p.key}_deg`] = (t2.src[i] === "PREFERENCES" ? (Math.sin(simPhase + i) * 0.2) : (12 + i * 5)).toFixed(2);
+        map[`${p.key}_raw`] = t2.raw[i].toFixed(1);
+        map[`${p.key}_src`] = t2.src[i];
+        map[`${p.key}_vel`] = t2.driveOn ? (0.62 + i * 0.01).toFixed(2) : "0.00";
+        map[`${p.key}_rev`] = String(t2.rev[i]);
+      });
+    } else {
+      const x = Math.sin(simPhase * 0.5) * 32, y = Math.cos(simPhase * 0.4) * 28;
+      map.status = "READY";
+      map.xCm = x.toFixed(1); map.yCm = y.toFixed(1);
+      map.headingDeg = (Math.sin(simPhase * 0.3) * 90).toFixed(1);
+      map.xDir = Math.abs(x) >= 5 ? (x > 0 ? "FORWARD" : "REVERSED") : "WAIT";
+      map.yDir = Math.abs(y) >= 5 ? (y > 0 ? "FORWARD" : "REVERSED") : "WAIT";
+    }
+    updateFromTelemetry(map);
+  }, 80);
+}
+function stopSimulation() {
+  simMode = false;
+  if (simTimer) { clearInterval(simTimer); simTimer = null; }
+  setConnBadge("未連線", "");
+  document.getElementById("btnSim").textContent = "離線模擬預覽";
+}
+function handleSimSend(obj) {
+  if (obj.messageID === "initOpMode") document.getElementById("opModeBadge").textContent = `OpMode: ${obj.data} (RUNNING)`;
+  if (obj.messageID === "stopActiveOpMode") document.getElementById("opModeBadge").textContent = `OpMode: None (STOPPED)`;
+}
+function handleSimFields(map) {
+  if (map.resetTrigger && activeTab === 1) { t1.min = [null,null,null,null]; t1.max = [null,null,null,null]; }
+  if (map.saveOffsetTrigger) { t2.lastAction = "SAVED_4_OF_4"; t2.src = ["PREFERENCES","PREFERENCES","PREFERENCES","PREFERENCES"]; }
+  if (map.clearOffsetTrigger) { t2.lastAction = "CLEARED"; t2.src = ["CONSTANTS","CONSTANTS","CONSTANTS","CONSTANTS"]; }
+  if (map.resetTrigger && activeTab === 3) { simPhase = 0; }
+}
+
+buildPodCards();
+</script>
+</body>
+</html>

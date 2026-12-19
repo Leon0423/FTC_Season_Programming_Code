@@ -1,0 +1,1703 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC 射球距離-轉速查表與擬合工具</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #f59e0b; }
+  .key-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+  .key-row input { width: 100%; padding: 4px 7px; font-size: 11.5px; }
+  .key-row label { font-size: 10.5px; color: var(--muted); display: block; margin-bottom: 2px; }
+  .telem-raw {
+    margin-top: 8px; max-height: 90px; overflow-y: auto; font-family: Consolas, monospace;
+    font-size: 11px; color: #93c5fd; background: var(--code-bg); padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--border); display: none;
+  }
+  .telem-raw.open { display: block; }
+  .chart-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--muted); align-items: center; }
+  .legend label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
+  .chart-wrap { height: 350px; cursor: crosshair; }
+  .chart-tooltip {
+    position: absolute; pointer-events: none; z-index: 10;
+    background: rgba(15, 23, 42, 0.96); border: 1px solid var(--border-bright);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #f1f5f9;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.5); min-width: 155px; display: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .chart-tooltip .tt-title { font-weight: 700; color: #38bdf8; margin-bottom: 4px; }
+  .chart-tooltip .tt-row { display: flex; justify-content: space-between; gap: 12px; }
+  .chart-hint { font-size: 11px; color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+  tbody tr.editing { background: var(--accent-dim); }
+  tbody tr.warn-row { background: var(--amber-dim); }
+  .note-cell { text-align: left; max-width: 125px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .write-opts {
+    margin-top: 8px; padding: 7px 9px; border-radius: 8px;
+    background: var(--input-bg); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--muted);
+  }
+  .write-opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  .write-opts .hint-line { font-size: 11px; color: var(--accent); margin-top: 2px; }
+  .drop-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 900px) { .drop-grid { grid-template-columns: repeat(2, 1fr); } }
+  .drop-ctrl-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border);
+    font-size: 11.5px; color: var(--muted);
+  }
+  .drop-ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .drop-ctrl-group input[type="number"] { width: 78px; padding: 4px 7px; font-size: 12px; }
+  .badge.drop-active { border-color: rgba(244, 63, 94, 0.55); background: rgba(244, 63, 94, 0.16); color: #fb7185; }
+  .badge.drop-active .dot { background: #f43f5e; box-shadow: 0 0 8px #f43f5e; }
+  .err-tag { font-size: 11px; padding: 1px 5px; border-radius: 4px; }
+  .err-tag.ok { color: var(--green); background: var(--green-dim); }
+  .err-tag.high { color: var(--amber); background: var(--amber-dim); }
+  .cell-input { width: 64px; padding: 3px 5px; font-size: 12px; text-align: right; }
+  .cell-input.text { width: 82px; text-align: left; }
+  .slider-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .slider-row input[type=range] { flex: 1; }
+  .probe-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .code-opts {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    margin-bottom: 10px; padding: 8px 10px; border-radius: 8px;
+    background: var(--input-bg); border: 1px solid var(--border); font-size: 12px; color: var(--muted);
+  }
+  .code-opts label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .code-opts input[type="number"] { width: 72px; padding: 3px 6px; font-size: 12px; }
+
+  /* Light Theme Refinements */
+  html[data-theme="light"] .telem-raw {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.1);
+    color: #0369a1;
+  }
+  html[data-theme="light"] .code-opts {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.09);
+    color: #475569;
+  }
+</style>
+</head>
+<body data-tool="shooter" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon">LUT</div>
+    <h1>FTC 射球距離-轉速查表與擬合工具</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線 Panels</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group" title="Panels WebSocket IP 與 Port">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" onchange="saveSettings()" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" onchange="saveSettings()" />
+    </div>
+    <button id="btnConn" onclick="toggleConnect()">連線 Panels</button>
+    <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--muted); cursor:pointer;" title="斷線時每 3 秒自動重連">
+      <input id="autoReconn" type="checkbox" onchange="saveSettings()" />自動重連
+    </label>
+    <button class="purple sm" onclick="loadSampleData()">範例數據</button>
+    <button class="secondary sm" onclick="exportJson()">匯出 JSON</button>
+    <button class="secondary sm" onclick="exportCsv()">匯出 CSV</button>
+    <button class="secondary sm" onclick="document.getElementById('fileIn').click()">匯入 JSON/CSV</button>
+    <input id="fileIn" type="file" accept=".json,.csv,.txt" style="display:none" onchange="importFile(event)" />
+  </div>
+</header>
+
+<main class="workspace wide-side">
+  <!-- Left Column -->
+  <div class="col">
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">1</span>新增實測命中點</h2>
+        <span style="font-size:11px; color:var(--muted)">Enter 快速新增</span>
+      </div>
+      <div class="form-grid" onkeydown="if(event.key==='Enter') addPointFromInputs()">
+        <div class="field">
+          <label>距離 Distance (inch)</label>
+          <input id="inDist" type="number" step="0.5" value="48" />
+        </div>
+        <div class="field">
+          <label>目標轉速 RPM</label>
+          <input id="inRpm" type="number" step="25" value="3200" />
+        </div>
+        <div class="field">
+          <label>羊角/出球角 Angle <span>選填</span></label>
+          <input id="inAngle" type="number" step="0.01" value="0.80" placeholder="可留空" />
+        </div>
+        <div class="field">
+          <label>備註 Note</label>
+          <input id="inNote" placeholder="例：正中進球" />
+        </div>
+      </div>
+      <div class="actions">
+        <button class="amber" onclick="captureFromPanels(true)" title="直接把 Panels 即時距離與轉速寫入數據表（含掉速備註）">⚡ 寫入 Panels 數據</button>
+        <button class="secondary" onclick="captureFromPanels(false)" title="將 Panels 即時數值填入上方欄位">📷 填入欄位</button>
+        <button class="green" onclick="addPointFromInputs()">＋ 手動新增</button>
+      </div>
+
+      <div class="write-opts">
+        <label><input id="optPreferTargetRpm" type="checkbox" checked onchange="saveSettings()" />優先寫入 <code>targetRPM</code></label>
+        <label><input id="optAppendDropNote" type="checkbox" checked onchange="saveSettings()" />備註附帶掉速數據</label>
+      </div>
+
+      <div class="sub-panel">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Panels 遙測 Key 設定</span>
+          <button class="ghost xs" onclick="toggleRawTelemetry()">檢視即時 Key</button>
+        </div>
+        <div class="key-row">
+          <div><label>距離 Key</label><input id="kDist" value="targetDistance" onchange="saveSettings()" /></div>
+          <div><label>轉速 Key</label><input id="kRpm" value="currentRPM" onchange="saveSettings()" /></div>
+          <div><label>角度 Key</label><input id="kAngle" value="hoodAngle" onchange="saveSettings()" /></div>
+        </div>
+        <div id="telemRaw" class="telem-raw">尚未收到 Panels 遙測封包...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">2</span>實測數據表（<span id="ptCount">0</span> 筆）</h2>
+        <div style="display:flex; gap:6px;">
+          <button id="btnUndo" class="secondary xs" onclick="undo()" disabled title="Ctrl+Z 復原上一步">↶ 復原</button>
+          <button class="secondary xs" onclick="mergeDuplicates()" title="將相同距離的多筆數據取平均">合併重複</button>
+          <button class="danger xs" onclick="clearPoints()">清空</button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>距離</th>
+              <th>RPM</th>
+              <th>Angle</th>
+              <th title="與二次擬合曲線的誤差 (RPM)">殘差</th>
+              <th style="text-align:left">備註</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="ptBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="step-num">3</span>任意距離即時預測</h2>
+        <strong id="probeDistVal" style="color:var(--accent); font-size:14px; font-variant-numeric:tabular-nums">60.0 in</strong>
+      </div>
+      <div class="slider-row">
+        <span id="probeMinLbl" style="font-size:11px; color:var(--muted)">10"</span>
+        <input id="probeSlider" type="range" min="10" max="140" step="0.5" value="60" oninput="updateProbe()" />
+        <span id="probeMaxLbl" style="font-size:11px; color:var(--muted)">140"</span>
+      </div>
+      <div class="probe-grid">
+        <div class="hud-box compact">
+          <div class="hud-label">線性插值 LUT</div>
+          <div id="probeLut" class="hud-val" style="color:var(--green); font-size:16px">--</div>
+          <div id="probeLutAng" class="hud-sub">Angle: --</div>
+        </div>
+        <div class="hud-box compact">
+          <div class="hud-label">二次擬合</div>
+          <div id="probeQuad" class="hud-val" style="color:var(--accent); font-size:16px">--</div>
+          <div id="probeQuadAng" class="hud-sub">Angle: --</div>
+        </div>
+        <div class="hud-box compact">
+          <div class="hud-label">線性回歸</div>
+          <div id="probeLin" class="hud-val" style="color:var(--purple); font-size:16px">--</div>
+          <div id="probeCubic" class="hud-sub">三次: --</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Column -->
+  <div class="col">
+    <div class="hud-grid cols-5">
+      <div class="hud-box">
+        <div class="hud-label">Panels 即時距離</div>
+        <div id="liveDist" class="hud-val" style="color:var(--amber)">--</div>
+        <div id="liveAngle" class="hud-sub">Angle: --</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Panels 即時 RPM</div>
+        <div id="liveRpm" class="hud-val" style="color:var(--green)">--</div>
+        <div id="liveTargetDiff" class="hud-sub">與 LUT 差值: --</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">線性擬合 R²</div>
+        <div id="r2Lin" class="hud-val" style="color:var(--purple)">--</div>
+        <div id="rmseLin" class="hud-sub">RMSE: --</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">二次擬合 R²</div>
+        <div id="r2Quad" class="hud-val" style="color:var(--accent)">--</div>
+        <div id="rmseQuad" class="hud-sub">RMSE: --</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">最大擬合誤差</div>
+        <div id="maxErrQuad" class="hud-val" style="color:var(--pink)">--</div>
+        <div id="rangeSummary" class="hud-sub">距離範圍: --</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>射球轉速掉速偵測 &amp; 遠端調速（Test_6b）</h2>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <span id="shotStateBadge" class="badge"><span class="dot"></span>等待資料</span>
+          <button class="green sm" onclick="startShooterLookupOpMode()" title="透過 Panels 遠端 Init 並 Start Test_6b_Shooter_Lookup">▶ 啟動 Test_6b</button>
+          <button class="amber sm" onclick="captureFromPanels(true)" title="立即寫入目前距離、轉速與掉速數據">⚡ 寫入數據</button>
+        </div>
+      </div>
+      <div class="drop-grid">
+        <div class="hud-box compact">
+          <div class="hud-label">上次射球掉速</div>
+          <div id="dropLastRpm" class="hud-val" style="color:var(--pink); font-size:17px">--</div>
+          <div id="dropLastPct" class="hud-sub">掉速佔比: --</div>
+        </div>
+        <div class="hud-box compact">
+          <div class="hud-label">掉速最低轉速</div>
+          <div id="dropMinRpm" class="hud-val" style="color:var(--amber); font-size:17px">--</div>
+          <div id="dropPreRpm" class="hud-sub">射前基準: --</div>
+        </div>
+        <div class="hud-box compact">
+          <div class="hud-label">回速時間</div>
+          <div id="dropRecMs" class="hud-val" style="color:var(--accent); font-size:17px">--</div>
+          <div id="dropTargetSub" class="hud-sub">目標 RPM: --</div>
+        </div>
+        <div class="hud-box compact">
+          <div class="hud-label">最大掉速 / 球數</div>
+          <div id="dropMaxRpm" class="hud-val" style="color:var(--purple); font-size:17px">--</div>
+          <div id="dropShotCount" class="hud-sub">累計偵測: 0 球</div>
+        </div>
+      </div>
+      <div class="drop-ctrl-bar">
+        <div class="drop-ctrl-group">
+          <span>遠端目標 RPM：</span>
+          <button class="secondary xs" onclick="nudgeTargetRpm(-50)">-50</button>
+          <input id="remoteRpmInput" type="number" step="25" value="3400" onkeydown="if(event.key==='Enter') applyRemoteRpm()" />
+          <button class="secondary xs" onclick="nudgeTargetRpm(50)">+50</button>
+          <button class="xs" onclick="applyRemoteRpm()">套用</button>
+          <button id="btnToggleFw" class="secondary xs" onclick="toggleFlywheelRemote()">飛輪開關</button>
+          <button class="secondary xs" onclick="resetShotStatsRemote()">重設掉速</button>
+        </div>
+        <span id="liveExtraStatus">砲台: -- | Intake: --</span>
+      </div>
+    </div>
+
+    <div id="diagBanner" class="alert-bar"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>距離 vs 轉速 / 角度曲線圖</h2>
+        <div class="chart-toolbar">
+          <div class="pill-group" role="tablist">
+            <button id="modeRpm" class="active" onclick="setChartMode('rpm')">RPM 曲線</button>
+            <button id="modeAngle" onclick="setChartMode('angle')">Angle 曲線</button>
+            <button id="modeDual" onclick="setChartMode('dual')">雙軸對照</button>
+          </div>
+          <div class="legend">
+            <label><input id="showLut" type="checkbox" checked onchange="renderAll()" /><span style="color:#22c55e">━━ LUT</span></label>
+            <label><input id="showQuad" type="checkbox" checked onchange="renderAll()" /><span style="color:#38bdf8">--- 二次</span></label>
+            <label><input id="showLin" type="checkbox" onchange="renderAll()" /><span style="color:#a78bfa">··· 線性</span></label>
+            <label><input id="showCubic" type="checkbox" onchange="renderAll()" /><span style="color:#f472b6">-·- 三次</span></label>
+          </div>
+        </div>
+      </div>
+      <div class="chart-wrap" id="chartWrap">
+        <canvas id="fitChart"></canvas>
+        <div id="chartTooltip" class="chart-tooltip"></div>
+      </div>
+      <div class="chart-hint">
+        <span id="chartCursorInfo"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>產出 Java 程式碼（可直接貼入 Flywheel / Shooter 類別）</h2>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <select id="codeMode" onchange="saveSettings(); renderAll();">
+            <option value="lut">線性插值查表（推薦，最準確）</option>
+            <option value="quad">二次多項式公式（簡潔平滑）</option>
+            <option value="lin">線性回歸公式</option>
+            <option value="cubic">三次多項式公式</option>
+          </select>
+          <button class="green sm" onclick="copyJava()">📋 複製程式碼</button>
+        </div>
+      </div>
+      <div class="code-opts">
+        <label><input id="optIncludeAngle" type="checkbox" checked onchange="saveSettings(); renderAll();" />同時產出 Angle 查表 / 函式</label>
+        <label><input id="optWrapClass" type="checkbox" onchange="saveSettings(); renderAll();" />包裝成完整 ShooterLUT 類別</label>
+        <label>RPM 下限 <input id="optMinRpm" type="number" step="50" value="1500" onchange="saveSettings(); renderAll();" /></label>
+        <label>RPM 上限 <input id="optMaxRpm" type="number" step="50" value="5200" onchange="saveSettings(); renderAll();" /></label>
+      </div>
+      <pre id="javaOutput">// 請新增至少 2 筆實測距離與轉速數據</pre>
+    </div>
+  </div>
+</main>
+
+<div id="toastStack" class="toast-stack"></div>
+
+<script>
+const STORAGE_KEY = "ftc_shooter_lut_points_v1";
+const SETTINGS_KEY = "ftc_shooter_lut_settings_v2";
+
+let points = [];
+let historyStack = [];
+let editingIndex = -1;
+let chartMode = "rpm"; // 'rpm' | 'angle' | 'dual'
+let ws = null;
+let reconnTimer = null;
+let manualClose = false;
+let liveTelemetry = {
+  dist: null, rpm: null, targetRpm: null, errorRpm: null, angle: null,
+  turretDeg: null, intakeMode: null, flywheelEnabled: null,
+  inShot: false, shotCount: 0,
+  lastPreShotRpm: 0, lastMinRpm: 0, lastDropRpm: 0, lastDropPct: 0,
+  lastRecoveryMs: 0, maxDropRpm: 0,
+  recordSeq: null,
+  rawLines: []
+};
+let configurablesMap = {};
+let lastChartMeta = null;
+let isDraggingProbe = false;
+
+// ===================== TOAST & UNDO =====================
+function showToast(msg, type = "ok") {
+  const stack = document.getElementById("toastStack");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  stack.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transition = "opacity 0.25s";
+    setTimeout(() => el.remove(), 260);
+  }, 2600);
+}
+
+function pushHistory() {
+  historyStack.push(JSON.stringify(points));
+  if (historyStack.length > 30) historyStack.shift();
+  document.getElementById("btnUndo").disabled = historyStack.length === 0;
+}
+
+function undo() {
+  if (!historyStack.length) return;
+  points = JSON.parse(historyStack.pop());
+  editingIndex = -1;
+  document.getElementById("btnUndo").disabled = historyStack.length === 0;
+  saveToStorage();
+  renderAll();
+  showToast("已復原上一步操作", "ok");
+}
+
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
+    e.preventDefault();
+    undo();
+  }
+});
+
+// ===================== STORAGE & SETTINGS =====================
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    if (s.hostIp) document.getElementById("hostIp").value = s.hostIp;
+    if (s.wsPort) document.getElementById("wsPort").value = s.wsPort;
+    if (typeof s.autoReconn === "boolean") document.getElementById("autoReconn").checked = s.autoReconn;
+    if (s.kDist) document.getElementById("kDist").value = s.kDist;
+    if (s.kRpm) document.getElementById("kRpm").value = s.kRpm;
+    if (s.kAngle) document.getElementById("kAngle").value = s.kAngle;
+    if (s.codeMode) document.getElementById("codeMode").value = s.codeMode;
+    if (typeof s.optIncludeAngle === "boolean") document.getElementById("optIncludeAngle").checked = s.optIncludeAngle;
+    if (typeof s.optWrapClass === "boolean") document.getElementById("optWrapClass").checked = s.optWrapClass;
+    if (typeof s.optPreferTargetRpm === "boolean") document.getElementById("optPreferTargetRpm").checked = s.optPreferTargetRpm;
+    if (typeof s.optAppendDropNote === "boolean") document.getElementById("optAppendDropNote").checked = s.optAppendDropNote;
+    if (s.optMinRpm !== undefined) document.getElementById("optMinRpm").value = s.optMinRpm;
+    if (s.optMaxRpm !== undefined) document.getElementById("optMaxRpm").value = s.optMaxRpm;
+  } catch {}
+}
+
+function saveSettings() {
+  try {
+    const s = {
+      hostIp: document.getElementById("hostIp").value.trim(),
+      wsPort: document.getElementById("wsPort").value.trim(),
+      autoReconn: document.getElementById("autoReconn").checked,
+      kDist: document.getElementById("kDist").value.trim(),
+      kRpm: document.getElementById("kRpm").value.trim(),
+      kAngle: document.getElementById("kAngle").value.trim(),
+      codeMode: document.getElementById("codeMode").value,
+      optIncludeAngle: document.getElementById("optIncludeAngle").checked,
+      optWrapClass: document.getElementById("optWrapClass").checked,
+      optPreferTargetRpm: document.getElementById("optPreferTargetRpm").checked,
+      optAppendDropNote: document.getElementById("optAppendDropNote").checked,
+      optMinRpm: parseFloat(document.getElementById("optMinRpm").value) || 1500,
+      optMaxRpm: parseFloat(document.getElementById("optMaxRpm").value) || 5200
+    };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  } catch {}
+}
+
+function loadFromStorage() {
+  loadSettings();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) points = sanitizePoints(parsed);
+    }
+  } catch {}
+  if (!points.length) loadSampleData(false);
+  else renderAll();
+}
+
+function saveToStorage() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(points)); } catch {}
+}
+
+function sanitizePoints(arr) {
+  return arr
+    .filter(p => p && isFinite(Number(p.dist)) && isFinite(Number(p.rpm)))
+    .map(p => ({
+      dist: Number(p.dist),
+      rpm: Number(p.rpm),
+      angle: (p.angle !== null && p.angle !== undefined && p.angle !== "" && isFinite(Number(p.angle))) ? Number(p.angle) : null,
+      note: p.note ? String(p.note) : ""
+    }));
+}
+
+function loadSampleData(overwrite = true) {
+  if (overwrite && points.length && !confirm("確定要用範例數據覆蓋目前資料？")) return;
+  if (overwrite && points.length) pushHistory();
+  points = [
+    { dist: 24, rpm: 2550, angle: 0.96, note: "近距離" },
+    { dist: 42, rpm: 2950, angle: 0.88, note: "中近距離" },
+    { dist: 60, rpm: 3350, angle: 0.80, note: "中距離" },
+    { dist: 84, rpm: 3880, angle: 0.72, note: "中遠距離" },
+    { dist: 108, rpm: 4480, angle: 0.66, note: "遠距離" }
+  ];
+  editingIndex = -1;
+  saveToStorage();
+  renderAll();
+  if (overwrite) showToast("已載入 5 筆範例數據", "ok");
+}
+
+// ===================== POINT CRUD =====================
+function addPointFromInputs() {
+  const dist = parseFloat(document.getElementById("inDist").value);
+  const rpm = parseFloat(document.getElementById("inRpm").value);
+  const angleVal = document.getElementById("inAngle").value.trim();
+  const angle = angleVal === "" ? null : parseFloat(angleVal);
+  const note = document.getElementById("inNote").value.trim();
+  if (!isFinite(dist) || !isFinite(rpm)) {
+    showToast("請輸入有效的距離與 RPM！", "err");
+    return;
+  }
+  pushHistory();
+  points.push({ dist, rpm, angle: (angle !== null && isFinite(angle)) ? angle : null, note });
+  points.sort((a, b) => a.dist - b.dist);
+  editingIndex = -1;
+  saveToStorage();
+  renderAll();
+  showToast(`已新增：${dist.toFixed(1)}" → ${Math.round(rpm)} RPM`, "ok");
+}
+
+function startEdit(idx) {
+  editingIndex = idx;
+  renderTableOnly();
+}
+
+function cancelEdit() {
+  editingIndex = -1;
+  renderTableOnly();
+}
+
+function saveEdit(idx) {
+  const d = parseFloat(document.getElementById(`edDist_${idx}`).value);
+  const r = parseFloat(document.getElementById(`edRpm_${idx}`).value);
+  const aStr = document.getElementById(`edAng_${idx}`).value.trim();
+  const a = aStr === "" ? null : parseFloat(aStr);
+  const n = document.getElementById(`edNote_${idx}`).value.trim();
+  if (!isFinite(d) || !isFinite(r)) {
+    showToast("距離與 RPM 必須為有效數字", "err");
+    return;
+  }
+  pushHistory();
+  points[idx] = { dist: d, rpm: r, angle: (a !== null && isFinite(a)) ? a : null, note: n };
+  editingIndex = -1;
+  saveToStorage();
+  renderAll();
+  showToast("已更新數據點", "ok");
+}
+
+function deletePoint(idx) {
+  pushHistory();
+  points.splice(idx, 1);
+  if (editingIndex === idx) editingIndex = -1;
+  saveToStorage();
+  renderAll();
+}
+
+function clearPoints() {
+  if (!points.length) return;
+  if (!confirm("確定清空所有數據點？")) return;
+  pushHistory();
+  points = [];
+  editingIndex = -1;
+  saveToStorage();
+  renderAll();
+  showToast("已清空所有數據點（可按復原還原）", "warn");
+}
+
+function mergeDuplicates() {
+  if (points.length < 2) return;
+  const groups = new Map();
+  for (const p of points) {
+    const key = p.dist.toFixed(1);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  if (groups.size === points.length) {
+    showToast("目前沒有相同距離的重複點", "ok");
+    return;
+  }
+  pushHistory();
+  const merged = [];
+  for (const [, list] of groups) {
+    const dist = list.reduce((s, p) => s + p.dist, 0) / list.length;
+    const rpm = list.reduce((s, p) => s + p.rpm, 0) / list.length;
+    const angs = list.filter(p => p.angle !== null);
+    const angle = angs.length ? angs.reduce((s, p) => s + p.angle, 0) / angs.length : null;
+    const notes = [...new Set(list.map(p => p.note).filter(Boolean))].join("; ");
+    merged.push({ dist, rpm, angle, note: notes });
+  }
+  const removed = points.length - merged.length;
+  points = merged.sort((a, b) => a.dist - b.dist);
+  saveToStorage();
+  renderAll();
+  showToast(`已合併 ${removed} 筆重複距離數據（取平均值）`, "ok");
+}
+
+// ===================== WEBSOCKET PANELS =====================
+function setBadge(state, text) {
+  const b = document.getElementById("connBadge");
+  b.className = "badge" + (state ? " " + state : "");
+  b.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function toggleConnect() {
+  clearTimeout(reconnTimer);
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    manualClose = true;
+    ws.close();
+    return;
+  }
+  manualClose = false;
+  connectPanels();
+}
+
+function connectPanels() {
+  const ip = document.getElementById("hostIp").value.trim();
+  const port = document.getElementById("wsPort").value.trim();
+  if (!ip || !port) { showToast("請輸入 Panels IP 與 Port", "err"); return; }
+
+  setBadge("warn", "連線中...");
+  document.getElementById("btnConn").textContent = "取消連線";
+
+  try {
+    ws = new WebSocket(`ws://${ip}:${port}/`);
+  } catch (e) {
+    setBadge("err", "連線位址無效");
+    document.getElementById("btnConn").textContent = "連線 Panels";
+    showToast("WebSocket 位址格式錯誤", "err");
+    return;
+  }
+
+  ws.onopen = () => {
+    setBadge("ok", "已連線 Panels");
+    document.getElementById("btnConn").textContent = "中斷連線";
+    liveTelemetry.recordSeq = null;
+    configurablesMap = {};
+    showToast(`已連線至 Panels (${ip}:${port})`, "ok");
+  };
+
+  ws.onerror = () => {
+    setBadge("err", "連線錯誤");
+  };
+
+  ws.onclose = () => {
+    setBadge("", "未連線 Panels");
+    document.getElementById("btnConn").textContent = "連線 Panels";
+    liveTelemetry.recordSeq = null;
+    if (!manualClose && document.getElementById("autoReconn").checked) {
+      setBadge("warn", "3秒後重連...");
+      reconnTimer = setTimeout(connectPanels, 3000);
+    }
+  };
+
+  ws.onmessage = (ev) => {
+    try {
+      const m = JSON.parse(ev.data);
+      if (m.pluginID === "com.bylazar.configurables" && (m.messageID === "initialConfigurables" || m.messageID === "configurables")) {
+        configurablesMap = {};
+        for (const [cls, items] of Object.entries(m.data || {})) {
+          if (!Array.isArray(items)) continue;
+          configurablesMap[cls] = {};
+          for (const it of items) configurablesMap[cls][it.fieldName] = { id: it.id, value: it.value };
+        }
+        return;
+      }
+      if (m.pluginID === "com.bylazar.telemetry") {
+        const lines = Array.isArray(m.data) ? m.data : (m.data?.lines || []);
+        liveTelemetry.rawLines = lines.map(String);
+        const rawEl = document.getElementById("telemRaw");
+        if (rawEl.classList.contains("open")) {
+          rawEl.textContent = liveTelemetry.rawLines.join("\n") || "(空封包)";
+        }
+
+        const kd = document.getElementById("kDist").value.trim().toLowerCase();
+        const kr = document.getElementById("kRpm").value.trim().toLowerCase();
+        const ka = document.getElementById("kAngle").value.trim().toLowerCase();
+        let updated = false;
+        let shotUpdated = false;
+        let nextRecordSeq = null;
+
+        for (const line of liveTelemetry.rawLines) {
+          const idx = line.indexOf(":");
+          if (idx < 0) continue;
+          const k = line.slice(0, idx).trim().toLowerCase();
+          const rawVal = line.slice(idx + 1).trim();
+
+          if (k === "intakemode") { liveTelemetry.intakeMode = rawVal; shotUpdated = true; continue; }
+          if (k === "flywheelenabled") { liveTelemetry.flywheelEnabled = rawVal.toLowerCase() === "true"; shotUpdated = true; continue; }
+          if (k === "inshot") { liveTelemetry.inShot = rawVal.toLowerCase() === "true"; shotUpdated = true; continue; }
+
+          const v = parseFloat(rawVal);
+          if (!isFinite(v)) continue;
+          if (k === kd || k === "distance") {
+            liveTelemetry.dist = v;
+            document.getElementById("liveDist").textContent = v.toFixed(1) + " in";
+            updated = true;
+          }
+          if (k === kr || k === "current rpm" || k === "currentrpm") {
+            liveTelemetry.rpm = v;
+            document.getElementById("liveRpm").textContent = v.toFixed(0);
+            updated = true;
+          }
+          if (k === "targetrpm") {
+            liveTelemetry.targetRpm = v;
+            shotUpdated = true;
+            updated = true;
+          }
+          if (k === "errorrpm") { liveTelemetry.errorRpm = v; shotUpdated = true; }
+          if (k === "turretdeg") { liveTelemetry.turretDeg = v; shotUpdated = true; }
+          if (k === "shotcount") { liveTelemetry.shotCount = Math.round(v); shotUpdated = true; }
+          if (k === "lastpreshotrpm") { liveTelemetry.lastPreShotRpm = v; shotUpdated = true; }
+          if (k === "lastminrpm") { liveTelemetry.lastMinRpm = v; shotUpdated = true; }
+          if (k === "lastdroprpm") { liveTelemetry.lastDropRpm = v; shotUpdated = true; }
+          if (k === "lastdroppct") { liveTelemetry.lastDropPct = v; shotUpdated = true; }
+          if (k === "lastrecoveryms") { liveTelemetry.lastRecoveryMs = v; shotUpdated = true; }
+          if (k === "maxdroprpm") { liveTelemetry.maxDropRpm = v; shotUpdated = true; }
+          if (k === "recordseq") { nextRecordSeq = Math.round(v); }
+          if (ka && (k === ka || k === "angle" || k === "hoodangle")) {
+            liveTelemetry.angle = v;
+            document.getElementById("liveAngle").textContent = `Angle: ${v.toFixed(2)}`;
+            updated = true;
+          }
+        }
+        if (shotUpdated) updateShotDropHud();
+        if (updated) {
+          updateLiveDiff();
+          drawFitChart();
+        }
+        if (nextRecordSeq !== null) {
+          if (liveTelemetry.recordSeq !== null && nextRecordSeq > liveTelemetry.recordSeq) {
+            liveTelemetry.recordSeq = nextRecordSeq;
+            captureFromPanels(true, "手把 X 鍵");
+          } else {
+            liveTelemetry.recordSeq = nextRecordSeq;
+          }
+        }
+      }
+    } catch {}
+  };
+}
+
+function sendWs(obj) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    showToast("尚未連線至 Panels", "warn");
+    return false;
+  }
+  ws.send(JSON.stringify(obj));
+  return true;
+}
+
+function sendShooterLookupFields(map) {
+  const cls = Object.keys(configurablesMap).find(c => /ShooterLookupTuner/i.test(c));
+  if (!cls) {
+    showToast("找不到 _6b_ShooterLookupTuner，請先啟動 Test_6b_Shooter_Lookup", "warn");
+    return false;
+  }
+  const fields = configurablesMap[cls] || {};
+  const payload = [];
+  for (const [k, v] of Object.entries(map)) {
+    if (fields[k]) payload.push({ id: fields[k].id, newValueString: String(v) });
+  }
+  if (!payload.length) {
+    showToast("Panels 尚未同步對應的可調欄位", "warn");
+    return false;
+  }
+  return sendWs({ pluginID: "com.bylazar.configurables", messageID: "updatedConfigurable", data: payload });
+}
+
+function startShooterLookupOpMode() {
+  if (!sendWs({ pluginID: "com.bylazar.opmodecontrol", messageID: "initOpMode", data: "Test_6b_Shooter_Lookup" })) return;
+  setTimeout(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ pluginID: "com.bylazar.opmodecontrol", messageID: "startActiveOpMode", data: "" }));
+    }
+  }, 900);
+  showToast("正在啟動 Test_6b_Shooter_Lookup...", "ok");
+}
+
+function applyRemoteRpm() {
+  const v = parseFloat(document.getElementById("remoteRpmInput").value);
+  if (!isFinite(v) || v < 0) { showToast("請輸入有效轉速", "err"); return; }
+  const clipped = Math.max(0, Math.min(6000, Math.round(v)));
+  document.getElementById("remoteRpmInput").value = clipped;
+  if (sendShooterLookupFields({ targetRPM: clipped, flywheelEnabled: true })) {
+    showToast(`已設定目標轉速：${clipped} RPM`, "ok");
+  }
+}
+
+function nudgeTargetRpm(delta) {
+  const base = (liveTelemetry.targetRpm !== null && liveTelemetry.targetRpm > 0)
+    ? liveTelemetry.targetRpm
+    : (parseFloat(document.getElementById("remoteRpmInput").value) || 3400);
+  const next = Math.max(0, Math.min(6000, Math.round(base + delta)));
+  document.getElementById("remoteRpmInput").value = next;
+  if (sendShooterLookupFields({ targetRPM: next, flywheelEnabled: true })) {
+    showToast(`目標轉速 → ${next} RPM`, "ok");
+  }
+}
+
+function toggleFlywheelRemote() {
+  const next = liveTelemetry.flywheelEnabled === null ? false : !liveTelemetry.flywheelEnabled;
+  if (sendShooterLookupFields({ flywheelEnabled: next })) {
+    showToast(next ? "已開啟飛輪" : "已關閉飛輪", "ok");
+  }
+}
+
+function resetShotStatsRemote() {
+  if (sendShooterLookupFields({ resetShotStats: true })) {
+    showToast("已重設射球掉速統計", "ok");
+  }
+}
+
+function updateShotDropHud() {
+  const badge = document.getElementById("shotStateBadge");
+  if (liveTelemetry.inShot) {
+    badge.className = "badge drop-active";
+    badge.innerHTML = `<span class="dot"></span>偵測到射球掉速中`;
+  } else if (liveTelemetry.flywheelEnabled === false) {
+    badge.className = "badge warn";
+    badge.innerHTML = `<span class="dot"></span>飛輪已關閉`;
+  } else {
+    badge.className = "badge ok";
+    badge.innerHTML = `<span class="dot"></span>監測中（${liveTelemetry.shotCount} 球）`;
+  }
+
+  const hasDrop = liveTelemetry.lastDropRpm > 0.5 || liveTelemetry.shotCount > 0;
+  document.getElementById("dropLastRpm").textContent = hasDrop ? `-${Math.round(liveTelemetry.lastDropRpm)} RPM` : "--";
+  document.getElementById("dropLastPct").textContent = hasDrop ? `掉速佔比: ${liveTelemetry.lastDropPct.toFixed(1)}%` : "掉速佔比: --";
+  document.getElementById("dropMinRpm").textContent = hasDrop ? `${Math.round(liveTelemetry.lastMinRpm)} RPM` : "--";
+  document.getElementById("dropPreRpm").textContent = hasDrop ? `射前基準: ${Math.round(liveTelemetry.lastPreShotRpm)} RPM` : "射前基準: --";
+  document.getElementById("dropRecMs").textContent = liveTelemetry.lastRecoveryMs > 0 ? `${Math.round(liveTelemetry.lastRecoveryMs)} ms` : (liveTelemetry.inShot ? "回速中..." : "--");
+
+  const tRpm = liveTelemetry.targetRpm !== null ? Math.round(liveTelemetry.targetRpm) : "--";
+  const eRpm = liveTelemetry.errorRpm !== null ? `${liveTelemetry.errorRpm >= 0 ? "+" : ""}${Math.round(liveTelemetry.errorRpm)}` : "--";
+  document.getElementById("dropTargetSub").textContent = `目標: ${tRpm} | 誤差: ${eRpm}`;
+
+  document.getElementById("dropMaxRpm").textContent = liveTelemetry.maxDropRpm > 0.5 ? `-${Math.round(liveTelemetry.maxDropRpm)} RPM` : "--";
+  document.getElementById("dropShotCount").textContent = `累計偵測: ${liveTelemetry.shotCount} 球`;
+
+  const fwBtn = document.getElementById("btnToggleFw");
+  if (liveTelemetry.flywheelEnabled !== null) {
+    fwBtn.textContent = liveTelemetry.flywheelEnabled ? "關閉飛輪" : "開啟飛輪";
+  }
+
+  const inp = document.getElementById("remoteRpmInput");
+  if (liveTelemetry.targetRpm !== null && liveTelemetry.targetRpm > 0 && document.activeElement !== inp) {
+    inp.value = Math.round(liveTelemetry.targetRpm);
+  }
+
+  const tur = liveTelemetry.turretDeg !== null ? `${liveTelemetry.turretDeg.toFixed(1)}°` : "--";
+  const intk = liveTelemetry.intakeMode || "--";
+  document.getElementById("liveExtraStatus").textContent = `砲台: ${tur} | Intake: ${intk}`;
+}
+
+function updateLiveDiff() {
+  const el = document.getElementById("liveTargetDiff");
+  const targetTag = liveTelemetry.targetRpm !== null ? `目標 ${Math.round(liveTelemetry.targetRpm)}` : "";
+  const cmpRpm = (liveTelemetry.targetRpm !== null && liveTelemetry.targetRpm > 0) ? liveTelemetry.targetRpm : liveTelemetry.rpm;
+  if (liveTelemetry.dist !== null && cmpRpm !== null && points.length >= 2) {
+    const lut = interpolateLut(points, liveTelemetry.dist, "rpm");
+    if (lut !== null) {
+      const diff = cmpRpm - lut;
+      const sign = diff >= 0 ? "+" : "";
+      el.textContent = targetTag ? `${targetTag} | LUT ${sign}${Math.round(diff)}` : `與 LUT 差值: ${sign}${Math.round(diff)} RPM`;
+      return;
+    }
+  }
+  el.textContent = targetTag ? `${targetTag} | 與 LUT: --` : "與 LUT 差值: --";
+}
+
+function toggleRawTelemetry() {
+  const el = document.getElementById("telemRaw");
+  el.classList.toggle("open");
+  if (el.classList.contains("open") && liveTelemetry.rawLines.length) {
+    el.textContent = liveTelemetry.rawLines.join("\n");
+  }
+}
+
+function buildDropNoteSummary() {
+  if (liveTelemetry.lastDropRpm <= 0.5) return "";
+  const rec = liveTelemetry.lastRecoveryMs > 0 ? ` / 回速 ${Math.round(liveTelemetry.lastRecoveryMs)}ms` : "";
+  return `掉速 -${Math.round(liveTelemetry.lastDropRpm)} RPM (${liveTelemetry.lastDropPct.toFixed(1)}%)${rec}`;
+}
+
+function captureFromPanels(autoAdd = false, sourceLabel = "") {
+  const preferTarget = document.getElementById("optPreferTargetRpm")?.checked;
+  const chosenRpm = (preferTarget && liveTelemetry.targetRpm !== null && liveTelemetry.targetRpm > 0)
+    ? liveTelemetry.targetRpm
+    : liveTelemetry.rpm;
+
+  if (liveTelemetry.dist === null && chosenRpm === null) {
+    showToast("尚未收到 Panels 的距離或轉速遙測數據", "warn");
+    return;
+  }
+  if (liveTelemetry.dist !== null) document.getElementById("inDist").value = liveTelemetry.dist.toFixed(1);
+  if (chosenRpm !== null) document.getElementById("inRpm").value = Math.round(chosenRpm);
+  if (liveTelemetry.angle !== null) document.getElementById("inAngle").value = liveTelemetry.angle.toFixed(2);
+
+  const appendDrop = document.getElementById("optAppendDropNote")?.checked;
+  const dropSummary = appendDrop ? buildDropNoteSummary() : "";
+  const noteEl = document.getElementById("inNote");
+  const prevNote = noteEl.value.trim();
+  if (dropSummary) {
+    if (autoAdd && sourceLabel) {
+      noteEl.value = dropSummary;
+    } else if (!prevNote || prevNote.startsWith("掉速 -")) {
+      noteEl.value = dropSummary;
+    } else if (!prevNote.includes("掉速 -")) {
+      noteEl.value = `${prevNote} · ${dropSummary}`;
+    }
+  } else if (autoAdd && sourceLabel && prevNote.startsWith("掉速 -")) {
+    noteEl.value = "";
+  }
+
+  if (autoAdd) {
+    if (liveTelemetry.dist === null || chosenRpm === null) {
+      showToast("缺少距離或 RPM，僅填入現有欄位", "warn");
+      return;
+    }
+    addPointFromInputs();
+    if (sourceLabel) {
+      showToast(`${sourceLabel}已寫入：${liveTelemetry.dist.toFixed(1)}" → ${Math.round(chosenRpm)} RPM`, "ok");
+    }
+  } else {
+    showToast("已將 Panels 即時數值填入欄位", "ok");
+  }
+}
+
+// ===================== MATH: LUT & POLYNOMIAL FIT =====================
+function getUniqueSortedLut(pts, key = "rpm") {
+  const valid = pts.filter(p => p[key] !== null && isFinite(p[key]));
+  if (!valid.length) return [];
+  const groups = new Map();
+  for (const p of valid) {
+    const k = p.dist.toFixed(3);
+    if (!groups.has(k)) groups.set(k, { dist: p.dist, sum: 0, count: 0 });
+    const g = groups.get(k);
+    g.sum += p[key];
+    g.count += 1;
+  }
+  return Array.from(groups.values())
+    .map(g => ({ dist: g.dist, val: g.sum / g.count }))
+    .sort((a, b) => a.dist - b.dist);
+}
+
+function interpolateLut(pts, x, key = "rpm") {
+  const valid = getUniqueSortedLut(pts, key);
+  if (!valid.length) return null;
+  if (x <= valid[0].dist) return valid[0].val;
+  if (x >= valid[valid.length - 1].dist) return valid[valid.length - 1].val;
+  for (let i = 0; i < valid.length - 1; i++) {
+    const a = valid[i], b = valid[i + 1];
+    if (x >= a.dist && x <= b.dist) {
+      const denom = b.dist - a.dist;
+      const t = denom === 0 ? 0 : (x - a.dist) / denom;
+      return a.val + t * (b.val - a.val);
+    }
+  }
+  return valid[valid.length - 1].val;
+}
+
+function solveLinearSystem(A, b) {
+  const n = A.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) {
+      if (Math.abs(M[r][col]) > Math.abs(M[pivot][col])) pivot = r;
+    }
+    if (Math.abs(M[pivot][col]) < 1e-12) return null;
+    [M[col], M[pivot]] = [M[pivot], M[col]];
+    for (let r = col + 1; r < n; r++) {
+      const f = M[r][col] / M[col][col];
+      for (let c = col; c <= n; c++) M[r][c] -= f * M[col][c];
+    }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let sum = M[i][n];
+    for (let j = i + 1; j < n; j++) sum -= M[i][j] * x[j];
+    x[i] = sum / M[i][i];
+  }
+  return x;
+}
+
+function polyFit(pts, degree, key = "rpm") {
+  const valid = pts.filter(p => p[key] !== null && isFinite(p[key]));
+  if (valid.length <= degree) return null;
+  // Normalize x for better numerical stability on cubic/quadratic fits
+  const meanX = valid.reduce((s, p) => s + p.dist, 0) / valid.length;
+  const scaleX = Math.max(1, ...valid.map(p => Math.abs(p.dist - meanX)));
+
+  const m = degree + 1;
+  const A = Array.from({ length: m }, () => new Array(m).fill(0));
+  const b = new Array(m).fill(0);
+  for (const p of valid) {
+    const xn = (p.dist - meanX) / scaleX;
+    for (let r = 0; r < m; r++) {
+      for (let c = 0; c < m; c++) A[r][c] += Math.pow(xn, r + c);
+      b[r] += p[key] * Math.pow(xn, r);
+    }
+  }
+  const normCoeffs = solveLinearSystem(A, b);
+  if (!normCoeffs) return null;
+
+  // Convert back to unnormalized polynomial coefficients c0 + c1*x + c2*x^2 + ...
+  const coeffs = new Array(m).fill(0);
+  for (let k = 0; k < m; k++) {
+    const factor = normCoeffs[k] / Math.pow(scaleX, k);
+    // Expand (x - meanX)^k using binomial theorem
+    let binom = 1;
+    for (let j = 0; j <= k; j++) {
+      if (j > 0) binom = (binom * (k - j + 1)) / j;
+      coeffs[j] += factor * binom * Math.pow(-meanX, k - j);
+    }
+  }
+
+  const meanY = valid.reduce((s, p) => s + p[key], 0) / valid.length;
+  let ssTot = 0, ssRes = 0, maxErr = 0;
+  for (const p of valid) {
+    const err = Math.abs(p[key] - evalPoly(coeffs, p.dist));
+    ssTot += Math.pow(p[key] - meanY, 2);
+    ssRes += err * err;
+    if (err > maxErr) maxErr = err;
+  }
+  const r2 = ssTot > 0 ? 1 - ssRes / ssTot : 1;
+  const rmse = Math.sqrt(ssRes / valid.length);
+  return { coeffs, r2, rmse, maxErr };
+}
+
+function evalPoly(coeffs, x) {
+  let sum = 0, xp = 1;
+  for (let i = 0; i < coeffs.length; i++) {
+    sum += coeffs[i] * xp;
+    xp *= x;
+  }
+  return sum;
+}
+
+// ===================== RENDERING =====================
+let cachedFits = { lin: null, quad: null, cubic: null, linAng: null, quadAng: null, cubicAng: null };
+
+function computeFits() {
+  cachedFits = {
+    lin: polyFit(points, 1, "rpm"),
+    quad: polyFit(points, 2, "rpm"),
+    cubic: polyFit(points, 3, "rpm"),
+    linAng: polyFit(points, 1, "angle"),
+    quadAng: polyFit(points, 2, "angle"),
+    cubicAng: polyFit(points, 3, "angle")
+  };
+}
+
+function renderAll() {
+  points.sort((a, b) => a.dist - b.dist);
+  document.getElementById("ptCount").textContent = points.length;
+
+  computeFits();
+  updateProbeRange();
+  renderTableOnly();
+  renderHudAndDiagnostics();
+  updateProbe();
+  generateJavaCode();
+  updateLiveDiff();
+}
+
+function updateProbeRange() {
+  const slider = document.getElementById("probeSlider");
+  const minD = points.length ? Math.max(0, Math.floor(Math.min(...points.map(p => p.dist)) - 15)) : 10;
+  const computedMax = points.length ? Math.ceil(Math.max(140, Math.max(...points.map(p => p.dist)) + 20)) : 140;
+  slider.min = minD;
+  slider.max = computedMax;
+  if (parseFloat(slider.value) < minD) slider.value = minD;
+  if (parseFloat(slider.value) > computedMax) slider.value = computedMax;
+  document.getElementById("probeMinLbl").textContent = `${minD}"`;
+  document.getElementById("probeMaxLbl").textContent = `${computedMax}"`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function renderTableOnly() {
+  const tbody = document.getElementById("ptBody");
+  tbody.innerHTML = "";
+  if (!points.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:18px;">尚無實測數據，請從上方新增或載入範例</td></tr>`;
+    return;
+  }
+
+  const refFit = cachedFits.quad || cachedFits.lin;
+  points.forEach((p, idx) => {
+    const tr = document.createElement("tr");
+    if (idx === editingIndex) {
+      tr.className = "editing";
+      tr.innerHTML = `
+        <td><input id="edDist_${idx}" class="cell-input" type="number" step="0.5" value="${p.dist}" /></td>
+        <td><input id="edRpm_${idx}" class="cell-input" type="number" step="25" value="${p.rpm}" /></td>
+        <td><input id="edAng_${idx}" class="cell-input" type="number" step="0.01" value="${p.angle !== null ? p.angle : ""}" placeholder="--" /></td>
+        <td style="color:var(--muted)">--</td>
+        <td><input id="edNote_${idx}" class="cell-input text" value="${escapeHtml(p.note)}" /></td>
+        <td style="white-space:nowrap">
+          <button class="green xs" onclick="saveEdit(${idx})">存</button>
+          <button class="secondary xs" onclick="cancelEdit()">消</button>
+        </td>
+      `;
+    } else {
+      let errHtml = `<span style="color:var(--muted)">--</span>`;
+      let isHighErr = false;
+      if (refFit) {
+        const res = p.rpm - evalPoly(refFit.coeffs, p.dist);
+        const absRes = Math.abs(res);
+        isHighErr = absRes > Math.max(80, refFit.rmse * 1.8);
+        const cls = isHighErr ? "high" : "ok";
+        errHtml = `<span class="err-tag ${cls}">${res >= 0 ? "+" : ""}${Math.round(res)}</span>`;
+      }
+      if (isHighErr) tr.className = "warn-row";
+      tr.innerHTML = `
+        <td>${p.dist.toFixed(1)}"</td>
+        <td>${p.rpm.toFixed(0)}</td>
+        <td>${p.angle !== null ? p.angle.toFixed(2) : "--"}</td>
+        <td>${errHtml}</td>
+        <td class="note-cell" title="${escapeHtml(p.note)}">${escapeHtml(p.note) || "--"}</td>
+        <td style="white-space:nowrap">
+          <button class="secondary xs" onclick="startEdit(${idx})" title="編輯">編</button>
+          <button class="danger xs" onclick="deletePoint(${idx})" title="刪除">刪</button>
+        </td>
+      `;
+    }
+    tbody.appendChild(tr);
+  });
+}
+
+function renderHudAndDiagnostics() {
+  const { lin, quad } = cachedFits;
+  document.getElementById("r2Lin").textContent = lin ? lin.r2.toFixed(5) : "--";
+  document.getElementById("rmseLin").textContent = lin ? `RMSE: ${lin.rmse.toFixed(1)} RPM` : "RMSE: --";
+  document.getElementById("r2Quad").textContent = quad ? quad.r2.toFixed(5) : "--";
+  document.getElementById("rmseQuad").textContent = quad ? `RMSE: ${quad.rmse.toFixed(1)} RPM` : "RMSE: --";
+  document.getElementById("maxErrQuad").textContent = quad ? `±${Math.round(quad.maxErr)} RPM` : (lin ? `±${Math.round(lin.maxErr)} RPM` : "--");
+
+  if (points.length >= 2) {
+    document.getElementById("rangeSummary").textContent =
+      `範圍: ${points[0].dist.toFixed(0)}" ~ ${points[points.length - 1].dist.toFixed(0)}"`;
+  } else {
+    document.getElementById("rangeSummary").textContent = "距離範圍: --";
+  }
+
+  // Diagnostics
+  const warnings = [];
+  const distSet = new Set();
+  let dupCount = 0;
+  for (const p of points) {
+    const k = p.dist.toFixed(1);
+    if (distSet.has(k)) dupCount++;
+    distSet.add(k);
+  }
+  if (dupCount > 0) warnings.push(`偵測到 ${dupCount} 筆相同距離的重複點（查表將自動取平均，也可點「合併重複」）`);
+
+  let nonMono = false;
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].dist > points[i - 1].dist && points[i].rpm < points[i - 1].rpm - 30) {
+      nonMono = true;
+      break;
+    }
+  }
+  if (nonMono) warnings.push("部分數據出現「距離變遠但 RPM 下降」的非單調趨勢，請確認是否為實測誤差或羊角大幅調整");
+
+  if (quad && quad.maxErr > 120) {
+    warnings.push(`二次擬合最大殘差達 ${Math.round(quad.maxErr)} RPM，建議檢查橘色標記點或改用 LUT 插值`);
+  }
+
+  const banner = document.getElementById("diagBanner");
+  if (warnings.length) {
+    banner.innerHTML = `<span>⚠️</span><div>${warnings.join("；")}</div>`;
+    banner.classList.add("show");
+  } else {
+    banner.classList.remove("show");
+  }
+}
+
+function updateProbe() {
+  const d = parseFloat(document.getElementById("probeSlider").value);
+  document.getElementById("probeDistVal").textContent = d.toFixed(1) + " in";
+
+  const lutRpm = interpolateLut(points, d, "rpm");
+  const lutAng = interpolateLut(points, d, "angle");
+  document.getElementById("probeLut").textContent = lutRpm !== null ? `${Math.round(lutRpm)} RPM` : "--";
+  document.getElementById("probeLutAng").textContent = lutAng !== null ? `Angle: ${lutAng.toFixed(3)}` : "Angle: --";
+
+  const { lin, quad, cubic, quadAng } = cachedFits;
+  document.getElementById("probeQuad").textContent = quad ? `${Math.round(evalPoly(quad.coeffs, d))} RPM` : "--";
+  document.getElementById("probeQuadAng").textContent = quadAng ? `Angle: ${evalPoly(quadAng.coeffs, d).toFixed(3)}` : "Angle: --";
+  document.getElementById("probeLin").textContent = lin ? `${Math.round(evalPoly(lin.coeffs, d))} RPM` : "--";
+  document.getElementById("probeCubic").textContent = cubic ? `三次: ${Math.round(evalPoly(cubic.coeffs, d))} RPM` : "三次: --";
+
+  drawFitChart();
+}
+
+function setChartMode(mode) {
+  chartMode = mode;
+  document.getElementById("modeRpm").classList.toggle("active", mode === "rpm");
+  document.getElementById("modeAngle").classList.toggle("active", mode === "angle");
+  document.getElementById("modeDual").classList.toggle("active", mode === "dual");
+  drawFitChart();
+}
+
+// ===================== INTERACTIVE CHART =====================
+function drawFitChart() {
+  const canvas = document.getElementById("fitChart");
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const isDual = chartMode === "dual";
+  const isAngleOnly = chartMode === "angle";
+  const padL = 54, padR = isDual ? 50 : 22, padT = 18, padB = 32;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+
+  const allDists = points.map(p => p.dist);
+  if (liveTelemetry.dist !== null) allDists.push(liveTelemetry.dist);
+  const minX = 0;
+  const maxX = Math.ceil(Math.max(120, ...(allDists.length ? allDists.map(d => d + 15) : [120])) / 20) * 20;
+
+  // RPM Y-axis
+  const allRpms = points.map(p => p.rpm);
+  if (liveTelemetry.rpm !== null) allRpms.push(liveTelemetry.rpm);
+  const minRpm = 0;
+  const maxRpm = Math.ceil(Math.max(5000, ...(allRpms.length ? allRpms.map(r => r + 400) : [5000])) / 500) * 500;
+
+  // Angle Y-axis
+  const validAngles = points.filter(p => p.angle !== null).map(p => p.angle);
+  const minAng = validAngles.length ? Math.floor((Math.min(...validAngles) - 0.1) * 10) / 10 : 0;
+  const maxAng = validAngles.length ? Math.ceil((Math.max(...validAngles) + 0.1) * 10) / 10 : 1;
+  const safeMaxAng = maxAng <= minAng ? minAng + 1 : maxAng;
+
+  const xOf = x => padL + ((x - minX) / (maxX - minX)) * plotW;
+  const invX = px => minX + ((px - padL) / plotW) * (maxX - minX);
+  const yOfRpm = y => padT + plotH - ((y - minRpm) / (maxRpm - minRpm)) * plotH;
+  const yOfAng = y => padT + plotH - ((y - minAng) / (safeMaxAng - minAng)) * plotH;
+
+  // Grid & Axes
+  ctx.strokeStyle = "#19243d";
+  ctx.fillStyle = "#7a8fb0";
+  ctx.font = "11px Consolas, monospace";
+
+  // Horizontal grid
+  const ySteps = 5;
+  ctx.textAlign = "right";
+  for (let i = 0; i <= ySteps; i++) {
+    const frac = i / ySteps;
+    const py = padT + plotH * (1 - frac);
+    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
+    if (isAngleOnly) {
+      const val = minAng + frac * (safeMaxAng - minAng);
+      ctx.fillStyle = "#f472b6";
+      ctx.fillText(val.toFixed(2), padL - 6, py + 4);
+    } else {
+      const val = minRpm + frac * (maxRpm - minRpm);
+      ctx.fillStyle = "#7a8fb0";
+      ctx.fillText(String(Math.round(val)), padL - 6, py + 4);
+      if (isDual) {
+        const aVal = minAng + frac * (safeMaxAng - minAng);
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#f472b6";
+        ctx.fillText(aVal.toFixed(2), w - padR + 6, py + 4);
+        ctx.textAlign = "right";
+      }
+    }
+  }
+
+  // Vertical grid
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#7a8fb0";
+  const xStep = maxX <= 140 ? 20 : 40;
+  for (let x = 0; x <= maxX; x += xStep) {
+    const px = xOf(x);
+    ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, h - padB); ctx.stroke();
+    ctx.fillText(`${x}"`, px, h - 10);
+  }
+
+  // Clip plot region for curves
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padL, padT, plotW, plotH);
+  ctx.clip();
+
+  const showLut = document.getElementById("showLut").checked;
+  const showQuad = document.getElementById("showQuad").checked;
+  const showLin = document.getElementById("showLin").checked;
+  const showCubic = document.getElementById("showCubic").checked;
+
+  function drawPolyCurve(fit, yFn, color, width, dash = []) {
+    if (!fit || points.length < 2) return;
+    const startX = Math.max(minX, points[0].dist - 12);
+    const endX = Math.min(maxX, points[points.length - 1].dist + 12);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    const steps = 120;
+    for (let i = 0; i <= steps; i++) {
+      const x = startX + (endX - startX) * (i / steps);
+      const px = xOf(x), py = yFn(evalPoly(fit.coeffs, x));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function drawLutCurve(key, yFn, color, width, dash = []) {
+    const lutPts = getUniqueSortedLut(points, key);
+    if (lutPts.length < 2) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    lutPts.forEach((p, i) => {
+      const px = xOf(p.dist), py = yFn(p.val);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  if (!isAngleOnly) {
+    if (showLut) drawLutCurve("rpm", yOfRpm, "#22c55e", 2.3);
+    if (showQuad) drawPolyCurve(cachedFits.quad, yOfRpm, "#38bdf8", 1.9, [6, 4]);
+    if (showLin) drawPolyCurve(cachedFits.lin, yOfRpm, "#a78bfa", 1.6, [3, 4]);
+    if (showCubic) drawPolyCurve(cachedFits.cubic, yOfRpm, "#f472b6", 1.6, [8, 3, 2, 3]);
+  }
+  if (isAngleOnly || isDual) {
+    const angColor = isDual ? "rgba(244, 114, 182, 0.85)" : "#22c55e";
+    if (showLut) drawLutCurve("angle", yOfAng, angColor, isDual ? 1.8 : 2.3, isDual ? [4, 3] : []);
+    if (!isDual) {
+      if (showQuad) drawPolyCurve(cachedFits.quadAng, yOfAng, "#38bdf8", 1.9, [6, 4]);
+      if (showLin) drawPolyCurve(cachedFits.linAng, yOfAng, "#a78bfa", 1.6, [3, 4]);
+      if (showCubic) drawPolyCurve(cachedFits.cubicAng, yOfAng, "#f472b6", 1.6, [8, 3, 2, 3]);
+    }
+  }
+
+  // Probe vertical line + intersection dot
+  const probeD = parseFloat(document.getElementById("probeSlider").value);
+  const probePx = xOf(probeD);
+  ctx.strokeStyle = "rgba(167, 139, 250, 0.65)";
+  ctx.lineWidth = 1.3;
+  ctx.beginPath(); ctx.moveTo(probePx, padT); ctx.lineTo(probePx, padT + plotH); ctx.stroke();
+
+  if (!isAngleOnly) {
+    const pRpm = interpolateLut(points, probeD, "rpm");
+    if (pRpm !== null) {
+      ctx.fillStyle = "#a78bfa";
+      ctx.beginPath(); ctx.arc(probePx, yOfRpm(pRpm), 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+  } else {
+    const pAng = interpolateLut(points, probeD, "angle");
+    if (pAng !== null) {
+      ctx.fillStyle = "#a78bfa";
+      ctx.beginPath(); ctx.arc(probePx, yOfAng(pAng), 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Live Panels Robot Marker
+  if (liveTelemetry.dist !== null && liveTelemetry.rpm !== null && !isAngleOnly) {
+    const lx = xOf(liveTelemetry.dist), ly = yOfRpm(liveTelemetry.rpm);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(lx, ly, 11, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Data Points
+  const screenPoints = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (!isAngleOnly) {
+      const px = xOf(p.dist), py = yOfRpm(p.rpm);
+      screenPoints.push({ idx: i, px, py, p });
+      ctx.fillStyle = "#f59e0b";
+      ctx.beginPath(); ctx.arc(px, py, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#080d18"; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+    if ((isAngleOnly || isDual) && p.angle !== null) {
+      const px = xOf(p.dist), py = yOfAng(p.angle);
+      if (isAngleOnly) screenPoints.push({ idx: i, px, py, p });
+      ctx.fillStyle = "#f472b6";
+      ctx.beginPath(); ctx.arc(px, py, isDual ? 4 : 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#080d18"; ctx.lineWidth = 1.4; ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+
+  lastChartMeta = { padL, padR, padT, padB, plotW, plotH, minX, maxX, invX, screenPoints };
+}
+
+// Chart mouse interactions
+(function initChartEvents() {
+  const wrap = document.getElementById("chartWrap");
+  const tooltip = document.getElementById("chartTooltip");
+  const cursorInfo = document.getElementById("chartCursorInfo");
+
+  function setProbeFromEvent(e) {
+    if (!lastChartMeta) return;
+    const rect = wrap.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const dist = Math.max(0, Math.min(lastChartMeta.maxX, lastChartMeta.invX(mx)));
+    const slider = document.getElementById("probeSlider");
+    const clamped = Math.max(parseFloat(slider.min), Math.min(parseFloat(slider.max), Math.round(dist * 2) / 2));
+    slider.value = clamped;
+    updateProbe();
+  }
+
+  wrap.addEventListener("mousedown", (e) => {
+    isDraggingProbe = true;
+    setProbeFromEvent(e);
+  });
+  window.addEventListener("mouseup", () => { isDraggingProbe = false; });
+
+  wrap.addEventListener("mousemove", (e) => {
+    if (!lastChartMeta) return;
+    if (isDraggingProbe) setProbeFromEvent(e);
+
+    const rect = wrap.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    // Cursor distance info
+    if (mx >= lastChartMeta.padL && mx <= lastChartMeta.padL + lastChartMeta.plotW) {
+      const d = lastChartMeta.invX(mx);
+      const r = interpolateLut(points, d, "rpm");
+      cursorInfo.textContent = r !== null ? `游標：${d.toFixed(1)}" → LUT ${Math.round(r)} RPM` : `游標：${d.toFixed(1)}"`;
+    } else {
+      cursorInfo.textContent = "";
+    }
+
+    // Nearest point tooltip
+    let nearest = null, bestDist = 15;
+    for (const sp of lastChartMeta.screenPoints) {
+      const dd = Math.hypot(sp.px - mx, sp.py - my);
+      if (dd < bestDist) { bestDist = dd; nearest = sp; }
+    }
+
+    if (nearest) {
+      const p = nearest.p;
+      const refFit = cachedFits.quad || cachedFits.lin;
+      const res = refFit ? p.rpm - evalPoly(refFit.coeffs, p.dist) : null;
+      tooltip.innerHTML = `
+        <div class="tt-title">實測點 #${nearest.idx + 1} ${p.note ? `· ${escapeHtml(p.note)}` : ""}</div>
+        <div class="tt-row"><span>距離</span><strong>${p.dist.toFixed(1)} in</strong></div>
+        <div class="tt-row"><span>RPM</span><strong>${p.rpm.toFixed(0)}</strong></div>
+        <div class="tt-row"><span>Angle</span><strong>${p.angle !== null ? p.angle.toFixed(3) : "--"}</strong></div>
+        ${res !== null ? `<div class="tt-row"><span>擬合殘差</span><strong>${res >= 0 ? "+" : ""}${Math.round(res)} RPM</strong></div>` : ""}
+      `;
+      tooltip.style.display = "block";
+      const ttW = tooltip.offsetWidth || 170;
+      const left = (mx + 14 + ttW > rect.width) ? Math.max(8, mx - ttW - 14) : mx + 14;
+      const top = Math.max(8, Math.min(rect.height - 110, my - 20));
+      tooltip.style.left = left + "px";
+      tooltip.style.top = top + "px";
+    } else {
+      tooltip.style.display = "none";
+    }
+  });
+
+  wrap.addEventListener("mouseleave", () => {
+    tooltip.style.display = "none";
+    cursorInfo.textContent = "";
+  });
+})();
+
+// ===================== JAVA CODE GENERATOR =====================
+function generateJavaCode() {
+  const mode = document.getElementById("codeMode").value;
+  const includeAngle = document.getElementById("optIncludeAngle").checked;
+  const wrapClass = document.getElementById("optWrapClass").checked;
+  const minRpm = parseFloat(document.getElementById("optMinRpm").value) || 1500;
+  const maxRpm = parseFloat(document.getElementById("optMaxRpm").value) || 5200;
+  const out = document.getElementById("javaOutput");
+
+  if (points.length < 2) {
+    out.textContent = "// 請至少新增 2 筆實測距離與 RPM 數據";
+    return;
+  }
+
+  const rpmLut = getUniqueSortedLut(points, "rpm");
+  const angLut = getUniqueSortedLut(points, "angle");
+  const hasAngle = includeAngle && angLut.length >= 2;
+  const { lin, quad, cubic, linAng, quadAng, cubicAng } = cachedFits;
+
+  let body = "";
+
+  if (mode === "lut") {
+    const dArr = rpmLut.map(p => p.dist.toFixed(1)).join(", ");
+    const rArr = rpmLut.map(p => p.val.toFixed(1)).join(", ");
+    body +=
+`// 線性插值查表（距離：inch -> 飛輪轉速：RPM，共 ${rpmLut.length} 個節點）
+private static final double[] DIST_TABLE = { ${dArr} };
+private static final double[] RPM_TABLE  = { ${rArr} };
+
+public static double getTargetRPM(double distanceInch) {
+    return interpolate(DIST_TABLE, RPM_TABLE, distanceInch);
+}`;
+
+    if (hasAngle) {
+      const adArr = angLut.map(p => p.dist.toFixed(1)).join(", ");
+      const aArr = angLut.map(p => p.val.toFixed(3)).join(", ");
+      const sameDist = adArr === dArr;
+      body += "\n\n";
+      if (!sameDist) {
+        body += `private static final double[] ANGLE_DIST_TABLE = { ${adArr} };\n`;
+      }
+      body +=
+`private static final double[] ANGLE_TABLE = { ${aArr} };
+
+public static double getTargetAngle(double distanceInch) {
+    return interpolate(${sameDist ? "DIST_TABLE" : "ANGLE_DIST_TABLE"}, ANGLE_TABLE, distanceInch);
+}`;
+    }
+
+    body +=
+`
+
+private static double interpolate(double[] xs, double[] ys, double x) {
+    if (x <= xs[0]) return ys[0];
+    int last = xs.length - 1;
+    if (x >= xs[last]) return ys[last];
+    for (int i = 0; i < last; i++) {
+        if (x >= xs[i] && x <= xs[i + 1]) {
+            double denom = xs[i + 1] - xs[i];
+            if (denom == 0.0) return ys[i];
+            double t = (x - xs[i]) / denom;
+            return ys[i] + t * (ys[i + 1] - ys[i]);
+        }
+    }
+    return ys[last];
+}`;
+  } else if (mode === "quad") {
+    if (!quad) { out.textContent = "// 二次多項式需要至少 3 筆數據點"; return; }
+    const [c0, c1, c2] = quad.coeffs;
+    body +=
+`// 二次多項式擬合（R^2 = ${quad.r2.toFixed(5)}, RMSE = ${quad.rmse.toFixed(1)} RPM）
+public static double getTargetRPM(double d) {
+    double rpm = (${c2.toFixed(6)}) * d * d + (${c1.toFixed(4)}) * d + (${c0.toFixed(2)});
+    return com.qualcomm.robotcore.util.Range.clip(rpm, ${minRpm.toFixed(1)}, ${maxRpm.toFixed(1)});
+}`;
+    if (hasAngle && quadAng) {
+      const [a0, a1, a2] = quadAng.coeffs;
+      const minA = Math.min(...angLut.map(p => p.val));
+      const maxA = Math.max(...angLut.map(p => p.val));
+      body +=
+`
+
+// 角度二次多項式擬合（R^2 = ${quadAng.r2.toFixed(5)}）
+public static double getTargetAngle(double d) {
+    double ang = (${a2.toFixed(7)}) * d * d + (${a1.toFixed(5)}) * d + (${a0.toFixed(4)});
+    return com.qualcomm.robotcore.util.Range.clip(ang, ${minA.toFixed(3)}, ${maxA.toFixed(3)});
+}`;
+    }
+  } else if (mode === "cubic") {
+    if (!cubic) { out.textContent = "// 三次多項式需要至少 4 筆數據點"; return; }
+    const [c0, c1, c2, c3] = cubic.coeffs;
+    body +=
+`// 三次多項式擬合（R^2 = ${cubic.r2.toFixed(5)}, RMSE = ${cubic.rmse.toFixed(1)} RPM）
+public static double getTargetRPM(double d) {
+    double rpm = (${c3.toFixed(8)}) * d * d * d + (${c2.toFixed(6)}) * d * d + (${c1.toFixed(4)}) * d + (${c0.toFixed(2)});
+    return com.qualcomm.robotcore.util.Range.clip(rpm, ${minRpm.toFixed(1)}, ${maxRpm.toFixed(1)});
+}`;
+    if (hasAngle && cubicAng) {
+      const [a0, a1, a2, a3] = cubicAng.coeffs;
+      const minA = Math.min(...angLut.map(p => p.val));
+      const maxA = Math.max(...angLut.map(p => p.val));
+      body +=
+`
+
+// 角度三次多項式擬合（R^2 = ${cubicAng.r2.toFixed(5)}）
+public static double getTargetAngle(double d) {
+    double ang = (${a3.toFixed(9)}) * d * d * d + (${a2.toFixed(7)}) * d * d + (${a1.toFixed(5)}) * d + (${a0.toFixed(4)});
+    return com.qualcomm.robotcore.util.Range.clip(ang, ${minA.toFixed(3)}, ${maxA.toFixed(3)});
+}`;
+    }
+  } else if (lin) {
+    const [c0, c1] = lin.coeffs;
+    body +=
+`// 線性回歸擬合（R^2 = ${lin.r2.toFixed(5)}, RMSE = ${lin.rmse.toFixed(1)} RPM）
+public static double getTargetRPM(double d) {
+    double rpm = (${c1.toFixed(4)}) * d + (${c0.toFixed(2)});
+    return com.qualcomm.robotcore.util.Range.clip(rpm, ${minRpm.toFixed(1)}, ${maxRpm.toFixed(1)});
+}`;
+    if (hasAngle && linAng) {
+      const [a0, a1] = linAng.coeffs;
+      const minA = Math.min(...angLut.map(p => p.val));
+      const maxA = Math.max(...angLut.map(p => p.val));
+      body +=
+`
+
+// 角度線性回歸擬合（R^2 = ${linAng.r2.toFixed(5)}）
+public static double getTargetAngle(double d) {
+    double ang = (${a1.toFixed(5)}) * d + (${a0.toFixed(4)});
+    return com.qualcomm.robotcore.util.Range.clip(ang, ${minA.toFixed(3)}, ${maxA.toFixed(3)});
+}`;
+    }
+  }
+
+  if (wrapClass) {
+    const indented = body.split("\n").map(line => (line ? "    " + line : "")).join("\n");
+    out.textContent = `public final class ShooterLUT {\n    private ShooterLUT() {}\n\n${indented}\n}`;
+  } else {
+    out.textContent = body;
+  }
+}
+
+async function copyJava() {
+  const code = document.getElementById("javaOutput").textContent;
+  try {
+    await navigator.clipboard.writeText(code);
+    showToast("已複製 Java 程式碼到剪貼簿！", "ok");
+  } catch {
+    // Fallback for file:// environments without clipboard permission
+    const ta = document.createElement("textarea");
+    ta.value = code;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    showToast("已複製 Java 程式碼到剪貼簿！", "ok");
+  }
+}
+
+// ===================== IMPORT / EXPORT =====================
+function downloadBlob(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportJson() {
+  downloadBlob(JSON.stringify(points, null, 2), "shooter_lookup_table.json", "application/json");
+  showToast("已匯出 shooter_lookup_table.json", "ok");
+}
+
+function exportCsv() {
+  const header = "dist,rpm,angle,note";
+  const rows = points.map(p => {
+    const noteEsc = `"${String(p.note || "").replace(/"/g, '""')}"`;
+    return `${p.dist},${p.rpm},${p.angle !== null ? p.angle : ""},${noteEsc}`;
+  });
+  downloadBlob("\uFEFF" + [header, ...rows].join("\n"), "shooter_lookup_table.csv", "text/csv;charset=utf-8");
+  showToast("已匯出 shooter_lookup_table.csv", "ok");
+}
+
+function importFile(ev) {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = String(reader.result || "").trim();
+    try {
+      let imported = [];
+      if (file.name.toLowerCase().endsWith(".json") || text.startsWith("[")) {
+        const parsed = JSON.parse(text);
+        if (!Array.isArray(parsed)) throw new Error("not array");
+        imported = sanitizePoints(parsed);
+      } else {
+        // Parse CSV
+        const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(Boolean);
+        for (let i = 0; i < lines.length; i++) {
+          const cols = lines[i].split(",").map(s => s.trim().replace(/^"|"$/g, ""));
+          if (i === 0 && isNaN(parseFloat(cols[0]))) continue; // header
+          const dist = parseFloat(cols[0]);
+          const rpm = parseFloat(cols[1]);
+          const angle = cols[2] !== undefined && cols[2] !== "" ? parseFloat(cols[2]) : null;
+          const note = cols[3] || "";
+          if (isFinite(dist) && isFinite(rpm)) {
+            imported.push({ dist, rpm, angle: (angle !== null && isFinite(angle)) ? angle : null, note });
+          }
+        }
+      }
+      if (!imported.length) {
+        showToast("檔案中沒有有效的距離/RPM 數據", "err");
+        return;
+      }
+      pushHistory();
+      points = imported;
+      editingIndex = -1;
+      saveToStorage();
+      renderAll();
+      showToast(`已成功匯入 ${imported.length} 筆數據`, "ok");
+    } catch {
+      showToast("檔案格式錯誤，請確認為有效的 JSON 或 CSV", "err");
+    }
+  };
+  reader.readAsText(file);
+}
+
+window.addEventListener("resize", () => drawFitChart());
+loadFromStorage();
+</script>
+</body>
+</html>

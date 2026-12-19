@@ -1,0 +1,4653 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC 自動路徑與動作規劃器（Auto Path &amp; Action Planner）</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #38bdf8; }
+
+  .planner-grid {
+    display: grid;
+    grid-template-columns: minmax(380px, 480px) minmax(460px, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 1120px) {
+    .planner-grid { grid-template-columns: 1fr; }
+  }
+  .workspace .card { padding: 12px 14px; }
+  .workspace .card-head { margin-bottom: 8px; padding-bottom: 6px; }
+  .workspace .col { gap: 12px; }
+
+  .field-shell {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #0b1220;
+    border: 1px solid var(--border-bright);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.03);
+    user-select: none;
+    touch-action: none;
+  }
+  html[data-theme="light"] .field-shell {
+    background: #e2e8f0;
+    border-color: rgba(15, 23, 42, 0.16);
+  }
+  .field-shell canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+  }
+  .field-overlay-badge {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    padding: 4px 9px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-family: Consolas, ui-monospace, monospace;
+    background: rgba(15, 23, 42, 0.86);
+    color: #e2e8f0;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .field-sim-tag {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: rgba(15, 23, 42, 0.9);
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    pointer-events: none;
+    display: none;
+  }
+  .field-sim-tag.show { display: inline-flex; align-items: center; gap: 6px; }
+
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+  }
+  .sim-bar input[type="range"] { flex: 1; min-width: 120px; }
+  .sim-time {
+    font-family: Consolas, ui-monospace, monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    min-width: 96px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .sim-time.over { color: var(--red); }
+
+  .field-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .field-tools label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  @media (max-width: 680px) {
+    .meta-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+  .meta-grid .field label { font-size: 11px; color: var(--muted); display: block; margin-bottom: 3px; }
+  .meta-grid .field input, .meta-grid .field select { width: 100%; padding: 5px 8px; font-size: 12.5px; }
+
+  .add-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .add-bar button { height: 28px; padding: 0 9px; font-size: 11.5px; }
+
+  .step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 520px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  .step-item {
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    padding: 6px 8px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .step-item.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+  }
+  .step-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+  }
+  .step-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .step-idx {
+    display: inline-grid;
+    place-items: center;
+    min-width: 21px;
+    height: 21px;
+    padding: 0 5px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-family: Consolas, monospace;
+    background: var(--accent-dim);
+    color: var(--accent);
+  }
+  .type-pill {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-family: Consolas, monospace;
+  }
+  .type-pill.follow   { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
+  .type-pill.intake   { background: rgba(34, 197, 94, 0.18);  color: #4ade80; }
+  .type-pill.wait     { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+  .type-pill.shoot    { background: rgba(244, 63, 94, 0.18);  color: #fb7185; }
+  .type-pill.flywheel  { background: rgba(167, 139, 250, 0.2); color: #c4b5fd; }
+  .type-pill.turret    { background: rgba(6, 182, 212, 0.2);   color: #22d3ee; }
+  .type-pill.projstate { background: rgba(45, 212, 191, 0.18); color: #2dd4bf; }
+  .type-pill.parallel  { background: rgba(236, 72, 153, 0.18); color: #f472b6; }
+  .type-pill.logic     { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+  .type-pill.custom    { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+
+  .logic-branch-grid {
+    grid-column: span 4;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 720px) { .logic-branch-grid { grid-template-columns: 1fr; } }
+  .logic-branch-box {
+    padding: 8px 9px;
+    border-radius: 9px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .logic-branch-box.true-box  { border-color: rgba(34, 197, 94, 0.45); }
+  .logic-branch-box.false-box { border-color: rgba(244, 63, 94, 0.42); }
+  .logic-branch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .logic-branch-box.true-box .logic-branch-head  { color: #4ade80; }
+  .logic-branch-box.false-box .logic-branch-head { color: #fb7185; }
+  .logic-branch-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .logic-branch-fields input, .logic-branch-fields select {
+    padding: 3px 6px;
+    font-size: 11.5px;
+    width: auto;
+    min-width: 82px;
+  }
+  .logic-chain-item {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 7px;
+    border-radius: 7px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+  }
+  .logic-chain-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .logic-chain-tag {
+    font-family: Consolas, monospace;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--text);
+  }
+  .logic-chain-add-btn {
+    width: 100%;
+    height: 26px;
+    font-size: 11px;
+    justify-content: center;
+    border-style: dashed;
+  }
+  .logic-nested-wrap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    background: var(--panel);
+    border: 1px dashed rgba(245, 158, 11, 0.45);
+  }
+  .logic-nested-wrap .logic-branch-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  /* Interactive State List Picker for LogicSwitch True / False */
+  .state-picker {
+    position: relative;
+    width: 100%;
+  }
+  .state-picker-btn {
+    width: 100%;
+    height: 30px;
+    padding: 0 9px;
+    justify-content: space-between;
+    background: var(--panel-2);
+    border: 1px solid var(--border-bright);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .state-picker-btn:hover { background: var(--panel-hover); opacity: 1; }
+  .state-picker-list {
+    margin-top: 5px;
+    max-height: 220px;
+    overflow-y: auto;
+    border-radius: 9px;
+    background: var(--panel-solid);
+    border: 1px solid var(--border-bright);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38);
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .state-picker-search {
+    width: 100% !important;
+    height: 27px !important;
+    font-size: 11.5px !important;
+    margin-bottom: 4px;
+  }
+  .state-picker-cat {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    padding: 5px 6px 2px;
+    text-transform: uppercase;
+  }
+  .state-picker-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    height: auto;
+    padding: 5px 7px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  .state-picker-opt:hover { background: var(--panel-2); opacity: 1; transform: none !important; }
+  .state-picker-opt.selected { background: var(--accent-dim); color: var(--accent); font-weight: 700; }
+  .state-picker-opt small { color: var(--muted); font-family: Consolas, monospace; font-size: 10px; }
+  html[data-theme="light"] .type-pill.logic { color: #b45309; }
+  html[data-theme="light"] .logic-branch-box.true-box .logic-branch-head  { color: #15803d; }
+  html[data-theme="light"] .logic-branch-box.false-box .logic-branch-head { color: #be123c; }
+
+  .parallel-panel {
+    grid-column: span 4;
+    margin-top: 2px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--input-bg);
+    border: 1px dashed rgba(244, 114, 182, 0.42);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .parallel-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #f472b6;
+  }
+  .parallel-add-btns { display: flex; flex-wrap: wrap; gap: 4px; }
+  .parallel-branch {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 5px 7px;
+    border-radius: 7px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+  }
+  .parallel-branch.primary {
+    border-color: rgba(245, 158, 11, 0.55);
+  }
+  .parallel-row {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 5px;
+    align-items: center;
+  }
+  .parallel-row-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+  }
+  .parallel-row-fields input, .parallel-row-fields select {
+    padding: 2px 6px;
+    font-size: 11.5px;
+    width: auto;
+    min-width: 78px;
+    height: 26px;
+  }
+  .then-chain-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-left: 14px;
+    padding-left: 8px;
+    border-left: 2px solid rgba(56, 189, 248, 0.4);
+  }
+  .then-chain-row {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 5px;
+    align-items: center;
+    padding: 3px 6px;
+    border-radius: 6px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+  }
+  .then-dot {
+    font-family: Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .then-add-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-left: 14px;
+    padding-top: 2px;
+  }
+  .then-add-bar span { font-size: 10.5px; color: var(--muted); font-family: Consolas, monospace; }
+  html[data-theme="light"] .type-pill.parallel,
+  html[data-theme="light"] .parallel-panel-head { color: #be185d; }
+
+  .state-scan-panel {
+    margin-bottom: 10px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+  }
+  .state-scan-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 7px;
+  }
+  .state-scan-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .state-chip-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .state-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-family: Consolas, ui-monospace, monospace;
+    background: rgba(45, 212, 191, 0.12);
+    border: 1px solid rgba(45, 212, 191, 0.36);
+    color: #2dd4bf;
+    cursor: pointer;
+    transition: transform 0.1s, background 0.15s;
+  }
+  .state-chip:hover {
+    background: rgba(45, 212, 191, 0.24);
+    transform: translateY(-1px);
+  }
+  .state-chip small { opacity: 0.72; font-size: 10px; }
+  html[data-theme="light"] .type-pill.projstate,
+  html[data-theme="light"] .state-chip { color: #0f766e; border-color: rgba(15, 118, 110, 0.35); }
+
+  .step-btns { display: flex; gap: 4px; flex-shrink: 0; }
+  .step-body {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    align-items: end;
+  }
+  .step-body .f { display: flex; flex-direction: column; gap: 2px; }
+  .step-body .f.span2 { grid-column: span 2; }
+  .step-body .f.span4 { grid-column: span 4; }
+  .step-body label { font-size: 10.5px; color: var(--muted); }
+  .step-body input, .step-body select {
+    width: 100%;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+  .parallel-box {
+    grid-column: span 4;
+    display: grid;
+    grid-template-columns: 1.2fr 1fr 1fr;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+  }
+  .step-summary {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-family: Consolas, monospace;
+    margin-left: 4px;
+    font-weight: 400;
+  }
+
+  .code-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .code-pre {
+    max-height: 420px;
+    overflow: auto;
+    margin: 0;
+  }
+  .legend-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .legend-chips span { display: inline-flex; align-items: center; gap: 4px; }
+  .dot-chip { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .dia-chip { width: 8px; height: 8px; transform: rotate(45deg); display: inline-block; }
+
+  html[data-theme="light"] .type-pill.follow   { color: #0284c7; }
+  html[data-theme="light"] .type-pill.intake   { color: #15803d; }
+  html[data-theme="light"] .type-pill.wait     { color: #b45309; }
+  html[data-theme="light"] .type-pill.shoot    { color: #be123c; }
+  html[data-theme="light"] .type-pill.flywheel { color: #6d28d9; }
+  html[data-theme="light"] .type-pill.turret   { color: #0e7490; }
+  html[data-theme="light"] .type-pill.custom   { color: #334155; }
+</style>
+</head>
+<body data-tool="auto-planner" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon">AUTO</div>
+    <h1>FTC 自動路徑與動作規劃器（Pedro 3.0 + AutoBase）</h1>
+    <span id="timeBadge" class="badge ok"><span class="dot"></span>預估 0.0 s / 30 s</span>
+  </div>
+  <div class="conn-bar">
+    <button class="purple sm" onclick="loadSampleAuto()">載入範例自動</button>
+    <button class="secondary sm" onclick="mirrorAlliance('point')" title="點對稱翻轉 (-X, -Y, H+180°) 並切換紅藍聯盟">🪞 紅藍點對稱翻轉</button>
+    <button class="secondary sm" onclick="mirrorAlliance('x')" title="左右鏡像翻轉 (-X, Y, 180°-H) 並切換紅藍聯盟">⇄ 左右鏡像</button>
+    <button id="btnUndo" class="secondary sm" onclick="undo()" disabled title="Ctrl+Z 復原">↶ 復原</button>
+    <button class="secondary sm" onclick="exportJson()">匯出 JSON</button>
+    <button class="secondary sm" onclick="document.getElementById('jsonIn').click()">匯入 JSON</button>
+    <input id="jsonIn" type="file" accept=".json" style="display:none" onchange="importJson(event)" />
+  </div>
+</header>
+
+<main style="max-width:1440px; margin:0 auto; padding:16px 20px 32px;">
+  <div class="planner-grid">
+    <!-- LEFT: Interactive Field Canvas + Basic Auto Settings -->
+    <div class="col">
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">1</span>2026-27 BIOBUZZ 場地（144" × 144"）</h2>
+          <div class="legend-chips">
+            <span><i class="dot-chip" style="background:#22c55e"></i>起點</span>
+            <span><i class="dot-chip" style="background:#38bdf8"></i>路徑點</span>
+            <span><i class="dia-chip" style="background:#a78bfa"></i>貝茲控制點</span>
+            <span><i class="dot-chip" style="background:#f59e0b"></i>車頭方向</span>
+          </div>
+        </div>
+
+        <div class="field-shell" id="fieldShell">
+          <canvas id="fieldCanvas" width="720" height="720"></canvas>
+          <div id="cursorCoord" class="field-overlay-badge">X: 0.0" | Y: 0.0"</div>
+          <div id="simActionTag" class="field-sim-tag">▶ 模擬中</div>
+        </div>
+
+        <div class="sim-bar">
+          <button id="btnPlay" class="green sm" onclick="togglePlay()">▶ 播放模擬</button>
+          <button class="secondary sm" onclick="resetSim()">⏮ 重設</button>
+          <input id="simSlider" type="range" min="0" max="1000" value="0" oninput="onSimSeek(this.value)" />
+          <span id="simTimeText" class="sim-time">0.0s / 0.0s</span>
+          <select id="logicSimMode" onchange="onLogicSimModeChange()" title="模擬遇到 LogicSwitch 時的分支顯示方式" style="height:28px; padding:0 7px; font-size:11.5px;">
+            <option value="auto">分支：依條件(單條)</option>
+            <option value="both">分支：兩條同時顯示 (T+F)</option>
+            <option value="true">分支：僅顯示 True</option>
+            <option value="false">分支：僅顯示 False</option>
+          </select>
+        </div>
+
+        <div class="field-tools">
+          <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+            <label title="PoseConfig.java 預設採用場地中心為 (0,0)，範圍 -72~+72 inch">
+              座標原點：
+              <select id="coordOrigin" onchange="onOriginChange()" style="padding:3px 6px; font-size:11.5px;">
+                <option value="center">中心 (-72" ~ +72"，對應 PoseConfig)</option>
+                <option value="corner">左下 (0" ~ 144")</option>
+              </select>
+            </label>
+            <label><input id="optSnap" type="checkbox" />貼齊 1" 網格</label>
+            <label><input id="optShowRobot" type="checkbox" checked onchange="drawField()" />顯示機器輪廓</label>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <select id="fieldMapMode" onchange="drawField()" style="padding:3px 6px; font-size:11.5px;">
+              <option value="biobuzz">BIOBUZZ 2026-27</option>
+              <option value="grid">僅網格</option>
+              <option value="custom" id="optCustomField" disabled>自訂底圖</option>
+            </select>
+            <button class="secondary xs" onclick="document.getElementById('bgImgIn').click()" title="上傳其他場地底圖">🖼 自訂</button>
+            <input id="bgImgIn" type="file" accept="image/*" style="display:none" onchange="loadFieldBg(event)" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">2</span>Auto 與起點設定</h2>
+        </div>
+        <div class="meta-grid">
+          <div class="field">
+            <label>Java 類別名稱</label>
+            <input id="cfgClassName" value="BlueScoreAuto" oninput="syncMeta()" />
+          </div>
+          <div class="field">
+            <label>DS 顯示名稱 (@Autonomous)</label>
+            <input id="cfgOpName" value="Blue_Score_Auto" oninput="syncMeta()" />
+          </div>
+          <div class="field">
+            <label>聯盟陣營 (setTeam)</label>
+            <select id="cfgTeam" onchange="syncMeta()">
+              <option value="Blue">Blue（藍隊）</option>
+              <option value="Red">Red（紅隊）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>預估均速 (in/s)</label>
+            <input id="cfgAvgSpeed" type="number" step="2" min="5" max="100" value="36" oninput="syncMeta()" />
+          </div>
+
+          <div class="field">
+            <label>起點 X (in)</label>
+            <input id="cfgStartX" type="number" step="0.5" value="24" oninput="syncMeta()" />
+          </div>
+          <div class="field">
+            <label>起點 Y (in)</label>
+            <input id="cfgStartY" type="number" step="0.5" value="24" oninput="syncMeta()" />
+          </div>
+          <div class="field">
+            <label>起點朝向 (deg)</label>
+            <input id="cfgStartH" type="number" step="5" value="0" oninput="syncMeta()" />
+          </div>
+          <div class="field">
+            <label>機器尺寸 寬×長 (in)</label>
+            <div style="display:flex; gap:4px;">
+              <input id="cfgBotW" type="number" step="0.5" value="14" oninput="syncMeta()" title="寬度 (Y 方向)" />
+              <input id="cfgBotL" type="number" step="0.5" value="14" oninput="syncMeta()" title="長度 (X 方向)" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label>OpMode 群組 (group)</label>
+            <input id="cfgGroup" value="Auto" oninput="syncMeta()" />
+          </div>
+          <div class="field">
+            <label>預設起點</label>
+            <button class="secondary sm" style="width:100%" onclick="usePoseConfigPreset()">帶入 PoseConfig 起點</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Step Sequencer + Generated Java Code -->
+    <div class="col">
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">3</span>路徑與動作時間軸（<span id="stepCount">0</span> 步）</h2>
+          <div style="display:flex; gap:6px;">
+            <button class="secondary xs" onclick="toggleAllCollapse()">展開/收合</button>
+            <button class="danger xs" onclick="clearSteps()">清空步驟</button>
+          </div>
+        </div>
+
+        <div class="add-bar">
+          <button class="sm" onclick="addStep('FOLLOW')">＋ 前往點位 (To)</button>
+          <button class="sm purple" onclick="addStep('PARALLEL_GROUP')" title="新增一個同時執行多個動作的同步群組">＋ 同步動作群組 (‖)</button>
+          <button class="sm amber" onclick="addStep('LOGIC_SWITCH')" title="依布林條件選擇執行 True State 或 False State">＋ 條件分支 (LogicSwitch)</button>
+          <button class="sm green" onclick="addStep('INTAKE')">＋ Intake 模式</button>
+          <button class="sm secondary" onclick="addStep('SHOOT_SEQ')">＋ 一鍵射球</button>
+          <button class="sm secondary" onclick="addStep('WAIT')">＋ 等待 ms</button>
+          <button class="sm secondary" onclick="addStep('FLYWHEEL')">＋ 飛輪 RPM</button>
+          <button class="sm secondary" onclick="addStep('TURRET_HEADING')" title="設定 Turret 砲塔朝向（車身相對 / 場地絕對 / 自動瞄準）">＋ Turret 朝向</button>
+          <button class="sm secondary" onclick="addStep('CUSTOM')">＋ 自訂動作</button>
+        </div>
+
+        <div id="stepList" class="step-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step-num">4</span>自動產出 Java 程式碼</h2>
+          <div class="code-bar">
+            <select id="codeStyle" onchange="renderCode()">
+              <option value="standalone">完整獨立 Auto OpMode（推薦，直接放入 opmode/auto/）</option>
+              <option value="split">分離式（PathConfig 片段 + Auto 類別）</option>
+            </select>
+            <button class="green sm" onclick="copyCode()">📋 複製程式碼</button>
+            <button class="amber sm" onclick="downloadJava()">💾 下載 .java</button>
+          </div>
+        </div>
+        <div style="font-size:11px; color:var(--muted); margin-bottom:8px;">
+          <code id="targetFileHint">opmode/auto/BlueScoreAuto.java</code>
+        </div>
+        <pre id="javaCode" class="code-pre"></pre>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const STORAGE_KEY = "ftc_auto_planner_v1";
+const STATES_CACHE_KEY = "ftc_auto_planner_states_v1";
+const CODE_SYNC_SERVER = "http://127.0.0.1:8765";
+const BUILTIN_STATE_NAMES = new Set(["Follow", "To", "IntakeMode", "WaitForMillisecond", "GenericState", "LogicSwitch", "TurretHeading"]);
+
+// Discovered project StateObject subclasses & enums
+let discoveredStates = []; // [{ className, packageName, fqcn, relPath, superClass, isBuiltin, doc, constructors: [{ params: [{ type, name, importPath, enumKey, defaultVal }] }] }]
+let discoveredEnums = {};  // key (e.g. "Intake.Mode" or "MyEnum") -> { values: [...], importPath }
+let scanDirHandle = null;
+let scanSourceLabel = "";
+
+// ===================== STATE =====================
+let plan = {
+  className: "BlueScoreAuto",
+  opName: "Blue_Score_Auto",
+  group: "Auto",
+  team: "Blue",
+  origin: "center", // "center" (-72..72) | "corner" (0..144)
+  avgSpeed: 36,
+  botW: 14,
+  botL: 14,
+  start: { x: 24, y: 24, h: 0 },
+  target: { x: 12.25, y: 20 },
+  steps: []
+};
+
+let selectedId = null;
+let collapsedIds = new Set();
+let historyStack = [];
+let fieldBgImg = null;
+const biobuzzDarkImg = new Image();
+const biobuzzLightImg = new Image();
+let biobuzzDarkReady = false;
+let biobuzzLightReady = false;
+biobuzzDarkImg.onload = () => { biobuzzDarkReady = true; drawField(); };
+biobuzzLightImg.onload = () => { biobuzzLightReady = true; drawField(); };
+biobuzzDarkImg.src = "./fields/biobuzz-dark.webp";
+biobuzzLightImg.src = "./fields/biobuzz-light.webp";
+
+// Dragging state on canvas
+let dragTarget = null; // { kind: 'start'|'end'|'ctrl1'|'ctrl2'|'heading'|'startHeading', stepId }
+let hoverField = null;
+
+// Simulation state
+let simPlaying = false;
+let simProgress = 0; // 0..1
+let simLastTs = 0;
+let simTimeline = { totalSec: 0, segments: [] };
+
+// ===================== HELPERS =====================
+function uid() {
+  return "s_" + Math.random().toString(36).slice(2, 9);
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function fieldBounds() {
+  return plan.origin === "center" ? { min: -72, max: 72 } : { min: 0, max: 144 };
+}
+
+function round1(v) {
+  return Math.round(v * 10) / 10;
+}
+
+function round2(v) {
+  return Math.round(v * 100) / 100;
+}
+
+function normDeg(deg) {
+  let d = ((deg + 180) % 360 + 360) % 360 - 180;
+  if (d === -180) d = 180;
+  return round1(d);
+}
+
+function lerpAngleDeg(a, b, t) {
+  let diff = ((b - a + 180) % 360 + 360) % 360 - 180;
+  return a + diff * t;
+}
+
+function sanitizeJavaIdent(raw, fallback = "GeneratedAuto") {
+  let s = String(raw || "").replace(/[^A-Za-z0-9_]/g, "");
+  if (!s || /^[0-9]/.test(s)) s = fallback;
+  return s;
+}
+
+function toast(msg, type = "ok") {
+  if (window.FTCToast) window.FTCToast.show(msg, type);
+}
+
+function pushHistory() {
+  historyStack.push(JSON.stringify(plan));
+  if (historyStack.length > 35) historyStack.shift();
+  document.getElementById("btnUndo").disabled = historyStack.length === 0;
+}
+
+function undo() {
+  if (!historyStack.length) return;
+  plan = JSON.parse(historyStack.pop());
+  document.getElementById("btnUndo").disabled = historyStack.length === 0;
+  syncInputsFromPlan();
+  savePlan();
+  renderAll();
+  toast("已復原上一步", "ok");
+}
+
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+    e.preventDefault();
+    undo();
+  }
+});
+
+// ===================== STORAGE & SAMPLE =====================
+function savePlan() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(plan)); } catch {}
+}
+
+function normalizePlanSteps() {
+  for (const s of plan.steps) {
+    if (!Array.isArray(s.parallels)) {
+      s.parallels = [];
+      // Migrate legacy single parallelType on FOLLOW steps
+      if (s.type === "FOLLOW" && s.parallelType && s.parallelType !== "NONE") {
+        if (s.parallelType === "INTAKE") {
+          s.parallels.push({ id: uid(), type: "INTAKE", mode: s.parallelIntake || "INTAKE" });
+        } else if (s.parallelType === "FLYWHEEL") {
+          s.parallels.push({ id: uid(), type: "FLYWHEEL", rpm: Number(s.parallelRpm) || 0 });
+        } else if (s.parallelType === "PROJ_STATE" && s.parallelStateClass) {
+          s.parallels.push({
+            id: uid(), type: "PROJ_STATE",
+            className: s.parallelStateClass, fqcn: s.parallelStateFqcn || "",
+            ctorIdx: s.parallelCtorIdx || 0, args: Array.isArray(s.parallelArgs) ? s.parallelArgs : []
+          });
+        }
+        s.parallelType = "NONE";
+      }
+    }
+    if (s.type === "PARALLEL_GROUP" && !Array.isArray(s.items)) {
+      s.items = [];
+    }
+    if (s.type === "LOGIC_SWITCH") {
+      const normalizeLogicNode = (node) => {
+        if (!node.condMode) node.condMode = "true";
+        if (node.condExpr === undefined) node.condExpr = "true";
+        if (!Array.isArray(node.trueChain)) {
+          node.trueChain = (node.trueBranch && node.trueBranch.type && node.trueBranch.type !== "NONE")
+            ? [{ id: uid(), ...node.trueBranch }]
+            : [];
+        }
+        if (!Array.isArray(node.falseChain)) {
+          node.falseChain = (node.falseBranch && node.falseBranch.type && node.falseBranch.type !== "NONE")
+            ? [{ id: uid(), ...node.falseBranch }]
+            : [];
+        }
+        for (const ch of [node.trueChain, node.falseChain]) {
+          for (const item of ch) {
+            if (!item.id) item.id = uid();
+            if (item.type === "LOGIC_SWITCH") normalizeLogicNode(item);
+          }
+        }
+      };
+      normalizeLogicNode(s);
+    }
+  }
+}
+
+function loadPlan() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.steps)) {
+        plan = Object.assign(plan, parsed);
+        normalizePlanSteps();
+        syncInputsFromPlan();
+        renderAll();
+        return;
+      }
+    }
+  } catch {}
+  loadSampleAuto(false);
+}
+
+function syncInputsFromPlan() {
+  document.getElementById("cfgClassName").value = plan.className;
+  document.getElementById("cfgOpName").value = plan.opName;
+  document.getElementById("cfgGroup").value = plan.group || "Auto";
+  document.getElementById("cfgTeam").value = plan.team;
+  document.getElementById("coordOrigin").value = plan.origin;
+  document.getElementById("cfgAvgSpeed").value = plan.avgSpeed;
+  document.getElementById("cfgBotW").value = plan.botW;
+  document.getElementById("cfgBotL").value = plan.botL;
+  document.getElementById("cfgStartX").value = plan.start.x;
+  document.getElementById("cfgStartY").value = plan.start.y;
+  document.getElementById("cfgStartH").value = plan.start.h;
+}
+
+/** 依 AimTarget.java 規則動態計算目前機器位置對應的目標座標（紅藍 ±12.25，上下 Hive ±20） */
+function resolveAimTargetAt(robotY, prevTargetY = null) {
+  const off = plan.origin === "corner" ? 72 : 0;
+  const baseX = 12.25;
+  const baseY = 20.0;
+  const centerY = robotY - off;
+  const tx = (plan.team === "Red" ? -baseX : baseX) + off;
+  let ty;
+  if (Math.abs(centerY) > 10.0) {
+    ty = (centerY >= 0 ? baseY : -baseY) + off;
+  } else {
+    ty = (prevTargetY !== null) ? prevTargetY : (baseY + off);
+  }
+  return { x: tx, y: ty };
+}
+
+function loadSampleAuto(confirmOverwrite = true) {
+  if (confirmOverwrite && plan.steps.length && !confirm("確定要載入範例自動路徑並覆蓋目前規劃？")) return;
+  if (confirmOverwrite && plan.steps.length) pushHistory();
+
+  const off = plan.origin === "corner" ? 72 : 0;
+  plan.className = "BlueScoreAuto";
+  plan.opName = "Blue_Score_Auto";
+  plan.group = "Auto";
+  plan.team = "Blue";
+  plan.start = { x: 24 + off, y: 24 + off, h: 0 };
+  plan.target = { x: 12.25 + off, y: 20 + off };
+  plan.steps = [
+    {
+      id: uid(), type: "SHOOT_SEQ", name: "預載球射擊",
+      shootMs: 700, rpm: 0
+    },
+    {
+      id: uid(), type: "FOLLOW", moveMode: "TO", name: "前往吸取第 1 區",
+      curveType: "QUAD", headingMode: "linear",
+      endX: 54 + off, endY: 16 + off, endH: -15,
+      ctrl1X: 44 + off, ctrl1Y: 28 + off,
+      ctrl2X: 50 + off, ctrl2Y: 20 + off,
+      parallels: [
+        { id: uid(), type: "INTAKE", mode: "INTAKE" },
+        { id: uid(), type: "FLYWHEEL", rpm: 3400 }
+      ]
+    },
+    {
+      id: uid(), type: "WAIT", name: "確認吸入完成", ms: 250, parallels: []
+    },
+    {
+      id: uid(), type: "FOLLOW", moveMode: "TO", name: "回到射球點",
+      curveType: "LINE", headingMode: "facingPoint",
+      endX: 34 + off, endY: 4 + off, endH: 0,
+      ctrl1X: 44 + off, ctrl1Y: 10 + off,
+      ctrl2X: 38 + off, ctrl2Y: 6 + off,
+      parallels: [
+        { id: uid(), type: "INTAKE", mode: "IDLE" }
+      ]
+    },
+    {
+      id: uid(), type: "SHOOT_SEQ", name: "第 2 輪射擊",
+      shootMs: 850, rpm: 0, parallels: []
+    },
+    {
+      id: uid(), type: "FOLLOW", moveMode: "TO", name: "前往藍隊停車區",
+      curveType: "QUAD", headingMode: "linear",
+      endX: 60 + off, endY: -25 + off, endH: 0,
+      ctrl1X: 52 + off, ctrl1Y: -4 + off,
+      ctrl2X: 56 + off, ctrl2Y: -16 + off,
+      parallels: []
+    }
+  ];
+  selectedId = plan.steps[1].id;
+  syncInputsFromPlan();
+  savePlan();
+  renderAll();
+  if (confirmOverwrite) toast("已載入範例自動路徑（含貝茲曲線、並行吸球、射球與停車）", "ok");
+}
+
+function usePoseConfigPreset() {
+  pushHistory();
+  const off = plan.origin === "corner" ? 72 : 0;
+  plan.start = { x: 24 + off, y: 24 + off, h: 0 };
+  plan.target = { x: 12.25 + off, y: 20 + off };
+  syncInputsFromPlan();
+  savePlan();
+  renderAll();
+  toast("已帶入 PoseConfig.java 的 startPose 與 targetPose", "ok");
+}
+
+function syncMeta() {
+  plan.className = document.getElementById("cfgClassName").value.trim() || "GeneratedAuto";
+  plan.opName = document.getElementById("cfgOpName").value.trim() || plan.className;
+  plan.group = document.getElementById("cfgGroup").value.trim() || "Auto";
+  plan.team = document.getElementById("cfgTeam").value;
+  plan.avgSpeed = Math.max(5, parseFloat(document.getElementById("cfgAvgSpeed").value) || 36);
+  plan.botW = clamp(parseFloat(document.getElementById("cfgBotW").value) || 14, 6, 24);
+  plan.botL = clamp(parseFloat(document.getElementById("cfgBotL").value) || 14, 6, 24);
+  plan.start.x = parseFloat(document.getElementById("cfgStartX").value) || 0;
+  plan.start.y = parseFloat(document.getElementById("cfgStartY").value) || 0;
+  plan.start.h = parseFloat(document.getElementById("cfgStartH").value) || 0;
+  savePlan();
+  rebuildSimTimeline();
+  drawField();
+  renderCode();
+}
+
+function onOriginChange() {
+  const next = document.getElementById("coordOrigin").value;
+  if (next === plan.origin) return;
+  pushHistory();
+  const shift = next === "corner" ? 72 : -72;
+  plan.origin = next;
+  plan.start.x = round1(plan.start.x + shift);
+  plan.start.y = round1(plan.start.y + shift);
+  plan.target.x = round1(plan.target.x + shift);
+  plan.target.y = round1(plan.target.y + shift);
+  for (const s of plan.steps) {
+    if (s.type === "FOLLOW") {
+      s.endX = round1(s.endX + shift);
+      s.endY = round1(s.endY + shift);
+      s.ctrl1X = round1(s.ctrl1X + shift);
+      s.ctrl1Y = round1(s.ctrl1Y + shift);
+      s.ctrl2X = round1(s.ctrl2X + shift);
+      s.ctrl2Y = round1(s.ctrl2Y + shift);
+    }
+  }
+  syncInputsFromPlan();
+  savePlan();
+  renderAll();
+  toast(next === "center" ? "已切換為中心原點 (-72\" ~ +72\")" : "已切換為左下原點 (0\" ~ 144\")", "ok");
+}
+
+function mirrorAlliance(mode) {
+  pushHistory();
+  const cx = plan.origin === "center" ? 0 : 72;
+  const cy = plan.origin === "center" ? 0 : 72;
+  const tx = (x) => round1(2 * cx - x);
+  const ty = (y) => mode === "point" ? round1(2 * cy - y) : round1(y);
+  const th = (h) => mode === "point" ? normDeg(h + 180) : normDeg(180 - h);
+
+  plan.start.x = tx(plan.start.x);
+  plan.start.y = ty(plan.start.y);
+  plan.start.h = th(plan.start.h);
+  plan.target.x = tx(plan.target.x);
+  plan.target.y = ty(plan.target.y);
+  for (const s of plan.steps) {
+    if (s.type === "FOLLOW") {
+      s.endX = tx(s.endX); s.endY = ty(s.endY); s.endH = th(s.endH);
+      s.ctrl1X = tx(s.ctrl1X); s.ctrl1Y = ty(s.ctrl1Y);
+      s.ctrl2X = tx(s.ctrl2X); s.ctrl2Y = ty(s.ctrl2Y);
+    } else if (s.type === "TURRET_HEADING") {
+      if (s.turretMode === "FIELD_RELATIVE") s.angleDeg = th(Number(s.angleDeg) || 0);
+      else if (s.turretMode === "ROBOT_RELATIVE" && mode === "x") s.angleDeg = normDeg(-(Number(s.angleDeg) || 0));
+      else if (s.turretMode === "AIM_POINT") { s.targetX = tx(Number(s.targetX) || 0); s.targetY = ty(Number(s.targetY) || 0); }
+    } else if (s.type === "LOGIC_SWITCH") {
+      const mirrorLogicNode = (node) => {
+        for (const ch of [node.trueChain || [], node.falseChain || []]) {
+          for (const item of ch) {
+            if (item.type === "TO") {
+              item.x = tx(item.x); item.y = ty(item.y); item.h = th(item.h);
+              if (item.useCtrl) { item.ctrlX = tx(item.ctrlX || 0); item.ctrlY = ty(item.ctrlY || 0); }
+            } else if (item.type === "TURRET_HEADING") {
+              if (item.turretMode === "FIELD_RELATIVE") item.angleDeg = th(Number(item.angleDeg) || 0);
+              else if (item.turretMode === "ROBOT_RELATIVE" && mode === "x") item.angleDeg = normDeg(-(Number(item.angleDeg) || 0));
+              else if (item.turretMode === "AIM_POINT") { item.targetX = tx(Number(item.targetX) || 0); item.targetY = ty(Number(item.targetY) || 0); }
+            } else if (item.type === "LOGIC_SWITCH") {
+              mirrorLogicNode(item);
+            }
+          }
+        }
+      };
+      mirrorLogicNode(s);
+    }
+  }
+  plan.team = plan.team === "Blue" ? "Red" : "Blue";
+  if (/^Blue/i.test(plan.className)) plan.className = plan.className.replace(/^Blue/i, "Red");
+  else if (/^Red/i.test(plan.className)) plan.className = plan.className.replace(/^Red/i, "Blue");
+  if (/^Blue/i.test(plan.opName)) plan.opName = plan.opName.replace(/^Blue/i, "Red");
+  else if (/^Red/i.test(plan.opName)) plan.opName = plan.opName.replace(/^Red/i, "Blue");
+
+  syncInputsFromPlan();
+  savePlan();
+  renderAll();
+  toast(`已鏡像翻轉並切換為 ${plan.team} 隊`, "ok");
+}
+
+// ===================== STEP CRUD =====================
+function getLastPoseBefore(indexExclusive) {
+  let pose = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+  for (let i = 0; i < indexExclusive && i < plan.steps.length; i++) {
+    const s = plan.steps[i];
+    if (s.type === "FOLLOW") {
+      pose = { x: s.endX, y: s.endY, h: resolveEndHeadingDeg(pose, s) };
+    }
+  }
+  return pose;
+}
+
+function addStep(type, customEnd = null) {
+  pushHistory();
+  const selIdx = plan.steps.findIndex(s => s.id === selectedId);
+  const insertIdx = selIdx >= 0 ? selIdx + 1 : plan.steps.length;
+  const prev = getLastPoseBefore(insertIdx);
+  const b = fieldBounds();
+  let step = null;
+
+  if (type === "FOLLOW") {
+    const endX = customEnd ? customEnd.x : clamp(round1(prev.x + 18), b.min + 6, b.max - 6);
+    const endY = customEnd ? customEnd.y : clamp(round1(prev.y), b.min + 6, b.max - 6);
+    const midX = round1((prev.x + endX) / 2);
+    const midY = round1((prev.y + endY) / 2 + 10);
+    const followNum = plan.steps.filter(s => s.type === "FOLLOW").length + 1;
+    step = {
+      id: uid(),
+      type: "FOLLOW",
+      moveMode: "TO", // 預設動態 To（從當下位置前往目標點，可自由開關控制點）
+      name: `前往點 ${followNum}`,
+      curveType: "LINE",
+      headingMode: "linear",
+      endX, endY, endH: prev.h,
+      ctrl1X: clamp(midX, b.min + 4, b.max - 4),
+      ctrl1Y: clamp(midY, b.min + 4, b.max - 4),
+      ctrl2X: clamp(round1((midX + endX) / 2), b.min + 4, b.max - 4),
+      ctrl2Y: clamp(round1((midY + endY) / 2), b.min + 4, b.max - 4),
+      parallels: []
+    };
+  } else if (type === "PARALLEL_GROUP") {
+    step = {
+      id: uid(),
+      type: "PARALLEL_GROUP",
+      name: "同步動作群組",
+      items: [
+        { id: uid(), type: "WAIT", ms: 500 },
+        { id: uid(), type: "INTAKE", mode: "SHOOT" }
+      ],
+      parallels: []
+    };
+  } else if (type === "LOGIC_SWITCH") {
+    step = {
+      id: uid(),
+      type: "LOGIC_SWITCH",
+      name: "條件分支",
+      condMode: "true",
+      condExpr: "true",
+      trueChain: [{ id: uid(), type: "INTAKE", mode: "SHOOT" }],
+      falseChain: [],
+      parallels: []
+    };
+  } else if (type === "INTAKE") {
+    step = { id: uid(), type: "INTAKE", name: "切換 Intake", mode: "INTAKE", parallels: [] };
+  } else if (type === "WAIT") {
+    step = { id: uid(), type: "WAIT", name: "等待", ms: 500, parallels: [] };
+  } else if (type === "SHOOT_SEQ") {
+    step = { id: uid(), type: "SHOOT_SEQ", name: "射球動作", shootMs: 800, rpm: 0, parallels: [] };
+  } else if (type === "FLYWHEEL") {
+    step = { id: uid(), type: "FLYWHEEL", name: "設定飛輪轉速", rpm: 3400, parallels: [] };
+  } else if (type === "TURRET_HEADING") {
+    step = {
+      id: uid(),
+      type: "TURRET_HEADING",
+      name: "設定 Turret 朝向",
+      turretMode: "ROBOT_RELATIVE", // ROBOT_RELATIVE | FIELD_RELATIVE | AIM_POINT | AUTO_AIM
+      angleDeg: 0,
+      targetX: 0,
+      targetY: 0,
+      waitUntilReached: false,
+      toleranceDeg: 3,
+      parallels: []
+    };
+  } else if (type === "CUSTOM") {
+    step = { id: uid(), type: "CUSTOM", name: "自訂動作", code: "// 例：Intake.setMode(Intake.Mode.OUT);", parallels: [] };
+  }
+
+  plan.steps.splice(insertIdx, 0, step);
+  selectedId = step.id;
+  savePlan();
+  renderAll();
+}
+
+function moveStep(idx, delta) {
+  const target = idx + delta;
+  if (target < 0 || target >= plan.steps.length) return;
+  pushHistory();
+  const [item] = plan.steps.splice(idx, 1);
+  plan.steps.splice(target, 0, item);
+  savePlan();
+  renderAll();
+}
+
+function duplicateStep(idx) {
+  pushHistory();
+  const copy = JSON.parse(JSON.stringify(plan.steps[idx]));
+  copy.id = uid();
+  if (Array.isArray(copy.parallels)) copy.parallels.forEach(p => { p.id = uid(); });
+  if (Array.isArray(copy.items)) copy.items.forEach(p => { p.id = uid(); });
+  copy.name = (copy.name || "步驟") + " 複製";
+  if (copy.type === "FOLLOW") {
+    const b = fieldBounds();
+    copy.endX = clamp(round1(copy.endX + 8), b.min + 4, b.max - 4);
+  }
+  plan.steps.splice(idx + 1, 0, copy);
+  selectedId = copy.id;
+  savePlan();
+  renderAll();
+}
+
+function deleteStep(idx) {
+  pushHistory();
+  const removed = plan.steps.splice(idx, 1)[0];
+  if (selectedId === removed?.id) selectedId = null;
+  savePlan();
+  renderAll();
+}
+
+function clearSteps() {
+  if (!plan.steps.length || !confirm("確定清空所有步驟？")) return;
+  pushHistory();
+  plan.steps = [];
+  selectedId = null;
+  savePlan();
+  renderAll();
+  toast("已清空全部步驟", "ok");
+}
+
+function toggleAllCollapse() {
+  if (collapsedIds.size < plan.steps.length) {
+    plan.steps.forEach(s => collapsedIds.add(s.id));
+  } else {
+    collapsedIds.clear();
+  }
+  renderStepList();
+}
+
+function setStepCurveType(id, nextType) {
+  const idx = plan.steps.findIndex(x => x.id === id);
+  if (idx < 0) return;
+  const s = plan.steps[idx];
+  if (s.curveType === nextType) return;
+  pushHistory();
+
+  const prev = getLastPoseBefore(idx);
+  const b = fieldBounds();
+  const dx = s.endX - prev.x;
+  const dy = s.endY - prev.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  // Perpendicular unit vector for placing newly enabled control points visibly off-line
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const offset = Math.min(16, Math.max(8, dist * 0.25));
+
+  if (nextType === "QUAD" && s.curveType === "LINE") {
+    s.ctrl1X = clamp(round1((prev.x + s.endX) / 2 + nx * offset), b.min + 4, b.max - 4);
+    s.ctrl1Y = clamp(round1((prev.y + s.endY) / 2 + ny * offset), b.min + 4, b.max - 4);
+  } else if (nextType === "CUBIC" && s.curveType !== "CUBIC") {
+    s.ctrl1X = clamp(round1(prev.x + dx * 0.33 + nx * offset), b.min + 4, b.max - 4);
+    s.ctrl1Y = clamp(round1(prev.y + dy * 0.33 + ny * offset), b.min + 4, b.max - 4);
+    s.ctrl2X = clamp(round1(prev.x + dx * 0.67 - nx * offset), b.min + 4, b.max - 4);
+    s.ctrl2Y = clamp(round1(prev.y + dy * 0.67 - ny * offset), b.min + 4, b.max - 4);
+  }
+  s.curveType = nextType;
+  selectedId = id;
+  savePlan();
+  renderAll();
+}
+
+function toggleQuickCtrlPoint(id) {
+  const s = plan.steps.find(x => x.id === id);
+  if (!s || s.type !== "FOLLOW") return;
+  const next = s.curveType === "LINE" ? "QUAD" : (s.curveType === "QUAD" ? "CUBIC" : "LINE");
+  setStepCurveType(id, next);
+  const lbl = next === "LINE" ? "已關閉控制點（直線）" : (next === "QUAD" ? "已開啟 1 個控制點（可拖曳紫色 C1）" : "已開啟 2 個控制點（可拖曳 C1 / C2）");
+  toast(lbl, "ok");
+}
+
+function updateStepField(id, key, value, rerenderList = false) {
+  const s = plan.steps.find(x => x.id === id);
+  if (!s) return;
+  s[key] = value;
+  savePlan();
+  rebuildSimTimeline();
+  drawField();
+  renderCode();
+  if (rerenderList) renderStepList();
+}
+
+// ===================== BEZIER & HEADING MATH =====================
+function evalCurvePt(p0, s, t) {
+  const u = 1 - t;
+  if (s.curveType === "QUAD") {
+    return {
+      x: u * u * p0.x + 2 * u * t * s.ctrl1X + t * t * s.endX,
+      y: u * u * p0.y + 2 * u * t * s.ctrl1Y + t * t * s.endY
+    };
+  }
+  if (s.curveType === "CUBIC") {
+    return {
+      x: u*u*u*p0.x + 3*u*u*t*s.ctrl1X + 3*u*t*t*s.ctrl2X + t*t*t*s.endX,
+      y: u*u*u*p0.y + 3*u*u*t*s.ctrl1Y + 3*u*t*t*s.ctrl2Y + t*t*t*s.endY
+    };
+  }
+  return {
+    x: p0.x + (s.endX - p0.x) * t,
+    y: p0.y + (s.endY - p0.y) * t
+  };
+}
+
+function evalCurveTangentDeg(p0, s, t) {
+  const eps = 0.002;
+  const t1 = Math.max(0, t - eps);
+  const t2 = Math.min(1, t + eps);
+  const a = evalCurvePt(p0, s, t1);
+  const b = evalCurvePt(p0, s, t2);
+  if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) return p0.h;
+  return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+}
+
+function evalHeadingDeg(p0, s, t) {
+  if (s.headingMode === "constant") return s.endH;
+  if (s.headingMode === "tangent") return evalCurveTangentDeg(p0, s, t);
+  if (s.headingMode === "reverseTangent") return normDeg(evalCurveTangentDeg(p0, s, t) + 180);
+  if (s.headingMode === "facingPoint") {
+    const pt = evalCurvePt(p0, s, t);
+    const tgt = resolveAimTargetAt(pt.y);
+    return Math.atan2(tgt.y - pt.y, tgt.x - pt.x) * 180 / Math.PI;
+  }
+  return lerpAngleDeg(p0.h, s.endH, t);
+}
+
+function resolveEndHeadingDeg(p0, s) {
+  return normDeg(evalHeadingDeg(p0, s, 1));
+}
+
+function estimateCurveLength(p0, s) {
+  const N = 28;
+  let len = 0;
+  let prev = p0;
+  for (let i = 1; i <= N; i++) {
+    const pt = evalCurvePt(p0, s, i / N);
+    len += Math.hypot(pt.x - prev.x, pt.y - prev.y);
+    prev = pt;
+  }
+  return len;
+}
+
+// ===================== SIMULATION TIMELINE =====================
+function formatTurretHeadingShort(obj) {
+  if (!obj) return "Turret 自動瞄準";
+  const m = obj.turretMode || "ROBOT_RELATIVE";
+  if (m === "AUTO_AIM") return "Turret 自動瞄準";
+  if (m === "AIM_POINT") return `Turret 瞄準(${obj.targetX ?? 0}", ${obj.targetY ?? 0}")`;
+  const deg = Number(obj.angleDeg) || 0;
+  return m === "FIELD_RELATIVE" ? `Turret 場地 ${deg}°` : `Turret 車身 ${deg}°`;
+}
+
+function emitTurretHeadingJava(obj) {
+  const m = obj?.turretMode || "ROBOT_RELATIVE";
+  const deg = fmtNum(obj?.angleDeg || 0);
+  let expr = "";
+  if (m === "AUTO_AIM") expr = `TurretHeading.autoAim()`;
+  else if (m === "AIM_POINT") expr = `TurretHeading.aimPoint(${fmtNum(obj?.targetX || 0)}, ${fmtNum(obj?.targetY || 0)})`;
+  else if (m === "FIELD_RELATIVE") expr = `TurretHeading.fieldAngle(${deg})`;
+  else expr = `new TurretHeading(${deg})`;
+  if (obj?.waitUntilReached) {
+    const tol = Math.max(0.5, Number(obj.toleranceDeg) || 3);
+    expr += `.waitUntilReached(${fmtNum(tol)})`;
+  }
+  return expr;
+}
+
+function makeTurretSimState(obj) {
+  return {
+    mode: obj?.turretMode || "ROBOT_RELATIVE",
+    angleDeg: Number(obj?.angleDeg) || 0,
+    targetX: Number(obj?.targetX) || 0,
+    targetY: Number(obj?.targetY) || 0
+  };
+}
+
+function resolveTurretWorldDeg(pose, turretState) {
+  if (!turretState || turretState.mode === "AUTO_AIM") {
+    const aim = resolveAimTargetAt(pose.y);
+    return Math.atan2(aim.y - pose.y, aim.x - pose.x) * 180 / Math.PI;
+  }
+  if (turretState.mode === "AIM_POINT") {
+    const tx = Number(turretState.targetX) || 0;
+    const ty = Number(turretState.targetY) || 0;
+    return Math.atan2(ty - pose.y, tx - pose.x) * 180 / Math.PI;
+  }
+  if (turretState.mode === "FIELD_RELATIVE") {
+    return Number(turretState.angleDeg) || 0;
+  }
+  return pose.h + (Number(turretState.angleDeg) || 0);
+}
+
+function applyTurretFromActions(curTurret, list) {
+  let next = curTurret;
+  for (const act of (list || [])) {
+    if (act && act.type === "TURRET_HEADING") {
+      next = makeTurretSimState(act);
+    }
+  }
+  return next;
+}
+
+function formatSubActionShort(a) {
+  if (!a) return "";
+  if (a.type === "INTAKE") return `Intake.${a.mode}`;
+  if (a.type === "FLYWHEEL") return a.rpm > 0 ? `${a.rpm} RPM` : "飛輪自動查表";
+  if (a.type === "TURRET_HEADING") return formatTurretHeadingShort(a);
+  if (a.type === "WAIT") return `${a.ms}ms`;
+  if (a.type === "PROJ_STATE") return `${a.className || "State"}()`;
+  return "自訂動作";
+}
+
+function getLogicSimMode() {
+  return document.getElementById("logicSimMode")?.value || "auto";
+}
+
+function onLogicSimModeChange() {
+  rebuildSimTimeline();
+  drawField();
+}
+
+function branchToVirtualFollow(b) {
+  if (!b || b.type !== "TO") return null;
+  return {
+    curveType: b.useCtrl ? "QUAD" : "LINE",
+    headingMode: "linear",
+    endX: Number(b.x) || 0,
+    endY: Number(b.y) || 0,
+    endH: Number(b.h) || 0,
+    ctrl1X: Number(b.ctrlX) || 0,
+    ctrl1Y: Number(b.ctrlY) || 0
+  };
+}
+
+function calcLogicBranchDur(startPose, b) {
+  if (!b || b.type === "NONE") return 0.06;
+  if (b.type === "TO") {
+    const vf = branchToVirtualFollow(b);
+    const len = estimateCurveLength(startPose, vf);
+    const dH = Math.abs(((vf.endH - startPose.h + 180) % 360 + 360) % 360 - 180);
+    return Math.max(0.25, len / Math.max(5, plan.avgSpeed) + (dH / 260) * 0.35 + 0.15);
+  }
+  if (b.type === "WAIT") return Math.max(0.08, (Number(b.ms) || 0) / 1000);
+  return 0.25;
+}
+
+function concatSubTimelines(first, second) {
+  if (!second || !second.subSegs || !second.subSegs.length) return first;
+  const offset = first.totalDur || 0;
+  const shifted = second.subSegs.map(sg => ({ ...sg, t0: sg.t0 + offset, t1: sg.t1 + offset }));
+  return {
+    subSegs: [...first.subSegs, ...shifted],
+    totalDur: offset + (second.totalDur || 0),
+    endPose: second.endPose,
+    endTurret: second.endTurret
+  };
+}
+
+function buildBranchSubTimeline(startPose, startTurret, chain, depth = 0) {
+  const list = (chain || []).filter(b => b && b.type !== "NONE");
+  let cur = { ...startPose };
+  let curTurret = { ...startTurret };
+  const subSegs = [];
+  let t = 0;
+
+  if (!list.length) {
+    subSegs.push({ kind: "STATIC", pose: { ...cur }, turret: { ...curTurret }, t0: 0, t1: 0.06, label: "null" });
+    return { subSegs, totalDur: 0.06, endPose: cur, endTurret: curTurret };
+  }
+
+  for (let idx = 0; idx < list.length; idx++) {
+    const b = list[idx];
+    const lbl = formatLogicBranchShort(b);
+    if (b.type === "LOGIC_SWITCH" && depth < 5) {
+      const mode = getLogicSimMode();
+      if (mode === "both") {
+        const restChain = list.slice(idx + 1);
+        let tSub = buildBranchSubTimeline(cur, curTurret, getLogicChain(b, "trueChain"), depth + 1);
+        let fSub = buildBranchSubTimeline(cur, curTurret, getLogicChain(b, "falseChain"), depth + 1);
+        if (restChain.length) {
+          tSub = concatSubTimelines(tSub, buildBranchSubTimeline(tSub.endPose, tSub.endTurret, restChain, depth + 1));
+          fSub = concatSubTimelines(fSub, buildBranchSubTimeline(fSub.endPose, fSub.endTurret, restChain, depth + 1));
+        }
+        const dur = Math.max(0.2, tSub.totalDur, fSub.totalDur);
+        subSegs.push({ kind: "LOGIC_BOTH", trueSub: tSub, falseSub: fSub, t0: t, t1: t + dur, label: lbl });
+        t += dur;
+        const activeSub = evalLogicCondBool(b) ? tSub : fSub;
+        cur = { ...activeSub.endPose };
+        curTurret = { ...activeSub.endTurret };
+        break;
+      } else {
+        const { which, chain: nestedChain } = resolveLogicSimSingleChain(b);
+        const nestedSub = buildBranchSubTimeline(cur, curTurret, nestedChain, depth + 1);
+        for (const sg of nestedSub.subSegs) {
+          const d = Math.max(0.05, sg.t1 - sg.t0);
+          subSegs.push({ ...sg, t0: t, t1: t + d, label: `[${which}] ${sg.label}` });
+          t += d;
+        }
+        cur = { ...nestedSub.endPose };
+        curTurret = { ...nestedSub.endTurret };
+      }
+    } else if (b.type === "TO") {
+      const vf = branchToVirtualFollow(b);
+      const dur = calcLogicBranchDur(cur, b);
+      subSegs.push({ kind: "FOLLOW", vf, startPose: { ...cur }, turret: { ...curTurret }, t0: t, t1: t + dur, label: lbl });
+      t += dur;
+      cur = { x: vf.endX, y: vf.endY, h: vf.endH };
+    } else if (b.type === "TURRET_HEADING") {
+      const fromDeg = resolveTurretWorldDeg(cur, curTurret);
+      curTurret = makeTurretSimState(b);
+      const toDeg = resolveTurretWorldDeg(cur, curTurret);
+      const dT = Math.abs(((toDeg - fromDeg + 180) % 360 + 360) % 360 - 180);
+      const dur = b.waitUntilReached ? Math.max(0.18, dT / 360 * 0.6 + 0.12) : Math.max(0.12, dT / 480 * 0.35);
+      subSegs.push({ kind: "TURRET_TURN", pose: { ...cur }, fromTurretDeg: fromDeg, toTurretDeg: toDeg, turret: { ...curTurret }, t0: t, t1: t + dur, label: lbl });
+      t += dur;
+    } else {
+      const dur = calcLogicBranchDur(cur, b);
+      subSegs.push({ kind: "STATIC", pose: { ...cur }, turret: { ...curTurret }, t0: t, t1: t + dur, label: lbl });
+      t += dur;
+    }
+  }
+  return { subSegs, totalDur: Math.max(0.06, t), endPose: cur, endTurret: curTurret };
+}
+
+function evalBranchSubTimelineGhostsAt(subTimeline, elapsedSec, prefixTag, color) {
+  const segs = subTimeline.subSegs;
+  const t = clamp(elapsedSec, 0, subTimeline.totalDur);
+  for (const sg of segs) {
+    if (t <= sg.t1 || sg === segs[segs.length - 1]) {
+      if (sg.kind === "LOGIC_BOTH") {
+        const el = Math.max(0, t - sg.t0);
+        return [
+          ...evalBranchSubTimelineGhostsAt(sg.trueSub, el, `${prefixTag}·T`, "#22c55e"),
+          ...evalBranchSubTimelineGhostsAt(sg.falseSub, el, `${prefixTag}·F`, "#f43f5e")
+        ];
+      }
+      if (sg.kind === "FOLLOW") {
+        const localT = sg.t1 > sg.t0 ? clamp((t - sg.t0) / (sg.t1 - sg.t0), 0, 1) : 1;
+        const pt = evalCurvePt(sg.startPose, sg.vf, localT);
+        const h = evalHeadingDeg(sg.startPose, sg.vf, localT);
+        const pose = { x: pt.x, y: pt.y, h };
+        return [{ ...pose, turretDeg: resolveTurretWorldDeg(pose, sg.turret), tag: prefixTag, color, label: sg.label }];
+      }
+      if (sg.kind === "TURRET_TURN") {
+        const localT = sg.t1 > sg.t0 ? clamp((t - sg.t0) / (sg.t1 - sg.t0), 0, 1) : 1;
+        const diff = ((sg.toTurretDeg - sg.fromTurretDeg + 180) % 360 + 360) % 360 - 180;
+        return [{ x: sg.pose.x, y: sg.pose.y, h: sg.pose.h, turretDeg: sg.fromTurretDeg + diff * localT, tag: prefixTag, color, label: sg.label }];
+      }
+      return [{ x: sg.pose.x, y: sg.pose.y, h: sg.pose.h, turretDeg: resolveTurretWorldDeg(sg.pose, sg.turret), tag: prefixTag, color, label: sg.label }];
+    }
+  }
+  const ep = subTimeline.endPose;
+  return [{ ...ep, turretDeg: resolveTurretWorldDeg(ep, subTimeline.endTurret), tag: prefixTag, color, label: "null" }];
+}
+
+function resolveLogicSimSingleChain(s) {
+  const mode = getLogicSimMode();
+  const tChain = getLogicChain(s, "trueChain");
+  const fChain = getLogicChain(s, "falseChain");
+  if (mode === "true") return { which: "T", chain: tChain };
+  if (mode === "false") return { which: "F", chain: fChain };
+  const isTrue = evalLogicCondBool(s);
+  return { which: isTrue ? "T" : "F", chain: isTrue ? tChain : fChain };
+}
+
+function buildStepsSubTimeline(startIdx, startPose, startTurret, depth = 0) {
+  const subSegs = [];
+  let cur = { ...startPose };
+  let curTurret = { ...startTurret };
+  let tAccum = 0;
+
+  for (let i = startIdx; i < plan.steps.length; i++) {
+    const s = plan.steps[i];
+    const pSuffix = (s.parallels && s.parallels.length)
+      ? " ‖ " + s.parallels.map(formatSubActionShort).join(" ‖ ")
+      : "";
+
+    curTurret = applyTurretFromActions(curTurret, s.parallels);
+
+    if (s.type === "FOLLOW") {
+      const len = estimateCurveLength(cur, s);
+      const endH = resolveEndHeadingDeg(cur, s);
+      const dH = Math.abs(((endH - cur.h + 180) % 360 + 360) % 360 - 180);
+      const dur = Math.max(0.25, len / Math.max(5, plan.avgSpeed) + (dH / 260) * 0.35 + 0.15);
+      subSegs.push({
+        kind: "FOLLOW", vf: s, step: s, startPose: { ...cur }, turret: { ...curTurret },
+        t0: tAccum, t1: tAccum + dur,
+        label: `#${i + 1} ${s.name}${pSuffix}`
+      });
+      tAccum += dur;
+      cur = { x: s.endX, y: s.endY, h: endH };
+    } else if (s.type === "TURRET_HEADING") {
+      const prevTurretDeg = resolveTurretWorldDeg(cur, curTurret);
+      curTurret = makeTurretSimState(s);
+      const targetTurretDeg = resolveTurretWorldDeg(cur, curTurret);
+      const dT = Math.abs(((targetTurretDeg - prevTurretDeg + 180) % 360 + 360) % 360 - 180);
+      const dur = s.waitUntilReached ? Math.max(0.18, dT / 360 * 0.6 + 0.12) : Math.max(0.12, dT / 480 * 0.35);
+      subSegs.push({
+        kind: "TURRET_TURN", step: s, pose: { ...cur },
+        fromTurretDeg: prevTurretDeg, toTurretDeg: targetTurretDeg, turret: { ...curTurret },
+        t0: tAccum, t1: tAccum + dur,
+        label: `#${i + 1} 🎯 ${formatTurretHeadingShort(s)}${pSuffix}`
+      });
+      tAccum += dur;
+    } else if (s.type === "PARALLEL_GROUP") {
+      const items = s.items || [];
+      curTurret = applyTurretFromActions(curTurret, items);
+      const first = items[0];
+      const dur = first?.type === "WAIT"
+        ? Math.max(0.05, (Number(first.ms) || 0) / 1000)
+        : (first?.type === "PROJ_STATE" ? 0.25 : 0.15);
+      const lbl = `#${i + 1} ‖ ` + (items.map(formatSubActionShort).join(" ‖ ") || s.name);
+      subSegs.push({ kind: "STATIC", step: s, pose: { ...cur }, turret: { ...curTurret }, t0: tAccum, t1: tAccum + dur, label: lbl });
+      tAccum += dur;
+    } else if (s.type === "LOGIC_SWITCH") {
+      const mode = getLogicSimMode();
+      const tChain = getLogicChain(s, "trueChain");
+      const fChain = getLogicChain(s, "falseChain");
+      if (mode === "both" && depth < 5) {
+        let tSub = buildBranchSubTimeline(cur, curTurret, tChain, depth + 1);
+        let fSub = buildBranchSubTimeline(cur, curTurret, fChain, depth + 1);
+        // 讓 True 與 False 兩條分支在各自跑完後，都繼續銜接 LogicSwitch 後方的所有步驟
+        if (i + 1 < plan.steps.length) {
+          tSub = concatSubTimelines(tSub, buildStepsSubTimeline(i + 1, tSub.endPose, tSub.endTurret, depth + 1));
+          fSub = concatSubTimelines(fSub, buildStepsSubTimeline(i + 1, fSub.endPose, fSub.endTurret, depth + 1));
+        }
+        const dur = Math.max(0.25, tSub.totalDur, fSub.totalDur);
+        subSegs.push({
+          kind: "LOGIC_BOTH",
+          step: s,
+          stepIdx: i + 1,
+          trueSub: tSub,
+          falseSub: fSub,
+          pSuffix,
+          t0: tAccum,
+          t1: tAccum + dur,
+          label: `#${i + 1} 雙分支 | T: ${formatLogicChainShort(tChain)} ‖ F: ${formatLogicChainShort(fChain)}${pSuffix}`
+        });
+        tAccum += dur;
+        const activeSub = evalLogicCondBool(s) ? tSub : fSub;
+        cur = { ...activeSub.endPose };
+        curTurret = { ...activeSub.endTurret };
+        break;
+      } else {
+        const { which, chain } = resolveLogicSimSingleChain(s);
+        const sub = buildBranchSubTimeline(cur, curTurret, chain, depth + 1);
+        for (const sg of sub.subSegs) {
+          const segDur = Math.max(0.05, sg.t1 - sg.t0);
+          const lbl = `#${i + 1} [${which}] ${sg.label}${pSuffix}`;
+          if (sg.kind === "FOLLOW") {
+            subSegs.push({ kind: "FOLLOW", vf: sg.vf, step: sg.vf, startPose: sg.startPose, turret: sg.turret, t0: tAccum, t1: tAccum + segDur, label: lbl });
+          } else if (sg.kind === "TURRET_TURN") {
+            subSegs.push({ kind: "TURRET_TURN", step: s, pose: sg.pose, fromTurretDeg: sg.fromTurretDeg, toTurretDeg: sg.toTurretDeg, turret: sg.turret, t0: tAccum, t1: tAccum + segDur, label: lbl });
+          } else {
+            subSegs.push({ kind: "STATIC", step: s, pose: sg.pose, turret: sg.turret, t0: tAccum, t1: tAccum + segDur, label: lbl });
+          }
+          tAccum += segDur;
+        }
+        cur = { ...sub.endPose };
+        curTurret = { ...sub.endTurret };
+      }
+    } else if (s.type === "WAIT") {
+      const dur = Math.max(0.05, (Number(s.ms) || 0) / 1000);
+      subSegs.push({ kind: "STATIC", step: s, pose: { ...cur }, turret: { ...curTurret }, t0: tAccum, t1: tAccum + dur, label: `#${i + 1} 等待 ${s.ms} ms${pSuffix}` });
+      tAccum += dur;
+    } else if (s.type === "SHOOT_SEQ") {
+      const dur = Math.max(0.15, (Number(s.shootMs) || 600) / 1000);
+      subSegs.push({ kind: "STATIC", step: s, pose: { ...cur }, turret: { ...curTurret }, t0: tAccum, t1: tAccum + dur, label: `#${i + 1} ⚡ 射球 ${s.shootMs} ms${pSuffix}` });
+      tAccum += dur;
+    } else {
+      const dur = s.type === "PROJ_STATE" ? Math.max(0.08, (Number(s.estMs) || 250) / 1000) : 0.08;
+      let lbl = `#${i + 1} ${s.name}`;
+      if (s.type === "INTAKE") lbl = `#${i + 1} Intake → ${s.mode}`;
+      if (s.type === "FLYWHEEL") lbl = `#${i + 1} 飛輪 → ${s.rpm > 0 ? s.rpm + " RPM" : "自動查表"}`;
+      if (s.type === "PROJ_STATE") lbl = `#${i + 1} ${s.className}(...)`;
+      subSegs.push({ kind: "STATIC", step: s, pose: { ...cur }, turret: { ...curTurret }, t0: tAccum, t1: tAccum + dur, label: lbl + pSuffix });
+      tAccum += dur;
+    }
+  }
+
+  return { subSegs, totalDur: tAccum, endPose: cur, endTurret: curTurret };
+}
+
+function rebuildSimTimeline() {
+  const startPose = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+  const startTurret = { mode: "AUTO_AIM", angleDeg: 0 };
+  const built = buildStepsSubTimeline(0, startPose, startTurret, 0);
+  simTimeline = { totalSec: built.totalDur, segments: built.subSegs };
+  updateSimReadout();
+}
+
+function getSimPoseAt(progress01) {
+  if (!simTimeline.segments.length || simTimeline.totalSec <= 0) {
+    const startP = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+    return { ...startP, turretDeg: resolveTurretWorldDeg(startP, null), label: "起點待命" };
+  }
+  const t = clamp(progress01, 0, 1) * simTimeline.totalSec;
+  for (const seg of simTimeline.segments) {
+    if (t <= seg.t1 || seg === simTimeline.segments[simTimeline.segments.length - 1]) {
+      if (seg.kind === "FOLLOW") {
+        const localT = seg.t1 > seg.t0 ? clamp((t - seg.t0) / (seg.t1 - seg.t0), 0, 1) : 1;
+        const pt = evalCurvePt(seg.startPose, seg.step, localT);
+        const h = evalHeadingDeg(seg.startPose, seg.step, localT);
+        const pose = { x: pt.x, y: pt.y, h };
+        return { ...pose, turretDeg: resolveTurretWorldDeg(pose, seg.turret), label: seg.label };
+      }
+      if (seg.kind === "TURRET_TURN") {
+        const localT = seg.t1 > seg.t0 ? clamp((t - seg.t0) / (seg.t1 - seg.t0), 0, 1) : 1;
+        const diff = ((seg.toTurretDeg - seg.fromTurretDeg + 180) % 360 + 360) % 360 - 180;
+        const turretDeg = seg.fromTurretDeg + diff * localT;
+        return { x: seg.pose.x, y: seg.pose.y, h: seg.pose.h, turretDeg, label: seg.label };
+      }
+      if (seg.kind === "LOGIC_BOTH") {
+        const elapsed = Math.max(0, t - seg.t0);
+        const ghosts = [
+          ...evalBranchSubTimelineGhostsAt(seg.trueSub, elapsed, "T", "#22c55e"),
+          ...evalBranchSubTimelineGhostsAt(seg.falseSub, elapsed, "F", "#f43f5e")
+        ];
+        const first = ghosts[0] || { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+        const summary = ghosts.map(g => `${g.tag}:${g.label}`).join(" ‖ ");
+        return {
+          x: first.x, y: first.y, h: first.h,
+          dual: true,
+          ghosts,
+          label: `#${seg.stepIdx} 分支 | ${summary}${seg.pSuffix || ""}`
+        };
+      }
+      return {
+        x: seg.pose.x, y: seg.pose.y, h: seg.pose.h,
+        turretDeg: resolveTurretWorldDeg(seg.pose, seg.turret),
+        label: seg.label
+      };
+    }
+  }
+  const startP = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+  return { ...startP, turretDeg: resolveTurretWorldDeg(startP, null), label: "完成" };
+}
+
+function updateSimReadout() {
+  const total = simTimeline.totalSec;
+  const cur = simProgress * total;
+  const txt = document.getElementById("simTimeText");
+  txt.textContent = `${cur.toFixed(1)}s / ${total.toFixed(1)}s`;
+  txt.classList.toggle("over", total > 30);
+
+  const badge = document.getElementById("timeBadge");
+  badge.className = "badge " + (total > 30 ? "err" : (total > 26 ? "warn" : "ok"));
+  badge.innerHTML = `<span class="dot"></span>預估 ${total.toFixed(1)} s / 30 s`;
+}
+
+function togglePlay() {
+  if (!simTimeline.segments.length) {
+    toast("請先新增至少一個步驟再模擬", "warn");
+    return;
+  }
+  simPlaying = !simPlaying;
+  if (simPlaying && simProgress >= 0.999) simProgress = 0;
+  document.getElementById("btnPlay").textContent = simPlaying ? "⏸ 暫停" : "▶ 播放模擬";
+  simLastTs = performance.now();
+  if (simPlaying) requestAnimationFrame(simTick);
+  else drawField();
+}
+
+function resetSim() {
+  simPlaying = false;
+  simProgress = 0;
+  document.getElementById("btnPlay").textContent = "▶ 播放模擬";
+  document.getElementById("simSlider").value = 0;
+  document.getElementById("simActionTag").classList.remove("show");
+  updateSimReadout();
+  drawField();
+}
+
+function onSimSeek(val) {
+  simProgress = clamp(Number(val) / 1000, 0, 1);
+  updateSimReadout();
+  drawField();
+}
+
+function simTick(ts) {
+  if (!simPlaying) return;
+  const dt = Math.min(0.1, (ts - simLastTs) / 1000);
+  simLastTs = ts;
+  if (simTimeline.totalSec > 0) {
+    simProgress += dt / simTimeline.totalSec;
+  }
+  if (simProgress >= 1) {
+    simProgress = 1;
+    simPlaying = false;
+    document.getElementById("btnPlay").textContent = "▶ 播放模擬";
+  }
+  document.getElementById("simSlider").value = Math.round(simProgress * 1000);
+  updateSimReadout();
+  drawField();
+  if (simPlaying) requestAnimationFrame(simTick);
+}
+
+// ===================== CANVAS COORDINATE MAPPING =====================
+const PAD = 34;
+
+function fieldToCanvas(fx, fy, w, h) {
+  const b = fieldBounds();
+  const size = Math.min(w, h) - PAD * 2;
+  const ox = (w - size) / 2;
+  const oy = (h - size) / 2;
+  const nx = (fx - b.min) / (b.max - b.min);
+  const ny = (fy - b.min) / (b.max - b.min);
+  return { x: ox + nx * size, y: oy + (1 - ny) * size, scale: size / 144 };
+}
+
+function canvasToField(cx, cy, w, h) {
+  const b = fieldBounds();
+  const size = Math.min(w, h) - PAD * 2;
+  const ox = (w - size) / 2;
+  const oy = (h - size) / 2;
+  const nx = (cx - ox) / size;
+  const ny = 1 - (cy - oy) / size;
+  let fx = clamp(b.min + nx * (b.max - b.min), b.min, b.max);
+  let fy = clamp(b.min + ny * (b.max - b.min), b.min, b.max);
+  if (document.getElementById("optSnap").checked) {
+    fx = Math.round(fx);
+    fy = Math.round(fy);
+  } else {
+    fx = round1(fx);
+    fy = round1(fy);
+  }
+  return { x: fx, y: fy };
+}
+
+function loadFieldBg(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    fieldBgImg = img;
+    const opt = document.getElementById("optCustomField");
+    if (opt) opt.disabled = false;
+    const sel = document.getElementById("fieldMapMode");
+    if (sel) sel.value = "custom";
+    drawField();
+    toast("已載入自訂場地底圖", "ok");
+  };
+  img.src = url;
+  ev.target.value = "";
+}
+
+// ===================== CANVAS DRAWING =====================
+function drawField() {
+  const canvas = document.getElementById("fieldCanvas");
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  const isLight = document.documentElement.getAttribute("data-theme") === "light";
+  const b = fieldBounds();
+  const size = Math.min(w, h) - PAD * 2;
+  const ox = (w - size) / 2, oy = (h - size) / 2;
+  const pxPerIn = size / 144;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Field surface
+  ctx.fillStyle = isLight ? "#f1f5f9" : "#0f172a";
+  ctx.fillRect(ox, oy, size, size);
+
+  const mapMode = document.getElementById("fieldMapMode")?.value || "biobuzz";
+  let activeImg = null;
+  let imgAlpha = 0.92;
+  if (mapMode === "biobuzz") {
+    activeImg = isLight
+      ? (biobuzzLightReady ? biobuzzLightImg : (biobuzzDarkReady ? biobuzzDarkImg : null))
+      : (biobuzzDarkReady ? biobuzzDarkImg : (biobuzzLightReady ? biobuzzLightImg : null));
+  } else if (mapMode === "custom" && fieldBgImg) {
+    activeImg = fieldBgImg;
+    imgAlpha = 0.78;
+  }
+  if (activeImg) {
+    ctx.save();
+    ctx.globalAlpha = imgAlpha;
+    ctx.drawImage(activeImg, ox, oy, size, size);
+    ctx.restore();
+  }
+
+  // 6x6 FTC 24" tile grid
+  for (let i = 0; i <= 6; i++) {
+    const pos = i * 24;
+    const x = ox + pos * pxPerIn;
+    const y = oy + size - pos * pxPerIn;
+    const isMid = (i === 3);
+    ctx.strokeStyle = isMid
+      ? (isLight ? "rgba(15,23,42,0.28)" : "rgba(148,163,184,0.34)")
+      : (isLight ? "rgba(15,23,42,0.10)" : "rgba(148,163,184,0.13)");
+    ctx.lineWidth = isMid ? 1.5 : 1;
+    ctx.beginPath(); ctx.moveTo(x, oy); ctx.lineTo(x, oy + size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ox, y); ctx.lineTo(ox + size, y); ctx.stroke();
+
+    // Axis ticks
+    ctx.fillStyle = isLight ? "#475569" : "#94a3b8";
+    ctx.font = "11px Consolas, monospace";
+    const val = b.min + pos;
+    ctx.textAlign = "center";
+    ctx.fillText(`${val}"`, x, oy + size + 16);
+    ctx.textAlign = "right";
+    ctx.fillText(`${val}"`, ox - 6, y + 4);
+  }
+
+  // Border
+  ctx.strokeStyle = isLight ? "rgba(15,23,42,0.35)" : "rgba(148,163,184,0.45)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(ox, oy, size, size);
+
+  // Origin +X / +Y mini arrows
+  const orig = fieldToCanvas(0, 0, w, h);
+  if (orig.x >= ox && orig.x <= ox + size && orig.y >= oy && orig.y <= oy + size) {
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#ef4444";
+    ctx.beginPath(); ctx.moveTo(orig.x, orig.y); ctx.lineTo(orig.x + 26, orig.y); ctx.stroke();
+    ctx.fillStyle = "#ef4444"; ctx.font = "bold 10px Consolas"; ctx.textAlign = "left";
+    ctx.fillText("+X", orig.x + 29, orig.y + 3);
+
+    ctx.strokeStyle = "#22c55e";
+    ctx.beginPath(); ctx.moveTo(orig.x, orig.y); ctx.lineTo(orig.x, orig.y - 26); ctx.stroke();
+    ctx.fillStyle = "#22c55e"; ctx.textAlign = "center";
+    ctx.fillText("+Y", orig.x, orig.y - 30);
+  }
+
+  // Subtle AimTarget indicator matching AimTarget.java (only highlights active alliance Hive)
+  const simY = (simPlaying || simProgress > 0) ? getSimPoseAt(simProgress).y : plan.start.y;
+  const activeAim = resolveAimTargetAt(simY);
+  const tp = fieldToCanvas(activeAim.x, activeAim.y, w, h);
+  ctx.save();
+  ctx.strokeStyle = plan.team === "Red" ? "rgba(244, 63, 94, 0.85)" : "rgba(56, 189, 248, 0.85)";
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(tp.x, tp.y, 7, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Highlight custom Turret AIM_POINT crosshair when selected
+  const selStep = plan.steps.find(x => x.id === selectedId);
+  if (selStep && selStep.type === "TURRET_HEADING" && selStep.turretMode === "AIM_POINT") {
+    const ap = fieldToCanvas(Number(selStep.targetX) || 0, Number(selStep.targetY) || 0, w, h);
+    ctx.save();
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(ap.x, ap.y, 8, 0, Math.PI * 2);
+    ctx.moveTo(ap.x - 12, ap.y); ctx.lineTo(ap.x + 12, ap.y);
+    ctx.moveTo(ap.x, ap.y - 12); ctx.lineTo(ap.x, ap.y + 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Draw all paths & LogicSwitch branch paths
+  let cur = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+  const palette = ["#38bdf8", "#22c55e", "#f59e0b", "#a78bfa", "#f472b6", "#2dd4bf"];
+  let followIdx = 0;
+  const logicMode = getLogicSimMode();
+
+  const drawLogicBranchChain = (startPose, chain, color, prefix, depth = 0) => {
+    let p = { ...startPose };
+    let ptNum = 0;
+    for (const b of (chain || [])) {
+      if (b && b.type === "LOGIC_SWITCH" && depth < 5) {
+        const isCondTrue = evalLogicCondBool(b);
+        const showT = logicMode === "both" || logicMode === "true" || (logicMode === "auto" && isCondTrue);
+        const showF = logicMode === "both" || logicMode === "false" || (logicMode === "auto" && !isCondTrue);
+        const endT = showT ? drawLogicBranchChain(p, getLogicChain(b, "trueChain"), "#22c55e", `${prefix}T`, depth + 1) : p;
+        const endF = showF ? drawLogicBranchChain(p, getLogicChain(b, "falseChain"), "#f43f5e", `${prefix}F`, depth + 1) : p;
+        if (logicMode === "true") p = endT;
+        else if (logicMode === "false") p = endF;
+        else p = isCondTrue ? endT : endF;
+        continue;
+      }
+      const vf = branchToVirtualFollow(b);
+      if (!vf) continue;
+      ptNum++;
+      ctx.save();
+      ctx.setLineDash([7, 5]);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let k = 0; k <= 32; k++) {
+        const pt = evalCurvePt(p, vf, k / 32);
+        const cp = fieldToCanvas(pt.x, pt.y, w, h);
+        if (k === 0) ctx.moveTo(cp.x, cp.y);
+        else ctx.lineTo(cp.x, cp.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+      const ce = fieldToCanvas(vf.endX, vf.endY, w, h);
+      drawWaypoint(ctx, ce.x, ce.y, vf.endH, color, `${prefix}${ptNum}`, false);
+      p = { x: vf.endX, y: vf.endY, h: vf.endH };
+    }
+    return p;
+  };
+
+  let pendingBranchAltStart = null; // 雙分支模式下，記錄另一條分支尾端以繪製銜接虛線
+  for (let i = 0; i < plan.steps.length; i++) {
+    const s = plan.steps[i];
+    if (s.type === "LOGIC_SWITCH") {
+      const isCondTrue = evalLogicCondBool(s);
+      const tChain = getLogicChain(s, "trueChain");
+      const fChain = getLogicChain(s, "falseChain");
+      const showT = logicMode === "both" || logicMode === "true" || (logicMode === "auto" && isCondTrue);
+      const showF = logicMode === "both" || logicMode === "false" || (logicMode === "auto" && !isCondTrue);
+      const endT = showT ? drawLogicBranchChain(cur, tChain, "#22c55e", "T") : cur;
+      const endF = showF ? drawLogicBranchChain(cur, fChain, "#f43f5e", "F") : cur;
+      if (logicMode === "both") {
+        cur = isCondTrue ? endT : endF;
+        pendingBranchAltStart = {
+          pose: isCondTrue ? endF : endT,
+          color: isCondTrue ? "#f43f5e" : "#22c55e"
+        };
+      } else if (logicMode === "true") {
+        cur = endT;
+        pendingBranchAltStart = null;
+      } else if (logicMode === "false") {
+        cur = endF;
+        pendingBranchAltStart = null;
+      } else {
+        cur = isCondTrue ? endT : endF;
+        pendingBranchAltStart = null;
+      }
+      continue;
+    }
+    if (s.type !== "FOLLOW") continue;
+    // 若先前有雙分支顯示，額外畫出另一條分支尾端銜接到此步驟的虛線
+    if (pendingBranchAltStart) {
+      const altP = pendingBranchAltStart.pose;
+      if (Math.hypot(altP.x - cur.x, altP.y - cur.y) > 0.2) {
+        ctx.save();
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = pendingBranchAltStart.color;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let k = 0; k <= 32; k++) {
+          const pt = evalCurvePt(altP, s, k / 32);
+          const cp = fieldToCanvas(pt.x, pt.y, w, h);
+          if (k === 0) ctx.moveTo(cp.x, cp.y);
+          else ctx.lineTo(cp.x, cp.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      pendingBranchAltStart = null;
+    }
+    const col = palette[followIdx % palette.length];
+    const isSel = (s.id === selectedId);
+    followIdx++;
+
+    // Control point guide lines
+    const cStart = fieldToCanvas(cur.x, cur.y, w, h);
+    const cEnd = fieldToCanvas(s.endX, s.endY, w, h);
+    if (s.curveType === "QUAD" || s.curveType === "CUBIC") {
+      const c1 = fieldToCanvas(s.ctrl1X, s.ctrl1Y, w, h);
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = "rgba(167, 139, 250, 0.55)";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(cStart.x, cStart.y);
+      ctx.lineTo(c1.x, c1.y);
+      if (s.curveType === "CUBIC") {
+        const c2 = fieldToCanvas(s.ctrl2X, s.ctrl2Y, w, h);
+        ctx.lineTo(c2.x, c2.y);
+        ctx.lineTo(cEnd.x, cEnd.y);
+      } else {
+        ctx.lineTo(cEnd.x, cEnd.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Curve stroke
+    ctx.save();
+    ctx.strokeStyle = isSel ? "#ffffff" : col;
+    ctx.lineWidth = isSel ? 4.2 : 3;
+    ctx.beginPath();
+    const N = 40;
+    for (let k = 0; k <= N; k++) {
+      const pt = evalCurvePt(cur, s, k / N);
+      const cp = fieldToCanvas(pt.x, pt.y, w, h);
+      if (k === 0) ctx.moveTo(cp.x, cp.y);
+      else ctx.lineTo(cp.x, cp.y);
+    }
+    ctx.stroke();
+
+    // Direction arrow at t = 0.5
+    const midPt = evalCurvePt(cur, s, 0.5);
+    const midC = fieldToCanvas(midPt.x, midPt.y, w, h);
+    const tanRad = evalCurveTangentDeg(cur, s, 0.5) * Math.PI / 180;
+    ctx.translate(midC.x, midC.y);
+    ctx.rotate(-tanRad);
+    ctx.fillStyle = isSel ? "#ffffff" : col;
+    ctx.beginPath();
+    ctx.moveTo(7, 0); ctx.lineTo(-5, -4.5); ctx.lineTo(-5, 4.5); ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Control point diamonds
+    if (s.curveType === "QUAD" || s.curveType === "CUBIC") {
+      drawDiamond(ctx, fieldToCanvas(s.ctrl1X, s.ctrl1Y, w, h), "#a78bfa", "C1");
+      if (s.curveType === "CUBIC") {
+        drawDiamond(ctx, fieldToCanvas(s.ctrl2X, s.ctrl2Y, w, h), "#c084fc", "C2");
+      }
+    }
+
+    // End waypoint + heading handle
+    const endH = resolveEndHeadingDeg(cur, s);
+    if (document.getElementById("optShowRobot").checked && isSel) {
+      drawRobotBox(ctx, cEnd.x, cEnd.y, endH, pxPerIn, "rgba(56,189,248,0.22)", "#38bdf8");
+    }
+    drawWaypoint(ctx, cEnd.x, cEnd.y, endH, isSel ? "#38bdf8" : col, `P${followIdx}`, s.headingMode === "linear" || s.headingMode === "constant");
+
+    cur = { x: s.endX, y: s.endY, h: endH };
+  }
+
+  // Start waypoint
+  const cs = fieldToCanvas(plan.start.x, plan.start.y, w, h);
+  if (document.getElementById("optShowRobot").checked && !simPlaying && simProgress === 0) {
+    drawRobotBox(ctx, cs.x, cs.y, plan.start.h, pxPerIn, "rgba(34,197,94,0.16)", "#22c55e");
+  }
+  drawWaypoint(ctx, cs.x, cs.y, plan.start.h, "#22c55e", "S", true);
+
+  // Simulation Robot overlay (supports single or dual LogicSwitch ghost robots)
+  const tagEl = document.getElementById("simActionTag");
+  if (simPlaying || simProgress > 0) {
+    const sp = getSimPoseAt(simProgress);
+    if (sp.dual && Array.isArray(sp.ghosts)) {
+      ctx.font = "bold 11px Consolas";
+      ctx.textAlign = "center";
+      sp.ghosts.forEach((g, gi) => {
+        const gc = fieldToCanvas(g.x, g.y, w, h);
+        const isGreen = g.color === "#22c55e";
+        const fill = isGreen ? "rgba(34,197,94,0.30)" : "rgba(244,63,94,0.28)";
+        drawRobotBox(ctx, gc.x, gc.y, g.h, pxPerIn, fill, g.color, g.turretDeg);
+        ctx.fillStyle = isGreen ? "#4ade80" : "#fb7185";
+        const yOff = (gi % 2 === 0) ? -24 : 30;
+        ctx.fillText(g.tag, gc.x, gc.y + yOff);
+      });
+    } else {
+      const sc = fieldToCanvas(sp.x, sp.y, w, h);
+      drawRobotBox(ctx, sc.x, sc.y, sp.h, pxPerIn, "rgba(245,158,11,0.32)", "#f59e0b", sp.turretDeg);
+    }
+    tagEl.textContent = sp.label;
+    tagEl.classList.add("show");
+  } else {
+    tagEl.classList.remove("show");
+  }
+}
+
+function drawDiamond(ctx, pt, color, label) {
+  ctx.save();
+  ctx.translate(pt.x, pt.y);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(-5.5, -5.5, 11, 11);
+  ctx.strokeRect(-5.5, -5.5, 11, 11);
+  ctx.restore();
+  ctx.fillStyle = color;
+  ctx.font = "bold 10px Consolas";
+  ctx.textAlign = "center";
+  ctx.fillText(label, pt.x, pt.y - 10);
+}
+
+function drawWaypoint(ctx, x, y, headingDeg, color, label, showHandle) {
+  const rad = headingDeg * Math.PI / 180;
+  if (showHandle) {
+    const hx = x + Math.cos(rad) * 26;
+    const hy = y - Math.sin(rad) * 26;
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(hx, hy); ctx.stroke();
+    ctx.fillStyle = "#f59e0b";
+    ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, 8.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 10px Consolas";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, x, y + 0.5);
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawRobotBox(ctx, cx, cy, headingDeg, pxPerIn, fill, stroke, turretWorldDeg = null) {
+  const rw = plan.botL * pxPerIn; // forward X
+  const rh = plan.botW * pxPerIn; // left Y
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-headingDeg * Math.PI / 180);
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2;
+  ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
+  ctx.strokeRect(-rw / 2, -rh / 2, rw, rh);
+  // Front nose indicator
+  ctx.fillStyle = stroke;
+  ctx.beginPath();
+  ctx.moveTo(rw / 2, 0);
+  ctx.lineTo(rw / 2 - 9, -6);
+  ctx.lineTo(rw / 2 - 9, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Turret ring + barrel pointer when simulated
+  if (turretWorldDeg !== null && Number.isFinite(turretWorldDeg)) {
+    const r = Math.max(5.5, Math.min(rw, rh) * 0.22);
+    const barrelLen = Math.max(15, rw * 0.62);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-turretWorldDeg * Math.PI / 180);
+    ctx.strokeStyle = "#22d3ee";
+    ctx.fillStyle = "rgba(34, 211, 238, 0.25)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Turret barrel line + tip arrow
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(barrelLen, 0);
+    ctx.stroke();
+    ctx.fillStyle = "#22d3ee";
+    ctx.beginPath();
+    ctx.moveTo(barrelLen + 5, 0);
+    ctx.lineTo(barrelLen - 2, -3.8);
+    ctx.lineTo(barrelLen - 2, 3.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ===================== CANVAS MOUSE / POINTER EVENTS =====================
+function getCanvasPos(ev) {
+  const canvas = document.getElementById("fieldCanvas");
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+    y: (ev.clientY - rect.top) * (canvas.height / rect.height),
+    w: canvas.width,
+    h: canvas.height
+  };
+}
+
+function hitTestHandle(px, py, w, h) {
+  const R = 14;
+  // Check start heading handle & start point
+  const cs = fieldToCanvas(plan.start.x, plan.start.y, w, h);
+  const shRad = plan.start.h * Math.PI / 180;
+  if (Math.hypot(px - (cs.x + Math.cos(shRad) * 26), py - (cs.y - Math.sin(shRad) * 26)) <= R) {
+    return { kind: "startHeading" };
+  }
+  if (Math.hypot(px - cs.x, py - cs.y) <= R) return { kind: "start" };
+
+  // Check steps in reverse so top-most wins
+  let cur = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+  const followList = [];
+  for (const s of plan.steps) {
+    if (s.type === "FOLLOW") {
+      followList.push({ s, start: { ...cur } });
+      cur = { x: s.endX, y: s.endY, h: resolveEndHeadingDeg(cur, s) };
+    }
+  }
+  for (let i = followList.length - 1; i >= 0; i--) {
+    const { s, start } = followList[i];
+    const ce = fieldToCanvas(s.endX, s.endY, w, h);
+    if (s.headingMode === "linear" || s.headingMode === "constant") {
+      const hRad = resolveEndHeadingDeg(start, s) * Math.PI / 180;
+      if (Math.hypot(px - (ce.x + Math.cos(hRad) * 26), py - (ce.y - Math.sin(hRad) * 26)) <= R) {
+        return { kind: "heading", stepId: s.id };
+      }
+    }
+    if (Math.hypot(px - ce.x, py - ce.y) <= R) return { kind: "end", stepId: s.id };
+    if (s.curveType === "QUAD" || s.curveType === "CUBIC") {
+      const c1 = fieldToCanvas(s.ctrl1X, s.ctrl1Y, w, h);
+      if (Math.hypot(px - c1.x, py - c1.y) <= R) return { kind: "ctrl1", stepId: s.id };
+    }
+    if (s.curveType === "CUBIC") {
+      const c2 = fieldToCanvas(s.ctrl2X, s.ctrl2Y, w, h);
+      if (Math.hypot(px - c2.x, py - c2.y) <= R) return { kind: "ctrl2", stepId: s.id };
+    }
+  }
+  return null;
+}
+
+const fieldCanvas = document.getElementById("fieldCanvas");
+
+fieldCanvas.addEventListener("pointerdown", (ev) => {
+  const pos = getCanvasPos(ev);
+  const hit = hitTestHandle(pos.x, pos.y, pos.w, pos.h);
+  if (hit) {
+    pushHistory();
+    dragTarget = hit;
+    if (hit.stepId) {
+      selectedId = hit.stepId;
+      renderStepList();
+      drawField();
+    }
+    fieldCanvas.setPointerCapture(ev.pointerId);
+  } else {
+    const fp = canvasToField(pos.x, pos.y, pos.w, pos.h);
+    addStep("FOLLOW", fp);
+    toast(`已於 (${fp.x}", ${fp.y}") 新增移動路徑點`, "ok");
+  }
+});
+
+fieldCanvas.addEventListener("pointermove", (ev) => {
+  const pos = getCanvasPos(ev);
+  const fp = canvasToField(pos.x, pos.y, pos.w, pos.h);
+  hoverField = fp;
+  document.getElementById("cursorCoord").textContent = `X: ${fp.x.toFixed(1)}" | Y: ${fp.y.toFixed(1)}"`;
+
+  if (!dragTarget) {
+    const hit = hitTestHandle(pos.x, pos.y, pos.w, pos.h);
+    fieldCanvas.style.cursor = hit ? "grab" : "crosshair";
+    return;
+  }
+
+  fieldCanvas.style.cursor = "grabbing";
+  if (dragTarget.kind === "start") {
+    plan.start.x = fp.x;
+    plan.start.y = fp.y;
+    document.getElementById("cfgStartX").value = fp.x;
+    document.getElementById("cfgStartY").value = fp.y;
+  } else if (dragTarget.kind === "startHeading") {
+    const deg = normDeg(Math.atan2(fp.y - plan.start.y, fp.x - plan.start.x) * 180 / Math.PI);
+    plan.start.h = Math.round(deg);
+    document.getElementById("cfgStartH").value = plan.start.h;
+  } else {
+    const s = plan.steps.find(x => x.id === dragTarget.stepId);
+    if (!s) return;
+    if (dragTarget.kind === "end") { s.endX = fp.x; s.endY = fp.y; }
+    else if (dragTarget.kind === "ctrl1") { s.ctrl1X = fp.x; s.ctrl1Y = fp.y; }
+    else if (dragTarget.kind === "ctrl2") { s.ctrl2X = fp.x; s.ctrl2Y = fp.y; }
+    else if (dragTarget.kind === "heading") {
+      s.endH = Math.round(normDeg(Math.atan2(fp.y - s.endY, fp.x - s.endX) * 180 / Math.PI));
+    }
+  }
+  savePlan();
+  rebuildSimTimeline();
+  drawField();
+  renderStepList();
+  renderCode();
+});
+
+fieldCanvas.addEventListener("pointerup", () => {
+  dragTarget = null;
+  fieldCanvas.style.cursor = "crosshair";
+});
+
+// ===================== STEP LIST RENDERING =====================
+function escapeHtml(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function stepMeta(s) {
+  const pCnt = (s.parallels && s.parallels.length) ? s.parallels.length : 0;
+  const pBadge = pCnt > 0 ? ` ‖ 同步${pCnt}項` : "";
+  switch (s.type) {
+    case "FOLLOW": {
+      const mm = s.moveMode || "TO";
+      const ctrlTag = s.curveType === "QUAD" ? " · C1" : (s.curveType === "CUBIC" ? " · C1,C2" : "");
+      return {
+        cls: "follow",
+        tag: `${mm}${ctrlTag}`,
+        sum: `→ (${s.endX}", ${s.endY}", ${s.endH}°) [${s.headingMode}]${pBadge}`
+      };
+    }
+    case "PARALLEL_GROUP": {
+      const list = (s.items || []).map(formatSubActionShort);
+      return {
+        cls: "parallel",
+        tag: `‖ ${list.length}項`,
+        sum: list.join(" ‖ ") || "（尚無同步動作）"
+      };
+    }
+    case "LOGIC_SWITCH":
+      return {
+        cls: "logic",
+        tag: "IF/ELSE",
+        sum: `(${formatLogicCondShort(s)}) ? ${formatLogicChainShort(s.trueChain)} : ${formatLogicChainShort(s.falseChain)}${pBadge}`
+      };
+    case "INTAKE":
+      return { cls: "intake", tag: "INTAKE", sum: `Intake.Mode.${s.mode}${pBadge}` };
+    case "WAIT":
+      return { cls: "wait", tag: "WAIT", sum: `${s.ms} ms${pBadge}` };
+    case "SHOOT_SEQ":
+      return { cls: "shoot", tag: "SHOOT", sum: `射球 ${s.shootMs} ms` + (s.rpm > 0 ? ` @ ${s.rpm} RPM` : "（自動查表）") + pBadge };
+    case "FLYWHEEL":
+      return { cls: "flywheel", tag: "RPM", sum: (s.rpm > 0 ? `${s.rpm} RPM` : "0（恢復自動查表）") + pBadge };
+    case "TURRET_HEADING":
+      return {
+        cls: "turret",
+        tag: "TURRET",
+        sum: formatTurretHeadingShort(s) + (s.waitUntilReached ? ` (等到位±${s.toleranceDeg ?? 3}°)` : "") + pBadge
+      };
+    case "PROJ_STATE":
+      return {
+        cls: "projstate",
+        tag: "STATE",
+        sum: `new ${s.className}(${formatProjStateArgs(s).join(", ")})${pBadge}`
+      };
+    default:
+      return { cls: "custom", tag: "CODE", sum: (s.code || "").slice(0, 34) + pBadge };
+  }
+}
+
+function renderStepList() {
+  document.getElementById("stepCount").textContent = plan.steps.length;
+  const host = document.getElementById("stepList");
+  if (!plan.steps.length) {
+    host.innerHTML = `<div style="text-align:center; padding:24px; color:var(--muted); font-size:12.5px;">尚無步驟：請點擊左側場地新增移動路徑點，或點上方按鈕新增動作</div>`;
+    return;
+  }
+
+  let html = "";
+  plan.steps.forEach((s, idx) => {
+    const m = stepMeta(s);
+    const isSel = s.id === selectedId;
+    const isCol = collapsedIds.has(s.id);
+
+    let bodyHtml = "";
+    if (!isCol) {
+      if (s.type === "FOLLOW") {
+        const mm = s.moveMode || "TO";
+        bodyHtml = `
+          <div class="step-body">
+            <div class="f"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+            <div class="f"><label>移動方式</label>
+              <select onchange="updateStepField('${s.id}','moveMode',this.value,true)">
+                <option value="TO" ${mm==='TO'?'selected':''}>To（當下位置 → 點，推薦）</option>
+                <option value="FOLLOW" ${mm==='FOLLOW'?'selected':''}>Follow（固定靜態 Path）</option>
+              </select>
+            </div>
+            <div class="f"><label>Control Point 控制點</label>
+              <select onchange="setStepCurveType('${s.id}', this.value)">
+                <option value="LINE" ${s.curveType==='LINE'?'selected':''}>不拉控制點（直線）</option>
+                <option value="QUAD" ${s.curveType==='QUAD'?'selected':''}>拉 1 個控制點（C1）</option>
+                <option value="CUBIC" ${s.curveType==='CUBIC'?'selected':''}>拉 2 個控制點（C1, C2）</option>
+              </select>
+            </div>
+            <div class="f"><label>航向插值</label>
+              <select onchange="updateStepField('${s.id}','headingMode',this.value,true)">
+                <option value="linear" ${s.headingMode==='linear'?'selected':''}>linear 線性旋轉</option>
+                <option value="constant" ${s.headingMode==='constant'?'selected':''}>constant 固定角度</option>
+                <option value="tangent" ${s.headingMode==='tangent'?'selected':''}>tangent 朝前進方向</option>
+                <option value="reverseTangent" ${s.headingMode==='reverseTangent'?'selected':''}>reverseTangent 倒退</option>
+                <option value="facingPoint" ${s.headingMode==='facingPoint'?'selected':''}>facingPoint 瞄準目標</option>
+              </select>
+            </div>
+            <div class="f"><label>終點 X (in)</label><input type="number" step="0.5" value="${s.endX}" oninput="updateStepField('${s.id}','endX',parseFloat(this.value)||0)" /></div>
+            <div class="f"><label>終點 Y (in)</label><input type="number" step="0.5" value="${s.endY}" oninput="updateStepField('${s.id}','endY',parseFloat(this.value)||0)" /></div>
+            <div class="f"><label>終點朝向 (deg)</label><input type="number" step="5" value="${s.endH}" oninput="updateStepField('${s.id}','endH',parseFloat(this.value)||0)" /></div>
+            <div class="f"><label>路徑長度</label><input readonly value="${estimateCurveLength(getLastPoseBefore(idx), s).toFixed(1)} in" style="opacity:0.75" /></div>
+            ${(s.curveType === "QUAD" || s.curveType === "CUBIC") ? `
+              <div class="f"><label>控制點 C1 X</label><input type="number" step="0.5" value="${s.ctrl1X}" oninput="updateStepField('${s.id}','ctrl1X',parseFloat(this.value)||0)" /></div>
+              <div class="f"><label>控制點 C1 Y</label><input type="number" step="0.5" value="${s.ctrl1Y}" oninput="updateStepField('${s.id}','ctrl1Y',parseFloat(this.value)||0)" /></div>
+            ` : ""}
+            ${s.curveType === "CUBIC" ? `
+              <div class="f"><label>控制點 C2 X</label><input type="number" step="0.5" value="${s.ctrl2X}" oninput="updateStepField('${s.id}','ctrl2X',parseFloat(this.value)||0)" /></div>
+              <div class="f"><label>控制點 C2 Y</label><input type="number" step="0.5" value="${s.ctrl2Y}" oninput="updateStepField('${s.id}','ctrl2Y',parseFloat(this.value)||0)" /></div>
+            ` : ""}
+            ${renderParallelPanel(s)}
+          </div>`;
+      } else if (s.type === "PARALLEL_GROUP") {
+        bodyHtml = renderParallelGroupBody(s);
+      } else if (s.type === "LOGIC_SWITCH") {
+        bodyHtml = renderLogicSwitchBody(s);
+      } else if (s.type === "INTAKE") {
+        bodyHtml = `
+          <div class="step-body">
+            <div class="f span2"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+            <div class="f span2"><label>Intake 模式</label>
+              <select onchange="updateStepField('${s.id}','mode',this.value,true)">
+                <option value="INTAKE" ${s.mode==='INTAKE'?'selected':''}>INTAKE（吸球）</option>
+                <option value="SHOOT" ${s.mode==='SHOOT'?'selected':''}>SHOOT（送球射擊）</option>
+                <option value="OUT" ${s.mode==='OUT'?'selected':''}>OUT（吐球）</option>
+                <option value="IDLE" ${s.mode==='IDLE'?'selected':''}>IDLE（待機）</option>
+              </select>
+            </div>
+            ${renderParallelPanel(s)}
+          </div>`;
+      } else if (s.type === "WAIT") {
+        bodyHtml = `
+          <div class="step-body">
+            <div class="f span2"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+            <div class="f span2"><label>等待時間 (ms)</label><input type="number" step="50" min="0" value="${s.ms}" oninput="updateStepField('${s.id}','ms',Math.max(0,parseInt(this.value)||0))" /></div>
+            ${renderParallelPanel(s)}
+          </div>`;
+      } else if (s.type === "SHOOT_SEQ") {
+        bodyHtml = `
+          <div class="step-body">
+            <div class="f span2"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+            <div class="f"><label>射球持續 (ms)</label><input type="number" step="50" min="100" value="${s.shootMs}" oninput="updateStepField('${s.id}','shootMs',Math.max(50,parseInt(this.value)||500))" /></div>
+            <div class="f"><label>固定 RPM (0=查表)</label><input type="number" step="50" min="0" value="${s.rpm}" oninput="updateStepField('${s.id}','rpm',Math.max(0,parseFloat(this.value)||0))" /></div>
+            ${renderParallelPanel(s)}
+          </div>`;
+      } else if (s.type === "FLYWHEEL") {
+        bodyHtml = `
+          <div class="step-body">
+            <div class="f span2"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+            <div class="f span2"><label>目標 RPM（設 0 恢復距離自動查表）</label><input type="number" step="50" min="0" value="${s.rpm}" oninput="updateStepField('${s.id}','rpm',Math.max(0,parseFloat(this.value)||0))" /></div>
+            ${renderParallelPanel(s)}
+          </div>`;
+      } else if (s.type === "TURRET_HEADING") {
+        const tm = s.turretMode || "ROBOT_RELATIVE";
+        bodyHtml = `
+          <div class="step-body">
+            <div class="f span2"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+            <div class="f span2"><label>Turret 朝向模式</label>
+              <select onchange="updateStepField('${s.id}','turretMode',this.value,true)">
+                <option value="ROBOT_RELATIVE" ${tm==='ROBOT_RELATIVE'?'selected':''}>車身相對角度（0° = 車頭正前方）</option>
+                <option value="FIELD_RELATIVE" ${tm==='FIELD_RELATIVE'?'selected':''}>場地絕對朝向（自動扣車身旋轉）</option>
+                <option value="AIM_POINT" ${tm==='AIM_POINT'?'selected':''}>瞄準指定點 (X, Y)（持續追蹤座標）</option>
+                <option value="AUTO_AIM" ${tm==='AUTO_AIM'?'selected':''}>AUTO_AIM（恢復 AimTarget 自動瞄準）</option>
+              </select>
+            </div>
+            ${(tm === "ROBOT_RELATIVE" || tm === "FIELD_RELATIVE") ? `
+              <div class="f span2"><label>目標角度 (deg，逆時針為正)</label>
+                <input type="number" step="5" value="${s.angleDeg ?? 0}" oninput="updateStepField('${s.id}','angleDeg',parseFloat(this.value)||0)" />
+              </div>
+              <div class="f span2"><label>快捷角度</label>
+                <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                  <button type="button" class="secondary xs" onclick="updateStepField('${s.id}','angleDeg',0,true)">0°</button>
+                  <button type="button" class="secondary xs" onclick="updateStepField('${s.id}','angleDeg',90,true)">90°</button>
+                  <button type="button" class="secondary xs" onclick="updateStepField('${s.id}','angleDeg',180,true)">180°</button>
+                  <button type="button" class="secondary xs" onclick="updateStepField('${s.id}','angleDeg',-90,true)">-90°</button>
+                </div>
+              </div>
+            ` : ""}
+            ${tm === "AIM_POINT" ? `
+              <div class="f span2"><label>目標點 X (in)</label>
+                <input type="number" step="0.5" value="${s.targetX ?? 0}" oninput="updateStepField('${s.id}','targetX',parseFloat(this.value)||0)" />
+              </div>
+              <div class="f span2"><label>目標點 Y (in)</label>
+                <input type="number" step="0.5" value="${s.targetY ?? 0}" oninput="updateStepField('${s.id}','targetY',parseFloat(this.value)||0)" />
+              </div>
+            ` : ""}
+            <div class="f span2"><label>完成條件</label>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--text); cursor:pointer; padding-top:4px;">
+                <input type="checkbox" ${s.waitUntilReached ? "checked" : ""} onchange="updateStepField('${s.id}','waitUntilReached',this.checked,true)" />
+                等待砲塔轉到位再進下一步
+              </label>
+            </div>
+            ${s.waitUntilReached ? `
+              <div class="f span2"><label>到位容許誤差 (deg)</label>
+                <input type="number" step="0.5" min="0.5" value="${s.toleranceDeg ?? 3}" oninput="updateStepField('${s.id}','toleranceDeg',Math.max(0.5,parseFloat(this.value)||3))" />
+              </div>
+            ` : ""}
+            ${renderParallelPanel(s)}
+          </div>`;
+      } else if (s.type === "PROJ_STATE") {
+        bodyHtml = renderProjStateStepBody(s);
+      } else {
+        bodyHtml = `
+          <div class="step-body">
+            <div class="f span4"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+            <div class="f span4"><label>Java 程式碼（於 GenericState Init 執行一次）</label><input style="font-family:Consolas,monospace" value="${escapeHtml(s.code)}" oninput="updateStepField('${s.id}','code',this.value)" /></div>
+            ${renderParallelPanel(s)}
+          </div>`;
+      }
+    }
+
+    const pCnt = (s.parallels && s.parallels.length) ? s.parallels.length : 0;
+    html += `
+      <div class="step-item ${isSel ? "selected" : ""}">
+        <div class="step-head" onclick="selectAndToggle('${s.id}')">
+          <div class="step-title">
+            <span class="step-idx">${idx + 1}</span>
+            <span class="type-pill ${m.cls}">${m.tag}</span>
+            <span>${escapeHtml(s.name)}</span>
+            <span class="step-summary">${escapeHtml(m.sum)}</span>
+          </div>
+          <div class="step-btns" onclick="event.stopPropagation()">
+            ${s.type === "FOLLOW" ? `<button class="${s.curveType === 'LINE' ? 'secondary' : 'purple'} xs" onclick="toggleQuickCtrlPoint('${s.id}')" title="快速切換：無控制點 → 1 控制點 → 2 控制點">${s.curveType === 'LINE' ? '＋控制點' : (s.curveType === 'QUAD' ? 'C1→C2' : '取消控制點')}</button>` : ""}
+            ${s.type !== "PARALLEL_GROUP" ? `<button class="${pCnt > 0 ? 'purple' : 'secondary'} xs" onclick="quickAddParallel('${s.id}')" title="在此步驟掛載一個同步執行的動作（可掛載多個）">${pCnt > 0 ? `‖${pCnt}＋` : '＋同步'}</button>` : ""}
+            <button class="ghost xs" onclick="toggleCollapse('${s.id}')" title="展開/收合">${isCol ? "▸" : "▾"}</button>
+            <button class="secondary xs" onclick="moveStep(${idx},-1)" ${idx===0?"disabled":""} title="上移">↑</button>
+            <button class="secondary xs" onclick="moveStep(${idx},1)" ${idx===plan.steps.length-1?"disabled":""} title="下移">↓</button>
+            <button class="secondary xs" onclick="duplicateStep(${idx})" title="複製">❐</button>
+            <button class="danger xs" onclick="deleteStep(${idx})" title="刪除">✕</button>
+          </div>
+        </div>
+        ${bodyHtml}
+      </div>`;
+  });
+
+  host.innerHTML = html;
+}
+
+function selectAndToggle(id) {
+  selectedId = id;
+  if (collapsedIds.has(id)) collapsedIds.delete(id);
+  renderStepList();
+  drawField();
+}
+
+function toggleCollapse(id) {
+  if (collapsedIds.has(id)) collapsedIds.delete(id);
+  else collapsedIds.add(id);
+  renderStepList();
+}
+
+// ===================== JAVA CODE GENERATOR =====================
+function fmtNum(v) {
+  const n = round2(Number(v) || 0);
+  return Number.isInteger(n) ? n.toFixed(1) : String(n);
+}
+
+function generateAutoJava() {
+  const cls = sanitizeJavaIdent(plan.className, "GeneratedAuto");
+  const opName = (plan.opName || cls).replace(/"/g, '\\"');
+  const group = (plan.group || "Auto").replace(/"/g, '\\"');
+  const style = document.getElementById("codeStyle").value;
+  document.getElementById("targetFileHint").textContent = `opmode/auto/${cls}.java`;
+
+  const poseDefs = [];
+  const pathDefs = [];
+  const chainItems = []; // each item: { comment, states: [expr, ...], primaryIsInstant }
+  const branchHelperMethods = []; // generated private StateObject logicNTrue()/False() for multi-step chains
+  const extraImports = new Set();
+  let logicIdx = 0;
+  let needLine = false, needCurve = false, needFollow = false, needTo = false, needLogicSwitch = false;
+  let needIntake = false, needWait = false, needFlywheel = false, needTurretHeading = false, needGeneric = false, needPoseConfig = false;
+
+  let curPoseVar = "startPose";
+  let curPose = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
+  let moveIdx = 0;
+
+  for (let i = 0; i < plan.steps.length; i++) {
+    const s = plan.steps[i];
+    if (s.type === "FOLLOW") {
+      moveIdx++;
+      const mm = s.moveMode || "TO";
+      const pVar = `pose${moveIdx}`;
+      const pathVar = `path${moveIdx}`;
+      const endH = (s.headingMode === "linear" || s.headingMode === "constant") ? s.endH : resolveEndHeadingDeg(curPose, s);
+
+      poseDefs.push({
+        idx: moveIdx,
+        name: s.name,
+        poseDecl: `private static final Pose ${pVar} = p.of(${fmtNum(s.endX)}, ${fmtNum(s.endY)}, ${fmtNum(endH)});`
+      });
+
+      let primaryStateExpr = "";
+      if (mm === "TO") {
+        needTo = true;
+        if (s.curveType === "QUAD") {
+          primaryStateExpr = `new To(p.of(${fmtNum(s.ctrl1X)}, ${fmtNum(s.ctrl1Y)}, 0.0), ${pVar})`;
+        } else if (s.curveType === "CUBIC") {
+          primaryStateExpr = `new To(p.of(${fmtNum(s.ctrl1X)}, ${fmtNum(s.ctrl1Y)}, 0.0), p.of(${fmtNum(s.ctrl2X)}, ${fmtNum(s.ctrl2Y)}, 0.0), ${pVar})`;
+        } else {
+          primaryStateExpr = `new To(${pVar})`;
+        }
+        if (s.headingMode === "constant") primaryStateExpr += `.constant()`;
+        else if (s.headingMode === "tangent") primaryStateExpr += `.tangent()`;
+        else if (s.headingMode === "reverseTangent") primaryStateExpr += `.reverseTangent()`;
+        else if (s.headingMode === "facingPoint") {
+          primaryStateExpr += `.facingAimTarget()`;
+        }
+      } else {
+        needFollow = true;
+        let pathExpr = "";
+        if (s.curveType === "QUAD") {
+          needCurve = true;
+          pathExpr = `curve(${curPoseVar}, p.of(${fmtNum(s.ctrl1X)}, ${fmtNum(s.ctrl1Y)}, 0.0), ${pVar})`;
+        } else if (s.curveType === "CUBIC") {
+          needCurve = true;
+          pathExpr = `curve(${curPoseVar}, p.of(${fmtNum(s.ctrl1X)}, ${fmtNum(s.ctrl1Y)}, 0.0), p.of(${fmtNum(s.ctrl2X)}, ${fmtNum(s.ctrl2Y)}, 0.0), ${pVar})`;
+        } else {
+          needLine = true;
+          pathExpr = `line(${curPoseVar}, ${pVar})`;
+        }
+
+        if (s.headingMode === "constant") pathExpr += `.constant(${pVar})`;
+        else if (s.headingMode === "tangent") pathExpr += `.tangent()`;
+        else if (s.headingMode === "reverseTangent") pathExpr += `.reverseTangent()`;
+        else if (s.headingMode === "facingPoint") {
+          needPoseConfig = true;
+          pathExpr += `.facingPoint(PoseConfig.targetPose)`;
+        } else {
+          pathExpr += `.linear(${curPoseVar}, ${pVar})`;
+        }
+
+        pathDefs.push({
+          idx: moveIdx,
+          name: s.name,
+          poseDecl: `private static final Pose ${pVar} = p.of(${fmtNum(s.endX)}, ${fmtNum(s.endY)}, ${fmtNum(endH)});`,
+          pathVar,
+          pathExpr
+        });
+        primaryStateExpr = style === "split"
+          ? `new Follow(PathConfig.${cls.charAt(0).toLowerCase() + cls.slice(1)}_path${moveIdx}())`
+          : `new Follow(${pathVar})`;
+      }
+
+      const emitSubActionSingle = (act) => {
+        if (!act) return "";
+        if (act.type === "INTAKE") {
+          needIntake = true;
+          return `new IntakeMode(Intake.Mode.${act.mode || "IDLE"})`;
+        }
+        if (act.type === "WAIT") {
+          needWait = true;
+          return `new WaitForMillisecond(${Math.max(0, Math.round(act.ms || 0))})`;
+        }
+        if (act.type === "FLYWHEEL") {
+          needFlywheel = true;
+          needGeneric = true;
+          return `new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(act.rpm)}), null, () -> true)`;
+        }
+        if (act.type === "TURRET_HEADING") {
+          needTurretHeading = true;
+          return emitTurretHeadingJava(act);
+        }
+        if (act.type === "CUSTOM") {
+          needGeneric = true;
+          const body = (act.code || "").trim() || "// TODO";
+          return `new GenericState(() -> { ${body} }, null, () -> true)`;
+        }
+        return "";
+      };
+
+      const emitSubActionChain = (act) => {
+        const base = emitSubActionSingle(act);
+        if (!base) return "";
+        const chain = Array.isArray(act.thenChain) ? act.thenChain : [];
+        if (!chain.length) return base;
+        let expr = base;
+        for (const t of chain) {
+          const tExpr = emitSubActionSingle(t);
+          if (tExpr) expr += `.Then(${tExpr})`;
+        }
+        return expr;
+      };
+
+      const states = [primaryStateExpr];
+      const pExprs = (s.parallels || []).map(emitSubActionChain).filter(Boolean);
+      states.push(...pExprs);
+      chainItems.push({ comment: `#${i + 1} ${s.name}${pExprs.length ? ` ‖ 同步 ${pExprs.length} 項` : ""}`, states });
+
+      curPoseVar = pVar;
+      curPose = { x: s.endX, y: s.endY, h: endH };
+    } else if (s.type === "PARALLEL_GROUP") {
+      const emitGroupAct = (act) => {
+        if (!act) return "";
+        if (act.type === "INTAKE") { needIntake = true; return `new IntakeMode(Intake.Mode.${act.mode || "IDLE"})`; }
+        if (act.type === "WAIT") { needWait = true; return `new WaitForMillisecond(${Math.max(0, Math.round(act.ms || 0))})`; }
+        if (act.type === "FLYWHEEL") { needFlywheel = true; needGeneric = true; return `new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(act.rpm)}), null, () -> true)`; }
+        if (act.type === "TURRET_HEADING") { needTurretHeading = true; return emitTurretHeadingJava(act); }
+        if (act.type === "CUSTOM") { needGeneric = true; const body = (act.code || "").trim() || "// TODO"; return `new GenericState(() -> { ${body} }, null, () -> true)`; }
+        return "";
+      };
+      const states = [];
+      for (const act of (s.items || [])) {
+        let expr = emitGroupAct(act);
+        if (!expr) continue;
+        for (const t of (act.thenChain || [])) {
+          const tExpr = emitGroupAct(t);
+          if (tExpr) expr += `.Then(${tExpr})`;
+        }
+        states.push(expr);
+      }
+      if (states.length) {
+        chainItems.push({ comment: `#${i + 1} ${s.name}（同步 ${states.length} 項）`, states });
+      }
+    } else {
+      const emitExtraAct = (act) => {
+        if (!act) return "";
+        if (act.type === "INTAKE") { needIntake = true; return `new IntakeMode(Intake.Mode.${act.mode || "IDLE"})`; }
+        if (act.type === "WAIT") { needWait = true; return `new WaitForMillisecond(${Math.max(0, Math.round(act.ms || 0))})`; }
+        if (act.type === "FLYWHEEL") { needFlywheel = true; needGeneric = true; return `new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(act.rpm)}), null, () -> true)`; }
+        if (act.type === "TURRET_HEADING") { needTurretHeading = true; return emitTurretHeadingJava(act); }
+        if (act.type === "CUSTOM") { needGeneric = true; const body = (act.code || "").trim() || "// TODO"; return `new GenericState(() -> { ${body} }, null, () -> true)`; }
+        return "";
+      };
+      const appendExtraParallels = (baseStates) => {
+        for (const act of (s.parallels || [])) {
+          let expr = emitExtraAct(act);
+          if (!expr) continue;
+          for (const t of (act.thenChain || [])) {
+            const tExpr = emitExtraAct(t);
+            if (tExpr) expr += `.Then(${tExpr})`;
+          }
+          baseStates.push(expr);
+        }
+        return baseStates;
+      };
+
+      const pTag = (s.parallels && s.parallels.length) ? ` ‖ 同步 ${s.parallels.length} 項` : "";
+      if (s.type === "LOGIC_SWITCH") {
+        needLogicSwitch = true;
+        const emitBranchItem = (b) => {
+          if (!b || b.type === "NONE") return "null";
+          if (b.type === "LOGIC_SWITCH") {
+            const subIdx = ++logicIdx;
+            const cJava = formatLogicCondJava(b);
+            const tJava = emitBranchChain(getLogicChain(b, "trueChain"), `logic${subIdx}True`);
+            const fJava = emitBranchChain(getLogicChain(b, "falseChain"), `logic${subIdx}False`);
+            return `new LogicSwitch(${cJava}, ${tJava}, ${fJava})`;
+          }
+          if (b.type === "TO") {
+            needTo = true;
+            if (b.useCtrl) {
+              return `new To(p.of(${fmtNum(b.ctrlX)}, ${fmtNum(b.ctrlY)}, 0.0), p.of(${fmtNum(b.x)}, ${fmtNum(b.y)}, ${fmtNum(b.h)}))`;
+            }
+            return `new To(p.of(${fmtNum(b.x)}, ${fmtNum(b.y)}, ${fmtNum(b.h)}))`;
+          }
+          if (b.type === "INTAKE") {
+            needIntake = true;
+            return `new IntakeMode(Intake.Mode.${b.mode || "IDLE"})`;
+          }
+          if (b.type === "WAIT") {
+            needWait = true;
+            return `new WaitForMillisecond(${Math.max(0, Math.round(b.ms || 0))})`;
+          }
+          if (b.type === "FLYWHEEL") {
+            needFlywheel = true;
+            needGeneric = true;
+            return `new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(b.rpm)}), null, () -> true)`;
+          }
+          if (b.type === "TURRET_HEADING") {
+            needTurretHeading = true;
+            return emitTurretHeadingJava(b);
+          }
+          if (b.type === "PROJ_STATE" && b.className) {
+            if (b.fqcn) extraImports.add(b.fqcn);
+            const bDef = discoveredStates.find(x => x.fqcn === b.fqcn);
+            const bCtor = bDef?.constructors?.[b.ctorIdx || 0];
+            if (bCtor) {
+              for (const prm of bCtor.params) {
+                if (prm.importPath) extraImports.add(prm.importPath);
+              }
+            }
+            const bArgs = formatProjStateArgs(b);
+            for (const aExpr of bArgs) {
+              if (/\bnew\s+IntakeMode\b/.test(aExpr)) needIntake = true;
+              if (/\bnew\s+WaitForMillisecond\b/.test(aExpr)) needWait = true;
+              if (/\bnew\s+To\b/.test(aExpr)) needTo = true;
+              if (/\bTurretHeading\b/.test(aExpr)) needTurretHeading = true;
+              if (/\bnew\s+GenericState\b/.test(aExpr)) needGeneric = true;
+              if (/\bFlywheel\.getInstance\(\)/.test(aExpr)) needFlywheel = true;
+            }
+            return `new ${b.className}(${bArgs.join(", ")})`;
+          }
+          if (b.type === "CUSTOM") {
+            needGeneric = true;
+            const body = (b.code || "").trim() || "// TODO";
+            return `new GenericState(() -> { ${body} }, null, () -> true)`;
+          }
+          return "null";
+        };
+        const emitBranchChain = (chain, methodName) => {
+          const items = (chain || []).filter(b => b && b.type !== "NONE");
+          if (!items.length) return "null";
+          const exprs = items.map(emitBranchItem);
+          if (exprs.length === 1) return exprs[0];
+          let m = `    private StateObject ${methodName}() {\n`;
+          m += `        StateObject head = ${exprs[0]};\n`;
+          m += `        head\n`;
+          for (let k = 1; k < exprs.length; k++) {
+            const semi = k === exprs.length - 1 ? ";" : "";
+            m += `                .Then(${exprs[k]})${semi}\n`;
+          }
+          m += `        return head;\n`;
+          m += `    }\n`;
+          branchHelperMethods.push(m);
+          return `${methodName}()`;
+        };
+        const myLogicIdx = ++logicIdx;
+        const condJava = formatLogicCondJava(s);
+        const trueJava = emitBranchChain(getLogicChain(s, "trueChain"), `logic${myLogicIdx}True`);
+        const falseJava = emitBranchChain(getLogicChain(s, "falseChain"), `logic${myLogicIdx}False`);
+        const lsExpr = `new LogicSwitch(${condJava}, ${trueJava}, ${falseJava})`;
+        chainItems.push({ comment: `#${i + 1} ${s.name}${pTag}`, states: appendExtraParallels([lsExpr]) });
+      } else if (s.type === "INTAKE") {
+        needIntake = true;
+        chainItems.push({ comment: `#${i + 1} ${s.name}${pTag}`, states: appendExtraParallels([`new IntakeMode(Intake.Mode.${s.mode})`]) });
+      } else if (s.type === "WAIT") {
+        needWait = true;
+        chainItems.push({ comment: `#${i + 1} ${s.name}${pTag}`, states: appendExtraParallels([`new WaitForMillisecond(${Math.max(0, Math.round(s.ms))})`]) });
+      } else if (s.type === "SHOOT_SEQ") {
+        needIntake = true;
+        needWait = true;
+        if (Number(s.rpm) > 0) {
+          needFlywheel = true;
+          needGeneric = true;
+          chainItems.push({
+            comment: `#${i + 1} ${s.name}（設定轉速）`,
+            states: [`new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(s.rpm)}), null, () -> true)`]
+          });
+        }
+        chainItems.push({
+          comment: `#${i + 1} ${s.name}（送球射擊 ${Math.round(s.shootMs)} ms）${pTag}`,
+          states: appendExtraParallels([`new WaitForMillisecond(${Math.max(50, Math.round(s.shootMs))})`, `new IntakeMode(Intake.Mode.SHOOT)`])
+        });
+        chainItems.push({
+          comment: `#${i + 1} ${s.name}（結束待機）`,
+          states: [`new IntakeMode(Intake.Mode.IDLE)`]
+        });
+      } else if (s.type === "FLYWHEEL") {
+        needFlywheel = true;
+        needGeneric = true;
+        chainItems.push({
+          comment: `#${i + 1} ${s.name}${pTag}`,
+          states: appendExtraParallels([`new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(s.rpm)}), null, () -> true)`])
+        });
+      } else if (s.type === "TURRET_HEADING") {
+        needTurretHeading = true;
+        chainItems.push({
+          comment: `#${i + 1} ${s.name}${pTag}`,
+          states: appendExtraParallels([emitTurretHeadingJava(s)])
+        });
+      } else if (s.type === "PROJ_STATE") {
+        if (s.fqcn) extraImports.add(s.fqcn);
+        const stDef = discoveredStates.find(x => x.fqcn === s.fqcn);
+        const ctor = stDef?.constructors?.[s.ctorIdx || 0];
+        if (ctor) {
+          for (const prm of ctor.params) {
+            if (prm.importPath) extraImports.add(prm.importPath);
+          }
+        }
+        const argList = formatProjStateArgs(s);
+        for (const aExpr of argList) {
+          if (/\bnew\s+IntakeMode\b/.test(aExpr)) needIntake = true;
+          if (/\bnew\s+WaitForMillisecond\b/.test(aExpr)) needWait = true;
+          if (/\bnew\s+To\b/.test(aExpr)) needTo = true;
+          if (/\bTurretHeading\b/.test(aExpr)) needTurretHeading = true;
+          if (/\bnew\s+GenericState\b/.test(aExpr)) needGeneric = true;
+          if (/\bFlywheel\.getInstance\(\)/.test(aExpr)) needFlywheel = true;
+          if (/\bPoseConfig\./.test(aExpr)) needPoseConfig = true;
+          for (const dst of discoveredStates) {
+            if (new RegExp(`\\bnew\\s+${dst.className}\\b`).test(aExpr) && dst.fqcn) {
+              extraImports.add(dst.fqcn);
+            }
+          }
+        }
+        chainItems.push({
+          comment: `#${i + 1} ${s.name}${pTag}`,
+          states: appendExtraParallels([`new ${s.className}(${argList.join(", ")})`])
+        });
+      } else if (s.type === "CUSTOM") {
+        needGeneric = true;
+        const body = (s.code || "").trim() || "// TODO";
+        chainItems.push({
+          comment: `#${i + 1} ${s.name}${pTag}`,
+          states: appendExtraParallels([`new GenericState(() -> { ${body} }, null, () -> true)`])
+        });
+      }
+    }
+  }
+
+  // Decide entryState vs stateChain
+  let entryExpr = "";
+  let restChain = [];
+  if (chainItems.length === 0) {
+    needGeneric = true;
+    entryExpr = "new GenericState(null, null, () -> true)";
+  } else if (chainItems[0].states.length === 1) {
+    entryExpr = chainItems[0].states[0];
+    restChain = chainItems.slice(1);
+  } else {
+    needGeneric = true;
+    entryExpr = "new GenericState(null, null, () -> true)";
+    restChain = chainItems;
+  }
+
+  const imports = [];
+  if (style === "standalone") {
+    if (needCurve) imports.push("import static com.pedropathing.api.Paths.curve;");
+    if (needLine) imports.push("import static com.pedropathing.api.Paths.line;");
+  }
+  imports.push("import com.pedropathing.api.PoseFactory;");
+  imports.push("import com.pedropathing.math.Pose;");
+  if (style === "standalone" && pathDefs.length) imports.push("import com.pedropathing.paths.Path;");
+  imports.push("import com.qualcomm.robotcore.eventloop.opmode.Autonomous;");
+  imports.push("");
+  if (needGeneric) imports.push("import org.firstinspires.ftc.teamcode.arch.op.behavior.statemachine.GenericState;");
+  if (needLogicSwitch) imports.push("import org.firstinspires.ftc.teamcode.arch.op.behavior.statemachine.LogicSwitch;");
+  imports.push("import org.firstinspires.ftc.teamcode.arch.op.behavior.statemachine.StateObject;");
+  if (needWait) imports.push("import org.firstinspires.ftc.teamcode.arch.op.behavior.statemachine.WaitForMillisecond;");
+  if (style === "split" && pathDefs.length) imports.push("import org.firstinspires.ftc.teamcode.config.PathConfig;");
+  if (needPoseConfig) imports.push("import org.firstinspires.ftc.teamcode.config.PoseConfig;");
+  imports.push("import org.firstinspires.ftc.teamcode.opmode.util.AutoBase;");
+  imports.push("import org.firstinspires.ftc.teamcode.opmode.util.OpModeStorage;");
+  if (needFollow) imports.push("import org.firstinspires.ftc.teamcode.state.Follow;");
+  if (needIntake) imports.push("import org.firstinspires.ftc.teamcode.state.IntakeMode;");
+  if (needTo) imports.push("import org.firstinspires.ftc.teamcode.state.To;");
+  if (needTurretHeading) imports.push("import org.firstinspires.ftc.teamcode.state.TurretHeading;");
+  if (needFlywheel) imports.push("import org.firstinspires.ftc.teamcode.subsystem.Flywheel;");
+  if (needIntake) imports.push("import org.firstinspires.ftc.teamcode.subsystem.Intake;");
+
+  // Merge auto-discovered State & parameter imports without duplicates
+  const existingImportSet = new Set(imports.map(l => l.trim()));
+  const sortedExtra = Array.from(extraImports).sort();
+  for (const fq of sortedExtra) {
+    if (!fq || fq.startsWith("java.lang.") || fq.startsWith("org.firstinspires.ftc.teamcode.opmode.auto.")) continue;
+    const line = `import ${fq};`;
+    if (!existingImportSet.has(line)) {
+      imports.push(line);
+      existingImportSet.add(line);
+    }
+  }
+
+  let out = "";
+  if (style === "split" && pathDefs.length) {
+    const prefix = cls.charAt(0).toLowerCase() + cls.slice(1);
+    out += `// ==================== 1. 貼入 config/PathConfig.java ====================\n`;
+    if (needCurve) out += `// import static com.pedropathing.api.Paths.curve;\n`;
+    if (needLine) out += `// import static com.pedropathing.api.Paths.line;\n`;
+    out += `// import com.pedropathing.api.PoseFactory;\n`;
+    out += `// import com.pedropathing.math.Pose;\n\n`;
+    out += `private static final PoseFactory ${prefix}P = PoseFactory.degrees();\n`;
+    out += `private static final Pose ${prefix}_startPose = ${prefix}P.of(${fmtNum(plan.start.x)}, ${fmtNum(plan.start.y)}, ${fmtNum(plan.start.h)});\n`;
+    for (const d of pathDefs) {
+      out += d.poseDecl.replace(/pose(\d+)/g, `${prefix}_pose$1`).replace(/p\.of/g, `${prefix}P.of`) + "\n";
+    }
+    out += "\n";
+    for (const d of pathDefs) {
+      const expr = d.pathExpr
+        .replace(/startPose/g, `${prefix}_startPose`)
+        .replace(/pose(\d+)/g, `${prefix}_pose$1`)
+        .replace(/p\.of/g, `${prefix}P.of`);
+      out += `public static Path ${prefix}_path${d.idx}() { // ${d.name}\n`;
+      out += `    return ${expr};\n`;
+      out += `}\n\n`;
+    }
+    out += `// ==================== 2. 存成 opmode/auto/${cls}.java ====================\n\n`;
+  }
+
+  out += `package org.firstinspires.ftc.teamcode.opmode.auto;\n\n`;
+  out += imports.join("\n") + "\n\n";
+  out += `/**\n`;
+  out += ` * 由 FTC #19153 自動路徑與動作規劃器自動產生\n`;
+  out += ` * 預估總時間：約 ${simTimeline.totalSec.toFixed(1)} 秒（共 ${plan.steps.length} 步）\n`;
+  out += ` */\n`;
+  out += `@Autonomous(name = "${opName}", group = "${group}")\n`;
+  out += `public class ${cls} extends AutoBase {\n`;
+  out += `    private static final PoseFactory p = PoseFactory.degrees();\n`;
+  out += `    private static final Pose startPose = p.of(${fmtNum(plan.start.x)}, ${fmtNum(plan.start.y)}, ${fmtNum(plan.start.h)});\n`;
+
+  if (poseDefs.length) {
+    out += `\n    // 目標點位\n`;
+    for (const d of poseDefs) out += `    ${d.poseDecl} // ${d.name}\n`;
+  }
+  if (style === "standalone" && pathDefs.length) {
+    out += `\n    // 靜態 Pedro Pathing 路徑定義（Follow 模式用）\n`;
+    for (const d of pathDefs) {
+      out += `    private static final Path ${d.pathVar} = ${d.pathExpr}; // ${d.name}\n`;
+    }
+  }
+
+  out += `\n    @Override\n`;
+  out += `    public OpModeStorage.Team setTeam() {\n`;
+  out += `        return OpModeStorage.Team.${plan.team};\n`;
+  out += `    }\n\n`;
+
+  out += `    @Override\n`;
+  out += `    public Pose startPose() {\n`;
+  out += `        return startPose;\n`;
+  out += `    }\n\n`;
+
+  out += `    @Override\n`;
+  out += `    public StateObject entryState() {\n`;
+  out += `        return ${entryExpr};\n`;
+  out += `    }\n\n`;
+
+  out += `    @Override\n`;
+  out += `    public StateObject stateChain(StateObject entryState) {\n`;
+  if (!restChain.length) {
+    out += `        return entryState;\n`;
+  } else {
+    out += `        return entryState\n`;
+    restChain.forEach((item, idx) => {
+      const semi = idx === restChain.length - 1 ? ";" : "";
+      if (item.states.length <= 1) {
+        out += `                .Then(${item.states.join(", ")})${semi} // ${item.comment}\n`;
+      } else {
+        out += `                .Then( // ${item.comment}\n`;
+        item.states.forEach((stExpr, si) => {
+          const comma = si === item.states.length - 1 ? "" : ",";
+          out += `                        ${stExpr}${comma}\n`;
+        });
+        out += `                )${semi}\n`;
+      }
+    });
+  }
+  out += `    }\n`;
+  if (branchHelperMethods.length) {
+    out += `\n    // LogicSwitch 多步分支鏈\n`;
+    out += branchHelperMethods.join("\n");
+  }
+  out += `}\n`;
+
+  return out;
+}
+
+function renderCode() {
+  document.getElementById("javaCode").textContent = generateAutoJava();
+}
+
+function copyCode() {
+  const code = document.getElementById("javaCode").textContent;
+  navigator.clipboard?.writeText(code)
+    .then(() => toast("已複製自動程式 Java 程式碼！", "ok"))
+    .catch(() => {
+      const ta = document.createElement("textarea");
+      ta.value = code; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+      toast("已複製自動程式 Java 程式碼！", "ok");
+    });
+}
+
+function downloadJava() {
+  const cls = sanitizeJavaIdent(plan.className, "GeneratedAuto");
+  const code = document.getElementById("javaCode").textContent;
+  const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${cls}.java`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast(`已下載 ${cls}.java`, "ok");
+}
+
+function exportJson() {
+  const cls = sanitizeJavaIdent(plan.className, "GeneratedAuto");
+  const blob = new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${cls}_plan.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast("已匯出自動規劃 JSON", "ok");
+}
+
+function importJson(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result));
+      if (!parsed || !Array.isArray(parsed.steps)) throw new Error("格式錯誤");
+      pushHistory();
+      plan = Object.assign(plan, parsed);
+      normalizePlanSteps();
+      syncInputsFromPlan();
+      savePlan();
+      renderAll();
+      toast(`已匯入 ${plan.steps.length} 個步驟`, "ok");
+    } catch {
+      toast("JSON 格式不正確", "err");
+    }
+  };
+  reader.readAsText(file);
+  ev.target.value = "";
+}
+
+function renderAll() {
+  rebuildSimTimeline();
+  renderStepList();
+  drawField();
+  renderCode();
+}
+
+// ===================== PROJECT STATE AUTO-SCANNER =====================
+function setScanBadge(text, stateCls = "") {
+  const el = document.getElementById("scanBadge");
+  if (!el) return;
+  el.className = "badge" + (stateCls ? " " + stateCls : "");
+  el.innerHTML = `<span class="dot"></span>${escapeHtml(text)}`;
+}
+
+function stripJavaComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\/\/[^\r\n]*/g, " ");
+}
+
+function splitTopLevelCommas(str) {
+  const parts = [];
+  let cur = "", depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === "<" || ch === "(" || ch === "[") depth++;
+    else if (ch === ">" || ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+function parseEnumsFromFiles(enumFiles) {
+  const map = {};
+  for (const f of (enumFiles || [])) {
+    const raw = f.content || "";
+    const pkgM = raw.match(/\bpackage\s+([\w.]+)\s*;/);
+    const pkg = pkgM ? pkgM[1] : "";
+    const clean = stripJavaComments(raw);
+    const outerClsM = clean.match(/\bpublic\s+(?:abstract\s+|final\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    const outerCls = outerClsM ? outerClsM[1] : "";
+
+    const enumRe = /\b(?:public\s+)?enum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([\s\S]*?)\}/g;
+    let m;
+    while ((m = enumRe.exec(clean)) !== null) {
+      const enumName = m[1];
+      const bodyBeforeSemi = m[2].split(";")[0];
+      const vals = splitTopLevelCommas(bodyBeforeSemi)
+        .map(x => x.replace(/\([\s\S]*\)/, "").replace(/\{[\s\S]*\}/, "").trim())
+        .filter(x => /^[A-Za-z_][A-Za-z0-9_]*$/.test(x));
+      if (!vals.length) continue;
+
+      if (outerCls && outerCls !== enumName) {
+        const key = `${outerCls}.${enumName}`;
+        map[key] = { values: vals, importPath: pkg ? `${pkg}.${outerCls}` : "" };
+      }
+      if (!map[enumName]) {
+        map[enumName] = { values: vals, importPath: pkg ? (outerCls && outerCls !== enumName ? `${pkg}.${outerCls}` : `${pkg}.${enumName}`) : "" };
+      }
+    }
+  }
+  return map;
+}
+
+function resolveParamImport(typeName, fileImports, pkg, enumCatalog) {
+  const base = typeName.replace(/<[\s\S]*>/g, "").replace(/\[\]$/g, "").replace(/\.\.\.$/, "").trim();
+  if (["int", "long", "double", "float", "boolean", "short", "byte", "char", "String", "Object"].includes(base)) {
+    return "";
+  }
+  const rootType = base.split(".")[0];
+  if (enumCatalog[base]?.importPath) return enumCatalog[base].importPath;
+  if (fileImports[rootType]) return fileImports[rootType];
+  if (rootType === "Pose") return "com.pedropathing.math.Pose";
+  if (rootType === "Path") return "com.pedropathing.paths.Path";
+  if (rootType === "BooleanSupplier") return "java.util.function.BooleanSupplier";
+  if (rootType === "Runnable") return "java.lang.Runnable";
+  return pkg ? `${pkg}.${rootType}` : "";
+}
+
+function defaultValueForParam(typeName, enumCatalog) {
+  const t = typeName.trim();
+  if (enumCatalog[t]?.values?.length) return `${t}.${enumCatalog[t].values[0]}`;
+  if (t === "boolean" || t === "Boolean") return "true";
+  if (t === "int" || t === "Integer" || t === "long" || t === "Long") return "0";
+  if (t === "double" || t === "Double" || t === "float" || t === "Float") return "0.0";
+  if (t === "String") return "";
+  if (t === "Pose") return "p.of(0.0, 0.0, 0.0)";
+  if (t === "BooleanSupplier") return "() -> true";
+  if (t === "Runnable") return "() -> {}";
+  return "null";
+}
+
+function parseScannedJavaFiles(stateFiles, enumFiles) {
+  const enumCatalog = parseEnumsFromFiles(enumFiles);
+  const states = [];
+
+  for (const f of (stateFiles || [])) {
+    const raw = f.content || "";
+    const clean = stripJavaComments(raw);
+    if (/\babstract\s+class\b/.test(clean)) continue;
+
+    const pkgM = clean.match(/\bpackage\s+([\w.]+)\s*;/);
+    const pkg = pkgM ? pkgM[1] : "";
+    const clsM = clean.match(/\bpublic\s+(?:final\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)\s+extends\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    if (!clsM) continue;
+
+    const className = clsM[1];
+    const superClass = clsM[2];
+    const fqcn = pkg ? `${pkg}.${className}` : className;
+
+    // Top JavaDoc summary
+    let doc = "";
+    const docM = raw.match(/\/\*\*([\s\S]*?)\*\/\s*(?:@\w+[\s\S]*?)?\bpublic\s+(?:final\s+)?class\b/);
+    if (docM) {
+      doc = docM[1].replace(/^\s*\*\s?/gm, "").trim().split(/\r?\n/)[0] || "";
+    }
+
+    // Parse file imports map (SimpleName -> full import path)
+    const fileImports = {};
+    const impRe = /\bimport\s+(?!static\s+)([\w.]+)\.([A-Za-z_][A-Za-z0-9_]*)\s*;/g;
+    let im;
+    while ((im = impRe.exec(clean)) !== null) {
+      fileImports[im[2]] = `${im[1]}.${im[2]}`;
+    }
+
+    // Parse all public constructors
+    const constructors = [];
+    const ctorRe = new RegExp(`\\bpublic\\s+${className}\\s*\\(([^)]*)\\)`, "g");
+    let cm;
+    while ((cm = ctorRe.exec(clean)) !== null) {
+      const rawParams = splitTopLevelCommas(cm[1]);
+      const params = rawParams.map((seg, i) => {
+        const cleaned = seg.replace(/@\w+(?:\([^)]*\))?\s*/g, "").replace(/\bfinal\s+/g, "").trim();
+        const tokens = cleaned.split(/\s+/);
+        const name = tokens.length >= 2 ? tokens[tokens.length - 1] : `arg${i + 1}`;
+        const type = tokens.length >= 2 ? tokens.slice(0, -1).join(" ") : cleaned;
+        const enumKey = enumCatalog[type] ? type : "";
+        return {
+          type,
+          name,
+          enumKey,
+          importPath: resolveParamImport(type, fileImports, pkg, enumCatalog),
+          defaultVal: defaultValueForParam(type, enumCatalog)
+        };
+      });
+      constructors.push({ params });
+    }
+    if (!constructors.length) {
+      constructors.push({ params: [] });
+    }
+
+    states.push({
+      className,
+      packageName: pkg,
+      fqcn,
+      relPath: f.relPath || "",
+      superClass,
+      doc,
+      isBuiltin: BUILTIN_STATE_NAMES.has(className),
+      constructors
+    });
+  }
+
+  // Sort: custom states in teamcode.state first, then others, then built-ins
+  states.sort((a, b) => {
+    if (a.isBuiltin !== b.isBuiltin) return a.isBuiltin ? 1 : -1;
+    const aInState = a.packageName.endsWith(".state") ? 0 : 1;
+    const bInState = b.packageName.endsWith(".state") ? 0 : 1;
+    if (aInState !== bInState) return aInState - bInState;
+    return a.className.localeCompare(b.className);
+  });
+
+  return { states, enums: enumCatalog };
+}
+
+function saveStatesCache() {
+  try {
+    localStorage.setItem(STATES_CACHE_KEY, JSON.stringify({
+      states: discoveredStates,
+      enums: discoveredEnums,
+      source: scanSourceLabel
+    }));
+  } catch {}
+}
+
+function loadStatesCache() {
+  try {
+    const raw = localStorage.getItem(STATES_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed.states)) {
+      discoveredStates = parsed.states;
+      discoveredEnums = parsed.enums || {};
+      scanSourceLabel = parsed.source || "快取";
+    }
+  } catch {}
+}
+
+async function scanProjectStates(notify = false) {
+  setScanBadge("掃描中...", "warn");
+
+  // 1. Try local code-sync server (:8765/api/scan-states)
+  try {
+    const res = await fetch(`${CODE_SYNC_SERVER}/api/scan-states`, { cache: "no-store" });
+    const data = await res.json();
+    if (data && data.ok) {
+      const parsed = parseScannedJavaFiles(data.stateFiles, data.enumFiles);
+      discoveredStates = parsed.states;
+      discoveredEnums = parsed.enums;
+      scanSourceLabel = "本機服務 :8765";
+      saveStatesCache();
+      renderDiscoveredStates();
+      renderStepList();
+      renderCode();
+      const customCnt = discoveredStates.filter(s => !s.isBuiltin).length;
+      setScanBadge(`已偵測 ${customCnt} 個自訂 / 共 ${discoveredStates.length} 個 State`, "ok");
+      if (notify) toast(`已從專案掃描到 ${discoveredStates.length} 個 StateObject（含 ${customCnt} 個自訂 State）`, "ok");
+      return;
+    }
+  } catch {}
+
+  // 2. Try previously picked directory handle in browser
+  if (scanDirHandle) {
+    try {
+      await scanDirectoryHandle(scanDirHandle, notify);
+      return;
+    } catch {}
+  }
+
+  // 3. Fallback to cache or prompt user
+  renderDiscoveredStates();
+  if (discoveredStates.length) {
+    const customCnt = discoveredStates.filter(s => !s.isBuiltin).length;
+    setScanBadge(`已載入快取 ${customCnt} 個（未連 :8765）`, "warn");
+  } else {
+    setScanBadge("未連 :8765（可點選資料夾掃描）", "warn");
+  }
+  if (notify) toast("未連線本機服務 :8765，請執行 啟動程式碼自動更新.bat 或點「📂 選資料夾掃描」", "warn");
+}
+
+async function collectJavaFilesRecursive(dirHandle, prefix = "") {
+  const out = [];
+  for await (const [name, handle] of dirHandle.entries()) {
+    if (handle.kind === "directory") {
+      if (["build", ".gradle", ".git", ".idea", "node_modules"].includes(name)) continue;
+      const sub = await collectJavaFilesRecursive(handle, prefix ? `${prefix}/${name}` : name);
+      out.push(...sub);
+    } else if (handle.kind === "file" && name.endsWith(".java")) {
+      const file = await handle.getFile();
+      const content = await file.text();
+      out.push({ relPath: prefix ? `${prefix}/${name}` : name, content });
+    }
+  }
+  return out;
+}
+
+async function scanDirectoryHandle(handle, notify = true) {
+  setScanBadge("瀏覽器掃描資料夾中...", "warn");
+  const allJava = await collectJavaFilesRecursive(handle);
+  const stateNames = new Set(["StateObject"]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of allJava) {
+      const m = item.content.match(/\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s+extends\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      if (m && stateNames.has(m[2]) && !stateNames.has(m[1])) {
+        stateNames.add(m[1]);
+        changed = true;
+      }
+    }
+  }
+  const stateFiles = allJava.filter(item => {
+    const m = item.content.match(/\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s+extends\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    return m && stateNames.has(m[2]);
+  });
+  const enumFiles = allJava.filter(item => /\benum\s+[A-Za-z_][A-Za-z0-9_]*\s*\{/.test(item.content));
+
+  const parsed = parseScannedJavaFiles(stateFiles, enumFiles);
+  discoveredStates = parsed.states;
+  discoveredEnums = parsed.enums;
+  scanSourceLabel = `資料夾 ${handle.name}`;
+  saveStatesCache();
+  renderDiscoveredStates();
+  renderStepList();
+  renderCode();
+
+  const customCnt = discoveredStates.filter(s => !s.isBuiltin).length;
+  setScanBadge(`已偵測 ${customCnt} 個自訂 / 共 ${discoveredStates.length} 個 State`, "ok");
+  if (notify) toast(`已從「${handle.name}」掃描到 ${discoveredStates.length} 個 StateObject！`, "ok");
+}
+
+async function pickProjectFolderToScan() {
+  if (!window.showDirectoryPicker) {
+    toast("此瀏覽器不支援直接選取資料夾，請啟動 tools/code-sync/啟動程式碼自動更新.bat 後點重新掃描", "warn");
+    return;
+  }
+  try {
+    scanDirHandle = await window.showDirectoryPicker({ mode: "read" });
+    await scanDirectoryHandle(scanDirHandle, true);
+  } catch {}
+}
+
+function renderDiscoveredStates() {
+  const bar = document.getElementById("discoveredStatesBar");
+  if (!bar) return;
+  const showBuiltin = document.getElementById("optShowBuiltinStates")?.checked;
+  const list = discoveredStates.filter(s => showBuiltin || !s.isBuiltin);
+
+  if (!list.length) {
+    bar.innerHTML = `<span style="font-size:11.5px; color:var(--muted)">尚無額外自訂 State（在 <code>teamcode/state/</code> 新增繼承 <code>StateObject</code> 的類別後點「↻ 重新掃描」即可自動抓出）</span>`;
+    return;
+  }
+
+  bar.innerHTML = list.map(st => {
+    const sigs = st.constructors.map(c => `${st.className}(${c.params.map(p => `${p.type} ${p.name}`).join(", ")})`).join("\n");
+    const tip = `${st.fqcn}\n${sigs}${st.doc ? "\n" + st.doc : ""}`;
+    const pCnt = st.constructors[0]?.params.length ?? 0;
+    return `<button class="state-chip" onclick="addProjectStateStep('${escapeHtml(st.fqcn)}')" title="${escapeHtml(tip)}">＋ ${escapeHtml(st.className)} <small>(${pCnt}參)</small></button>`;
+  }).join("");
+}
+
+function addProjectStateStep(fqcn) {
+  const st = discoveredStates.find(x => x.fqcn === fqcn);
+  if (!st) return;
+  if (st.className === "LogicSwitch") {
+    addStep("LOGIC_SWITCH");
+    toast("已加入 LogicSwitch 條件分支", "ok");
+    return;
+  }
+  pushHistory();
+  const ctor = st.constructors[0] || { params: [] };
+  const step = {
+    id: uid(),
+    type: "PROJ_STATE",
+    name: st.className,
+    className: st.className,
+    fqcn: st.fqcn,
+    ctorIdx: 0,
+    args: ctor.params.map(p => p.defaultVal),
+    estMs: 250,
+    parallels: []
+  };
+  plan.steps.push(step);
+  selectedId = step.id;
+  savePlan();
+  renderAll();
+  toast(`已加入專案 State：${st.className}`, "ok");
+}
+
+function formatSingleArg(val, paramType) {
+  const t = (paramType || "").trim();
+  const v = String(val ?? "").trim();
+  if (t === "String") {
+    if (v.startsWith('"') && v.endsWith('"')) return v;
+    return `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+  if (t === "float" || t === "Float") {
+    if (!v) return "0.0f";
+    return /[fF]$/.test(v) ? v : `${v}f`;
+  }
+  if (t === "long" || t === "Long") {
+    if (!v) return "0L";
+    return /[lL]$/.test(v) ? v : `${v}L`;
+  }
+  return v || "null";
+}
+
+function formatProjStateArgs(stepLike) {
+  const st = discoveredStates.find(x => x.fqcn === stepLike.fqcn);
+  const ctor = st?.constructors?.[stepLike.ctorIdx || 0];
+  const rawArgs = Array.isArray(stepLike.args) ? stepLike.args : [];
+  if (!ctor) return rawArgs.map(v => String(v ?? "").trim()).filter(Boolean);
+  return ctor.params.map((p, i) => formatSingleArg(rawArgs[i] ?? p.defaultVal, p.type));
+}
+
+function onProjStateCtorChange(stepId, ctorIdx) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const st = discoveredStates.find(x => x.fqcn === s.fqcn);
+  const ctor = st?.constructors?.[ctorIdx];
+  s.ctorIdx = ctorIdx;
+  if (ctor) s.args = ctor.params.map(p => p.defaultVal);
+  savePlan();
+  renderAll();
+}
+
+function onProjStateArgChange(stepId, argIdx, value) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  if (!Array.isArray(s.args)) s.args = [];
+  s.args[argIdx] = value;
+  savePlan();
+  renderCode();
+  // Update summary text without losing input focus
+  const item = document.querySelector(`.step-item.selected .step-summary`);
+  if (item && s.id === selectedId) {
+    item.textContent = `new ${s.className}(${formatProjStateArgs(s).join(", ")})`;
+  }
+}
+
+function buildStateObjectOptionsHtml(curVal, excludeStepId) {
+  const normCur = String(curVal ?? "null").trim() || "null";
+  const seen = new Set(["null"]);
+  const opt = (val, label) => {
+    seen.add(val);
+    return `<option value="${escapeHtml(val)}" ${normCur === val ? "selected" : ""}>${escapeHtml(label)}</option>`;
+  };
+
+  let html = `<option value="null" ${normCur === "null" ? "selected" : ""}>無（null 略過）</option>`;
+
+  html += `<optgroup label="內建 State">`;
+  html += opt("new IntakeMode(Intake.Mode.INTAKE)", "IntakeMode · INTAKE（吸球）");
+  html += opt("new IntakeMode(Intake.Mode.SHOOT)", "IntakeMode · SHOOT（射球）");
+  html += opt("new IntakeMode(Intake.Mode.OUT)", "IntakeMode · OUT（吐球）");
+  html += opt("new IntakeMode(Intake.Mode.IDLE)", "IntakeMode · IDLE（待機）");
+  html += opt("new WaitForMillisecond(500)", "WaitForMillisecond · 500 ms");
+  html += opt("new WaitForMillisecond(1000)", "WaitForMillisecond · 1000 ms");
+  html += opt("new To(p.of(0.0, 0.0, 0.0))", "To · 動態移動 To(Pose)");
+  html += opt("new GenericState(() -> Flywheel.getInstance().setTargetRPM(3400.0), null, () -> true)", "Flywheel · 設轉速 3400 RPM");
+  html += opt("new GenericState(() -> Flywheel.getInstance().setTargetRPM(0.0), null, () -> true)", "Flywheel · 恢復自動查表 (0)");
+  html += opt("new TurretHeading(0.0)", "TurretHeading · 車身朝向 0°");
+  html += opt("TurretHeading.fieldAngle(0.0)", "TurretHeading · 場地朝向 0°");
+  html += opt("TurretHeading.aimPoint(0.0, 0.0)", "TurretHeading · 瞄準指定點 (0, 0)");
+  html += opt("TurretHeading.autoAim()", "TurretHeading · 恢復自動瞄準");
+  html += `</optgroup>`;
+
+  const customProj = discoveredStates.filter(st => !BUILTIN_STATE_NAMES.has(st.className));
+  if (customProj.length) {
+    html += `<optgroup label="專案掃描到的 State">`;
+    for (const st of customProj) {
+      const ctor = st.constructors[0] || { params: [] };
+      const args = ctor.params.map(p => formatSingleArg(p.defaultVal, p.type)).join(", ");
+      const expr = `new ${st.className}(${args})`;
+      html += opt(expr, `${st.className}(${args})`);
+    }
+    html += `</optgroup>`;
+  }
+
+  const stepOpts = [];
+  plan.steps.forEach((st, idx) => {
+    if (st.id === excludeStepId) return;
+    let expr = "";
+    if (st.type === "FOLLOW") {
+      expr = (st.curveType === "QUAD" || st.curveType === "CUBIC")
+        ? `new To(p.of(${fmtNum(st.ctrl1X)}, ${fmtNum(st.ctrl1Y)}, 0.0), p.of(${fmtNum(st.endX)}, ${fmtNum(st.endY)}, ${fmtNum(st.endH)}))`
+        : `new To(p.of(${fmtNum(st.endX)}, ${fmtNum(st.endY)}, ${fmtNum(st.endH)}))`;
+    } else if (st.type === "INTAKE") {
+      expr = `new IntakeMode(Intake.Mode.${st.mode})`;
+    } else if (st.type === "WAIT") {
+      expr = `new WaitForMillisecond(${Math.max(0, Math.round(st.ms))})`;
+    } else if (st.type === "FLYWHEEL") {
+      expr = `new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(st.rpm)}), null, () -> true)`;
+    } else if (st.type === "PROJ_STATE" && st.className) {
+      expr = `new ${st.className}(${formatProjStateArgs(st).join(", ")})`;
+    }
+    if (expr && !seen.has(expr)) {
+      stepOpts.push(opt(expr, `#${idx + 1} ${st.name}`));
+    }
+  });
+  if (stepOpts.length) {
+    html += `<optgroup label="時間軸既有步驟">${stepOpts.join("")}</optgroup>`;
+  }
+
+  if (!seen.has(normCur)) {
+    html += `<optgroup label="目前數值"><option value="${escapeHtml(normCur)}" selected>${escapeHtml(normCur)}</option></optgroup>`;
+  }
+  return html;
+}
+
+function renderParamInputHtml(param, curVal, stepId, paramIdx) {
+  const t = param.type.trim();
+  const enumInfo = param.enumKey ? discoveredEnums[param.enumKey] : discoveredEnums[t];
+  if (enumInfo && enumInfo.values?.length) {
+    return `
+      <div class="f span2"><label>${escapeHtml(param.name)} (<code>${escapeHtml(t)}</code>)</label>
+        <select onchange="onProjStateArgChange('${stepId}',${paramIdx},this.value)">
+          ${enumInfo.values.map(v => {
+            const full = `${t}.${v}`;
+            return `<option value="${escapeHtml(full)}" ${curVal === full ? "selected" : ""}>${escapeHtml(full)}</option>`;
+          }).join("")}
+        </select>
+      </div>`;
+  }
+  if (t === "StateObject" || t.endsWith(".StateObject")) {
+    return `
+      <div class="f span2"><label>${escapeHtml(param.name)} (<code>StateObject</code>)</label>
+        <select onchange="onProjStateArgChange('${stepId}',${paramIdx},this.value)">
+          ${buildStateObjectOptionsHtml(curVal, stepId)}
+        </select>
+      </div>`;
+  }
+  if (t === "BooleanSupplier" || t.endsWith(".BooleanSupplier")) {
+    const presets = [
+      { v: "() -> true", l: "true（為真）" },
+      { v: "() -> false", l: "false（為假）" },
+      { v: "() -> OpModeStorage.team == OpModeStorage.Team.Blue", l: "藍隊判斷 (team == Blue)" },
+      { v: "() -> OpModeStorage.team == OpModeStorage.Team.Red", l: "紅隊判斷 (team == Red)" }
+    ];
+    const isPreset = presets.some(p => p.v === curVal);
+    return `
+      <div class="f span2"><label>${escapeHtml(param.name)} (<code>BooleanSupplier</code>)</label>
+        <select onchange="onProjStateArgChange('${stepId}',${paramIdx},this.value)">
+          ${presets.map(p => `<option value="${escapeHtml(p.v)}" ${curVal === p.v ? "selected" : ""}>${escapeHtml(p.l)}</option>`).join("")}
+          ${!isPreset ? `<option value="${escapeHtml(curVal)}" selected>${escapeHtml(curVal)}</option>` : ""}
+        </select>
+      </div>`;
+  }
+  if (t === "boolean" || t === "Boolean") {
+    return `
+      <div class="f"><label>${escapeHtml(param.name)} (boolean)</label>
+        <select onchange="onProjStateArgChange('${stepId}',${paramIdx},this.value)">
+          <option value="true" ${curVal === "true" ? "selected" : ""}>true</option>
+          <option value="false" ${curVal === "false" ? "selected" : ""}>false</option>
+        </select>
+      </div>`;
+  }
+  if (["int", "Integer", "long", "Long", "double", "Double", "float", "Float"].includes(t)) {
+    const step = (t === "int" || t === "Integer" || t === "long" || t === "Long") ? "1" : "0.1";
+    return `
+      <div class="f"><label>${escapeHtml(param.name)} (${escapeHtml(t)})</label>
+        <input type="number" step="${step}" value="${escapeHtml(curVal)}" oninput="onProjStateArgChange('${stepId}',${paramIdx},this.value)" />
+      </div>`;
+  }
+  if (t === "String") {
+    const unquoted = String(curVal || "").replace(/^"(.*)"$/, "$1");
+    return `
+      <div class="f span2"><label>${escapeHtml(param.name)} (String)</label>
+        <input value="${escapeHtml(unquoted)}" oninput="onProjStateArgChange('${stepId}',${paramIdx},this.value)" placeholder="自動加上雙引號" />
+      </div>`;
+  }
+  return `
+    <div class="f span2"><label>${escapeHtml(param.name)} (<code>${escapeHtml(t)}</code>)</label>
+      <input style="font-family:Consolas,monospace" value="${escapeHtml(curVal)}" oninput="onProjStateArgChange('${stepId}',${paramIdx},this.value)" placeholder="${escapeHtml(param.defaultVal)}" />
+    </div>`;
+}
+
+function renderProjStateStepBody(s) {
+  const st = discoveredStates.find(x => x.fqcn === s.fqcn);
+  const ctors = st?.constructors || [];
+  const ctorIdx = clamp(s.ctorIdx || 0, 0, Math.max(0, ctors.length - 1));
+  const ctor = ctors[ctorIdx];
+
+  const ctorSelect = ctors.length > 1 ? `
+    <div class="f span2"><label>建構子多載</label>
+      <select onchange="onProjStateCtorChange('${s.id}', parseInt(this.value)||0)">
+        ${ctors.map((c, ci) => `<option value="${ci}" ${ci === ctorIdx ? "selected" : ""}>${escapeHtml(s.className)}(${escapeHtml(c.params.map(p => `${p.type} ${p.name}`).join(", "))})</option>`).join("")}
+      </select>
+    </div>` : `
+    <div class="f span2"><label>來源類別</label>
+      <input readonly value="${escapeHtml(s.fqcn)}" style="opacity:0.75; font-family:Consolas,monospace; font-size:11px;" />
+    </div>`;
+
+  let paramsHtml = "";
+  if (ctor && ctor.params.length) {
+    paramsHtml = ctor.params.map((p, pi) => {
+      const val = (s.args && s.args[pi] !== undefined) ? s.args[pi] : p.defaultVal;
+      return renderParamInputHtml(p, val, s.id, pi);
+    }).join("");
+  } else if (!st) {
+    paramsHtml = `<div class="f span4"><label>參數（逗號分隔，重新掃描後自動辨識型別）</label>
+      <input style="font-family:Consolas,monospace" value="${escapeHtml((s.args || []).join(", "))}" oninput="updateStepField('${s.id}','args',this.value.split(',').map(x=>x.trim()).filter(Boolean))" />
+    </div>`;
+  } else {
+    paramsHtml = `<div class="f span4" style="font-size:11px; color:var(--muted)">此 State 為無參數建構子 <code>new ${escapeHtml(s.className)}()</code></div>`;
+  }
+
+  return `
+    <div class="step-body">
+      <div class="f"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+      <div class="f"><label>預估耗時 (ms)</label><input type="number" step="50" min="0" value="${s.estMs || 250}" oninput="updateStepField('${s.id}','estMs',Math.max(0,parseInt(this.value)||0))" /></div>
+      ${ctorSelect}
+      ${paramsHtml}
+      ${renderParallelPanel(s)}
+    </div>`;
+}
+
+// ===================== MULTI-PARALLEL ACTIONS =====================
+function getSubActionArray(step, fieldKey) {
+  if (!Array.isArray(step[fieldKey])) step[fieldKey] = [];
+  return step[fieldKey];
+}
+
+function makeSubAction(actType) {
+  if (actType === "INTAKE") return { id: uid(), type: "INTAKE", mode: "INTAKE" };
+  if (actType === "FLYWHEEL") return { id: uid(), type: "FLYWHEEL", rpm: 3400 };
+  if (actType === "TURRET_HEADING") return { id: uid(), type: "TURRET_HEADING", turretMode: "ROBOT_RELATIVE", angleDeg: 0, targetX: 0, targetY: 0, waitUntilReached: false, toleranceDeg: 3 };
+  if (actType === "WAIT") return { id: uid(), type: "WAIT", ms: 500 };
+  if (actType === "PROJ_STATE") {
+    const first = discoveredStates.find(x => !x.isBuiltin) || discoveredStates[0];
+    return {
+      id: uid(),
+      type: "PROJ_STATE",
+      className: first ? first.className : "",
+      fqcn: first ? first.fqcn : "",
+      ctorIdx: 0,
+      args: first ? (first.constructors[0]?.params || []).map(p => p.defaultVal) : []
+    };
+  }
+  return { id: uid(), type: "CUSTOM", code: "// 自訂同步動作" };
+}
+
+function addSubAction(stepId, fieldKey, actType) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  if (actType === "PROJ_STATE" && !discoveredStates.length) {
+    toast("尚未掃描到專案 State，請先點上方「↻ 重新掃描」或「📂 選資料夾掃描」", "warn");
+    return;
+  }
+  pushHistory();
+  getSubActionArray(s, fieldKey).push(makeSubAction(actType));
+  collapsedIds.delete(stepId);
+  selectedId = stepId;
+  savePlan();
+  renderAll();
+}
+
+function quickAddParallel(stepId) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  collapsedIds.delete(stepId);
+  selectedId = stepId;
+  if (!Array.isArray(s.parallels) || s.parallels.length === 0) {
+    addSubAction(stepId, "parallels", "INTAKE");
+    toast("已掛載同步動作（可於步驟內繼續新增更多同步項目）", "ok");
+  } else {
+    renderStepList();
+  }
+}
+
+function removeSubAction(stepId, fieldKey, subId) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  pushHistory();
+  const arr = getSubActionArray(s, fieldKey);
+  const idx = arr.findIndex(x => x.id === subId);
+  if (idx >= 0) arr.splice(idx, 1);
+  savePlan();
+  renderAll();
+}
+
+function promoteSubAction(stepId, fieldKey, subId) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const arr = getSubActionArray(s, fieldKey);
+  const idx = arr.findIndex(x => x.id === subId);
+  if (idx <= 0) return;
+  pushHistory();
+  const [item] = arr.splice(idx, 1);
+  arr.unshift(item);
+  savePlan();
+  renderAll();
+  toast("已設為主控等待項目（完成後才進入下一步）", "ok");
+}
+
+function updateSubActionField(stepId, fieldKey, subId, prop, val, rerender = false) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const sub = getSubActionArray(s, fieldKey).find(x => x.id === subId);
+  if (!sub) return;
+  sub[prop] = val;
+  savePlan();
+  rebuildSimTimeline();
+  renderCode();
+  if (rerender) renderStepList();
+}
+
+function onSubActionProjStateChange(stepId, fieldKey, subId, fqcn) {
+  const s = plan.steps.find(x => x.id === stepId);
+  const st = discoveredStates.find(x => x.fqcn === fqcn);
+  if (!s || !st) return;
+  const sub = getSubActionArray(s, fieldKey).find(x => x.id === subId);
+  if (!sub) return;
+  sub.fqcn = st.fqcn;
+  sub.className = st.className;
+  sub.ctorIdx = 0;
+  sub.args = (st.constructors[0]?.params || []).map(p => p.defaultVal);
+  savePlan();
+  renderAll();
+}
+
+function onSubActionProjCtorChange(stepId, fieldKey, subId, ctorIdx) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const sub = getSubActionArray(s, fieldKey).find(x => x.id === subId);
+  const st = discoveredStates.find(x => x.fqcn === sub?.fqcn);
+  if (!sub || !st) return;
+  sub.ctorIdx = ctorIdx;
+  sub.args = (st.constructors[ctorIdx]?.params || []).map(p => p.defaultVal);
+  savePlan();
+  renderAll();
+}
+
+function onSubActionProjArgChange(stepId, fieldKey, subId, argIdx, val) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const sub = getSubActionArray(s, fieldKey).find(x => x.id === subId);
+  if (!sub) return;
+  if (!Array.isArray(sub.args)) sub.args = [];
+  sub.args[argIdx] = val;
+  savePlan();
+  renderCode();
+}
+
+function addParallelThenItem(stepId, fieldKey, subId, actType) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const sub = getSubActionArray(s, fieldKey).find(x => x.id === subId);
+  if (!sub) return;
+  pushHistory();
+  if (!Array.isArray(sub.thenChain)) sub.thenChain = [];
+  let item = { id: uid(), type: actType };
+  if (actType === "INTAKE") item.mode = "INTAKE";
+  else if (actType === "WAIT") item.ms = 300;
+  else if (actType === "FLYWHEEL") item.rpm = 3400;
+  else if (actType === "TURRET_HEADING") { item.turretMode = "ROBOT_RELATIVE"; item.angleDeg = 0; item.targetX = 0; item.targetY = 0; }
+  else item.code = "// TODO";
+  sub.thenChain.push(item);
+  savePlan();
+  renderAll();
+}
+
+function removeParallelThenItem(stepId, fieldKey, subId, thenId) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const sub = getSubActionArray(s, fieldKey).find(x => x.id === subId);
+  if (!sub || !Array.isArray(sub.thenChain)) return;
+  pushHistory();
+  sub.thenChain = sub.thenChain.filter(x => x.id !== thenId);
+  savePlan();
+  renderAll();
+}
+
+function updateParallelThenField(stepId, fieldKey, subId, thenId, prop, val, rerender = false) {
+  const s = plan.steps.find(x => x.id === stepId);
+  if (!s) return;
+  const sub = getSubActionArray(s, fieldKey).find(x => x.id === subId);
+  if (!sub || !Array.isArray(sub.thenChain)) return;
+  const t = sub.thenChain.find(x => x.id === thenId);
+  if (!t) return;
+  t[prop] = val;
+  savePlan();
+  renderCode();
+  if (rerender) renderStepList();
+}
+
+function renderSubActionFieldsInline(act, updateCallPrefix) {
+  let tagCls = "custom", tagTxt = "CODE", fieldsHtml = "";
+  if (act.type === "INTAKE") {
+    tagCls = "intake"; tagTxt = "INTAKE";
+    fieldsHtml = `
+      <select onchange="${updateCallPrefix}'mode',this.value,true)">
+        <option value="INTAKE" ${act.mode==='INTAKE'?'selected':''}>INTAKE（吸球）</option>
+        <option value="SHOOT" ${act.mode==='SHOOT'?'selected':''}>SHOOT（射球）</option>
+        <option value="OUT" ${act.mode==='OUT'?'selected':''}>OUT（吐球）</option>
+        <option value="IDLE" ${act.mode==='IDLE'?'selected':''}>IDLE（待機）</option>
+      </select>`;
+  } else if (act.type === "FLYWHEEL") {
+    tagCls = "flywheel"; tagTxt = "RPM";
+    fieldsHtml = `
+      <input type="number" step="50" min="0" value="${act.rpm ?? 0}" style="width:76px" oninput="${updateCallPrefix}'rpm',Math.max(0,parseFloat(this.value)||0))" />
+      <span style="font-size:11px; color:var(--muted)">RPM</span>`;
+  } else if (act.type === "TURRET_HEADING") {
+    tagCls = "turret"; tagTxt = "TURRET";
+    const tm = act.turretMode || "ROBOT_RELATIVE";
+    fieldsHtml = `
+      <select onchange="${updateCallPrefix}'turretMode',this.value,true)">
+        <option value="ROBOT_RELATIVE" ${tm==='ROBOT_RELATIVE'?'selected':''}>車身相對</option>
+        <option value="FIELD_RELATIVE" ${tm==='FIELD_RELATIVE'?'selected':''}>場地絕對</option>
+        <option value="AIM_POINT" ${tm==='AIM_POINT'?'selected':''}>瞄準指定點</option>
+        <option value="AUTO_AIM" ${tm==='AUTO_AIM'?'selected':''}>自動瞄準</option>
+      </select>
+      ${(tm === "ROBOT_RELATIVE" || tm === "FIELD_RELATIVE") ? `
+        <input type="number" step="5" value="${act.angleDeg ?? 0}" style="width:60px" oninput="${updateCallPrefix}'angleDeg',parseFloat(this.value)||0)" />
+        <span style="font-size:11px; color:var(--muted)">°</span>
+      ` : ""}
+      ${tm === "AIM_POINT" ? `
+        <input type="number" step="0.5" value="${act.targetX ?? 0}" style="width:52px" placeholder="X" oninput="${updateCallPrefix}'targetX',parseFloat(this.value)||0)" />
+        <input type="number" step="0.5" value="${act.targetY ?? 0}" style="width:52px" placeholder="Y" oninput="${updateCallPrefix}'targetY',parseFloat(this.value)||0)" />
+      ` : ""}`;
+  } else if (act.type === "WAIT") {
+    tagCls = "wait"; tagTxt = "WAIT";
+    fieldsHtml = `
+      <input type="number" step="50" min="0" value="${act.ms ?? 300}" style="width:72px" oninput="${updateCallPrefix}'ms',Math.max(0,parseInt(this.value)||0))" />
+      <span style="font-size:11px; color:var(--muted)">ms</span>`;
+  } else {
+    fieldsHtml = `<input style="font-family:Consolas,monospace; min-width:160px; flex:1" value="${escapeHtml(act.code || '')}" oninput="${updateCallPrefix}'code',this.value)" />`;
+  }
+  return { tagCls, tagTxt, fieldsHtml };
+}
+
+function renderSubActionRow(stepId, fieldKey, sub, idx, isGroup) {
+  const { tagCls, tagTxt, fieldsHtml } = renderSubActionFieldsInline(
+    sub,
+    `updateSubActionField('${stepId}','${fieldKey}','${sub.id}',`
+  );
+
+  const primaryBadge = isGroup
+    ? (idx === 0
+      ? `<span class="type-pill wait" title="主控動作：此項完成後才會進入下一個步驟">⭐ 主控</span>`
+      : `<button class="ghost xs" onclick="promoteSubAction('${stepId}','${fieldKey}','${sub.id}')" title="設為第 1 項主控動作">↑主控</button>`)
+    : "";
+
+  const thenList = Array.isArray(sub.thenChain) ? sub.thenChain : [];
+  const thenRowsHtml = thenList.length
+    ? `<div class="then-chain-list">${thenList.map(t => {
+        const tf = renderSubActionFieldsInline(
+          t,
+          `updateParallelThenField('${stepId}','${fieldKey}','${sub.id}','${t.id}',`
+        );
+        return `
+          <div class="then-chain-row">
+            <div style="display:flex; gap:4px; align-items:center;">
+              <span class="then-dot">.Then</span>
+              <span class="type-pill ${tf.tagCls}">${tf.tagTxt}</span>
+            </div>
+            <div class="parallel-row-fields">${tf.fieldsHtml}</div>
+            <button class="danger xs" onclick="removeParallelThenItem('${stepId}','${fieldKey}','${sub.id}','${t.id}')" title="移除此 .Then">✕</button>
+          </div>`;
+      }).join("")}</div>`
+    : "";
+
+  return `
+    <div class="parallel-branch ${isGroup && idx === 0 ? "primary" : ""}">
+      <div class="parallel-row">
+        <div style="display:flex; gap:4px; align-items:center;">
+          ${primaryBadge}
+          <span class="type-pill ${tagCls}">${tagTxt}</span>
+        </div>
+        <div class="parallel-row-fields">${fieldsHtml}</div>
+        <button class="danger xs" onclick="removeSubAction('${stepId}','${fieldKey}','${sub.id}')" title="移除此同步動作">✕</button>
+      </div>
+      ${thenRowsHtml}
+      <div class="then-add-bar">
+        <span>＋.Then(</span>
+        <button class="secondary xs" onclick="addParallelThenItem('${stepId}','${fieldKey}','${sub.id}','INTAKE')">Intake</button>
+        <button class="secondary xs" onclick="addParallelThenItem('${stepId}','${fieldKey}','${sub.id}','WAIT')">等待</button>
+        <button class="secondary xs" onclick="addParallelThenItem('${stepId}','${fieldKey}','${sub.id}','FLYWHEEL')">飛輪</button>
+        <button class="secondary xs" onclick="addParallelThenItem('${stepId}','${fieldKey}','${sub.id}','TURRET_HEADING')">Turret</button>
+        <button class="secondary xs" onclick="addParallelThenItem('${stepId}','${fieldKey}','${sub.id}','CUSTOM')">自訂</button>
+        <span>)</span>
+      </div>
+    </div>`;
+}
+
+function renderParallelPanel(s) {
+  const list = Array.isArray(s.parallels) ? s.parallels : [];
+  const rowsHtml = list.length
+    ? list.map((sub, i) => renderSubActionRow(s.id, "parallels", sub, i, false)).join("")
+    : `<div style="font-size:11px; color:var(--muted)">無同步動作</div>`;
+
+  return `
+    <div class="parallel-panel">
+      <div class="parallel-panel-head">
+        <span>‖ 同步執行動作（可各自串接 .Then，共 ${list.length} 支）</span>
+        <div class="parallel-add-btns">
+          <button class="secondary xs" onclick="addSubAction('${s.id}','parallels','INTAKE')">＋Intake</button>
+          <button class="secondary xs" onclick="addSubAction('${s.id}','parallels','FLYWHEEL')">＋飛輪RPM</button>
+          <button class="secondary xs" onclick="addSubAction('${s.id}','parallels','TURRET_HEADING')">＋Turret朝向</button>
+          <button class="secondary xs" onclick="addSubAction('${s.id}','parallels','WAIT')">＋等待</button>
+          <button class="secondary xs" onclick="addSubAction('${s.id}','parallels','CUSTOM')">＋自訂</button>
+        </div>
+      </div>
+      ${rowsHtml}
+    </div>`;
+}
+
+function renderParallelGroupBody(s) {
+  const list = Array.isArray(s.items) ? s.items : [];
+  const rowsHtml = list.length
+    ? list.map((sub, i) => renderSubActionRow(s.id, "items", sub, i, true)).join("")
+    : `<div style="font-size:11.5px; color:var(--amber)">請至少加入 2 個要同時執行的動作</div>`;
+
+  return `
+    <div class="step-body">
+      <div class="f span4"><label>群組名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+      <div class="parallel-panel">
+        <div class="parallel-panel-head">
+          <span>‖ 同時執行（支援 state.Then(a.Then(), b.Then())；⭐ 第 1 項為主控）</span>
+          <div class="parallel-add-btns">
+            <button class="secondary xs" onclick="addSubAction('${s.id}','items','WAIT')">＋等待ms</button>
+            <button class="secondary xs" onclick="addSubAction('${s.id}','items','INTAKE')">＋Intake</button>
+            <button class="secondary xs" onclick="addSubAction('${s.id}','items','FLYWHEEL')">＋飛輪RPM</button>
+            <button class="secondary xs" onclick="addSubAction('${s.id}','items','TURRET_HEADING')">＋Turret朝向</button>
+            <button class="secondary xs" onclick="addSubAction('${s.id}','items','CUSTOM')">＋自訂</button>
+          </div>
+        </div>
+        ${rowsHtml}
+      </div>
+    </div>`;
+}
+
+// ===================== LOGIC SWITCH HELPERS =====================
+function findLogicNodeById(nodeId) {
+  const walk = (list) => {
+    for (const item of (list || [])) {
+      if (!item) continue;
+      if (item.id === nodeId && item.type === "LOGIC_SWITCH") return item;
+      if (item.type === "LOGIC_SWITCH") {
+        const hitT = walk(item.trueChain);
+        if (hitT) return hitT;
+        const hitF = walk(item.falseChain);
+        if (hitF) return hitF;
+      }
+    }
+    return null;
+  };
+  return walk(plan.steps);
+}
+
+function updateLogicNodeField(nodeId, prop, val, rerender = false) {
+  const node = findLogicNodeById(nodeId);
+  if (!node) return;
+  node[prop] = val;
+  savePlan();
+  rebuildSimTimeline();
+  drawField();
+  renderCode();
+  if (rerender) renderStepList();
+}
+
+function getLogicChain(s, branchKey) {
+  if (!s) return [];
+  if (!Array.isArray(s[branchKey])) {
+    const legacyKey = branchKey === "trueChain" ? "trueBranch" : "falseBranch";
+    const legacy = s[legacyKey];
+    s[branchKey] = (legacy && legacy.type && legacy.type !== "NONE") ? [{ id: uid(), ...legacy }] : [];
+  }
+  return s[branchKey];
+}
+
+function formatLogicCondShort(s) {
+  if (s.condMode === "false") return "false";
+  if (s.condMode === "isBlue") return "team == Blue";
+  if (s.condMode === "isRed") return "team == Red";
+  if (s.condMode === "custom") return (s.condExpr || "true").slice(0, 20);
+  return "true";
+}
+
+function formatLogicCondJava(s) {
+  if (s.condMode === "false") return "() -> false";
+  if (s.condMode === "isBlue") return "() -> OpModeStorage.team == OpModeStorage.Team.Blue";
+  if (s.condMode === "isRed") return "() -> OpModeStorage.team == OpModeStorage.Team.Red";
+  if (s.condMode === "custom") {
+    const raw = (s.condExpr || "true").trim();
+    if (!raw) return "() -> true";
+    if (raw.includes("->") || raw.includes("::")) return raw;
+    return `() -> ${raw}`;
+  }
+  return "() -> true";
+}
+
+function evalLogicCondBool(s) {
+  if (s.condMode === "false") return false;
+  if (s.condMode === "isBlue") return plan.team === "Blue";
+  if (s.condMode === "isRed") return plan.team === "Red";
+  return true;
+}
+
+function formatLogicBranchShort(b) {
+  if (!b || b.type === "NONE") return "null";
+  if (b.type === "TO") return `To(${b.x}",${b.y}")`;
+  if (b.type === "INTAKE") return `Intake.${b.mode}`;
+  if (b.type === "WAIT") return `Wait(${b.ms}ms)`;
+  if (b.type === "FLYWHEEL") return b.rpm > 0 ? `RPM(${b.rpm})` : "RPM(查表)";
+  if (b.type === "TURRET_HEADING") return formatTurretHeadingShort(b);
+  if (b.type === "LOGIC_SWITCH") return `LogicSwitch(${formatLogicCondShort(b)})`;
+  if (b.type === "PROJ_STATE") return `${b.className || "State"}()`;
+  return "自訂動作";
+}
+
+function formatLogicChainShort(chain) {
+  const list = (chain || []).filter(b => b && b.type !== "NONE");
+  if (!list.length) return "null";
+  return list.map(formatLogicBranchShort).join(" → ");
+}
+
+function makeDefaultLogicBranch(type) {
+  const id = uid();
+  if (type === "TO") return { id, type: "TO", x: 0, y: 0, h: 0 };
+  if (type === "INTAKE") return { id, type: "INTAKE", mode: "SHOOT" };
+  if (type === "WAIT") return { id, type: "WAIT", ms: 500 };
+  if (type === "FLYWHEEL") return { id, type: "FLYWHEEL", rpm: 3400 };
+  if (type === "TURRET_HEADING") return { id, type: "TURRET_HEADING", turretMode: "ROBOT_RELATIVE", angleDeg: 0, targetX: 0, targetY: 0, waitUntilReached: false, toleranceDeg: 3 };
+  if (type === "LOGIC_SWITCH") return { id, type: "LOGIC_SWITCH", condMode: "true", condExpr: "true", trueChain: [], falseChain: [] };
+  if (type === "PROJ_STATE") {
+    const first = discoveredStates.find(x => !x.isBuiltin) || discoveredStates[0];
+    return {
+      id,
+      type: "PROJ_STATE",
+      className: first ? first.className : "",
+      fqcn: first ? first.fqcn : "",
+      ctorIdx: 0,
+      args: first ? (first.constructors[0]?.params || []).map(p => p.defaultVal) : []
+    };
+  }
+  if (type === "CUSTOM") return { id, type: "CUSTOM", code: "// 自訂分支動作" };
+  return { id, type: "NONE" };
+}
+
+function addLogicChainStep(stepId, branchKey) {
+  const s = findLogicNodeById(stepId);
+  if (!s) return;
+  pushHistory();
+  const chain = getLogicChain(s, branchKey);
+  const item = makeDefaultLogicBranch("WAIT");
+  chain.push(item);
+  openLogicPickerKey = `${stepId}:${branchKey}:${item.id}`;
+  logicPickerFilter = "";
+  savePlan();
+  renderAll();
+  setTimeout(() => document.getElementById("logicPickerSearchInput")?.focus(), 10);
+}
+
+function removeLogicChainStep(stepId, branchKey, itemId) {
+  const s = findLogicNodeById(stepId);
+  if (!s) return;
+  const chain = getLogicChain(s, branchKey);
+  const idx = chain.findIndex(x => x.id === itemId);
+  if (idx < 0) return;
+  pushHistory();
+  chain.splice(idx, 1);
+  if (openLogicPickerKey === `${stepId}:${branchKey}:${itemId}`) openLogicPickerKey = null;
+  savePlan();
+  renderAll();
+}
+
+function moveLogicChainStep(stepId, branchKey, itemId, delta) {
+  const s = findLogicNodeById(stepId);
+  if (!s) return;
+  const chain = getLogicChain(s, branchKey);
+  const idx = chain.findIndex(x => x.id === itemId);
+  const target = idx + delta;
+  if (idx < 0 || target < 0 || target >= chain.length) return;
+  pushHistory();
+  const [item] = chain.splice(idx, 1);
+  chain.splice(target, 0, item);
+  savePlan();
+  renderAll();
+}
+
+function updateLogicBranchField(stepId, branchKey, itemId, prop, val, rerender = false) {
+  const s = findLogicNodeById(stepId);
+  const item = getLogicChain(s, branchKey).find(x => x.id === itemId);
+  if (!item) return;
+  item[prop] = val;
+  savePlan();
+  rebuildSimTimeline();
+  drawField();
+  renderCode();
+  if (rerender) renderStepList();
+}
+
+function onLogicBranchProjCtorChange(stepId, branchKey, itemId, ctorIdx) {
+  const s = findLogicNodeById(stepId);
+  const item = getLogicChain(s, branchKey).find(x => x.id === itemId);
+  if (!item) return;
+  const st = discoveredStates.find(x => x.fqcn === item.fqcn);
+  if (!st) return;
+  item.ctorIdx = ctorIdx;
+  item.args = (st.constructors[ctorIdx]?.params || []).map(p => p.defaultVal);
+  savePlan();
+  renderAll();
+}
+
+function onLogicBranchProjArgChange(stepId, branchKey, itemId, argIdx, val) {
+  const s = findLogicNodeById(stepId);
+  const item = getLogicChain(s, branchKey).find(x => x.id === itemId);
+  if (!item) return;
+  if (!Array.isArray(item.args)) item.args = [];
+  item.args[argIdx] = val;
+  savePlan();
+  renderCode();
+}
+
+let openLogicPickerKey = null; // `${stepId}:${branchKey}:${itemId}`
+let logicPickerFilter = "";
+
+function toggleLogicPicker(stepId, branchKey, itemId) {
+  const key = `${stepId}:${branchKey}:${itemId}`;
+  if (openLogicPickerKey === key) {
+    openLogicPickerKey = null;
+  } else {
+    openLogicPickerKey = key;
+    logicPickerFilter = "";
+  }
+  renderStepList();
+  if (openLogicPickerKey) {
+    setTimeout(() => document.getElementById("logicPickerSearchInput")?.focus(), 10);
+  }
+}
+
+function onLogicPickerSearch(val) {
+  logicPickerFilter = String(val || "").toLowerCase();
+  const listEl = document.getElementById("logicPickerOptionsWrap");
+  if (!listEl || !openLogicPickerKey) return;
+  const [stepId, branchKey, itemId] = openLogicPickerKey.split(":");
+  const s = findLogicNodeById(stepId);
+  if (s) listEl.innerHTML = renderLogicPickerOptionsHtml(s, branchKey, itemId, logicPickerFilter);
+}
+
+function selectLogicStateFromList(stepId, branchKey, itemId, token) {
+  const s = findLogicNodeById(stepId);
+  if (!s) return;
+  const chain = getLogicChain(s, branchKey);
+  const idx = chain.findIndex(x => x.id === itemId);
+  if (idx < 0) return;
+  pushHistory();
+
+  if (token === "NONE") {
+    chain.splice(idx, 1);
+  } else if (token.startsWith("proj:")) {
+    const fqcn = token.slice(5);
+    const st = discoveredStates.find(x => x.fqcn === fqcn);
+    if (st) {
+      chain[idx] = {
+        id: itemId,
+        type: "PROJ_STATE",
+        className: st.className,
+        fqcn: st.fqcn,
+        ctorIdx: 0,
+        args: (st.constructors[0]?.params || []).map(p => p.defaultVal)
+      };
+    }
+  } else if (token.startsWith("step:")) {
+    const srcId = token.slice(5);
+    const src = plan.steps.find(x => x.id === srcId);
+    if (src) {
+      if (src.type === "FOLLOW") {
+        chain[idx] = {
+          id: itemId, type: "TO",
+          x: src.endX, y: src.endY, h: src.endH,
+          useCtrl: src.curveType === "QUAD" || src.curveType === "CUBIC",
+          ctrlX: src.ctrl1X, ctrlY: src.ctrl1Y
+        };
+      } else if (src.type === "INTAKE") {
+        chain[idx] = { id: itemId, type: "INTAKE", mode: src.mode };
+      } else if (src.type === "WAIT") {
+        chain[idx] = { id: itemId, type: "WAIT", ms: src.ms };
+      } else if (src.type === "FLYWHEEL") {
+        chain[idx] = { id: itemId, type: "FLYWHEEL", rpm: src.rpm };
+      } else if (src.type === "TURRET_HEADING") {
+        chain[idx] = {
+          id: itemId, type: "TURRET_HEADING",
+          turretMode: src.turretMode || "ROBOT_RELATIVE",
+          angleDeg: src.angleDeg ?? 0,
+          targetX: src.targetX ?? 0,
+          targetY: src.targetY ?? 0,
+          waitUntilReached: !!src.waitUntilReached,
+          toleranceDeg: src.toleranceDeg ?? 3
+        };
+      } else if (src.type === "PROJ_STATE") {
+        chain[idx] = {
+          id: itemId, type: "PROJ_STATE",
+          className: src.className, fqcn: src.fqcn,
+          ctorIdx: src.ctorIdx || 0, args: [...(src.args || [])]
+        };
+      } else if (src.type === "CUSTOM") {
+        chain[idx] = { id: itemId, type: "CUSTOM", code: src.code };
+      }
+    }
+  } else {
+    const created = makeDefaultLogicBranch(token);
+    created.id = itemId;
+    chain[idx] = created;
+  }
+
+  openLogicPickerKey = null;
+  logicPickerFilter = "";
+  savePlan();
+  renderAll();
+}
+
+function getLogicBranchCurrentToken(b) {
+  if (!b || b.type === "NONE") return "NONE";
+  if (b.type === "PROJ_STATE") return `proj:${b.fqcn || ""}`;
+  return b.type;
+}
+
+function renderLogicPickerOptionsHtml(s, branchKey, itemId, filterText = "") {
+  const chain = getLogicChain(s, branchKey);
+  const b = chain.find(x => x.id === itemId) || { type: "NONE" };
+  const curTok = getLogicBranchCurrentToken(b);
+  const q = filterText.trim().toLowerCase();
+  const matchQ = (txt) => !q || txt.toLowerCase().includes(q);
+
+  const builtins = [
+    { tok: "TO",             tag: "TO",      cls: "follow",   label: "To（從當下位置前往點位）",        sub: "To(Pose)" },
+    { tok: "LOGIC_SWITCH",   tag: "IF/ELSE", cls: "logic",    label: "LogicSwitch（巢狀條件分支）",     sub: "再分支 + .Then" },
+    { tok: "INTAKE",         tag: "INTAKE",  cls: "intake",   label: "IntakeMode（吸/射/吐/待機）",     sub: "Intake.Mode" },
+    { tok: "WAIT",           tag: "WAIT",    cls: "wait",     label: "WaitForMillisecond（等待）",      sub: "ms" },
+    { tok: "FLYWHEEL",       tag: "RPM",     cls: "flywheel", label: "Flywheel RPM（設定飛輪轉速）",    sub: "RPM / 查表" },
+    { tok: "TURRET_HEADING", tag: "TURRET",  cls: "turret",   label: "TurretHeading（設定砲塔朝向）",   sub: "車身 / 場地 / 點" },
+    { tok: "CUSTOM",         tag: "CODE",    cls: "custom",   label: "GenericState（自訂 Java）",       sub: "Runnable" },
+    { tok: "NONE",           tag: "DEL",     cls: "custom",   label: "移除此步驟",                      sub: "刪除" }
+  ].filter(it => matchQ(`${it.label} ${it.tag} ${it.sub}`));
+
+  const projStates = discoveredStates
+    .filter(st => !BUILTIN_STATE_NAMES.has(st.className))
+    .map(st => {
+      const pSig = (st.constructors[0]?.params || []).map(p => p.type).join(", ");
+      return { tok: `proj:${st.fqcn}`, tag: "STATE", cls: "projstate", label: st.className, sub: `(${pSig})` };
+    })
+    .filter(it => matchQ(`${it.label} ${it.sub}`));
+
+  const refSteps = plan.steps
+    .map((st, idx) => ({ st, idx }))
+    .filter(({ st }) => st.id !== s.id && ["FOLLOW", "INTAKE", "WAIT", "FLYWHEEL", "TURRET_HEADING", "PROJ_STATE", "CUSTOM"].includes(st.type))
+    .map(({ st, idx }) => {
+      const m = stepMeta(st);
+      return { tok: `step:${st.id}`, tag: `#${idx + 1}`, cls: m.cls, label: `帶入：${st.name}`, sub: m.sum.slice(0, 22) };
+    })
+    .filter(it => matchQ(`${it.label} ${it.sub}`));
+
+  const renderGroup = (title, items) => {
+    if (!items.length) return "";
+    return `<div class="state-picker-cat">${title}</div>` + items.map(it => `
+      <button type="button" class="state-picker-opt ${curTok === it.tok ? "selected" : ""}" onclick="selectLogicStateFromList('${s.id}','${branchKey}','${itemId}','${escapeHtml(it.tok)}')">
+        <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+          <span class="type-pill ${it.cls}" style="font-size:9.5px; padding:1px 5px;">${escapeHtml(it.tag)}</span>
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(it.label)}</span>
+        </span>
+        <small>${escapeHtml(it.sub)}</small>
+      </button>`).join("");
+  };
+
+  let html = "";
+  html += renderGroup("內建 State", builtins);
+  if (projStates.length) {
+    html += renderGroup("專案掃描到的 State", projStates);
+  } else if (!q) {
+    html += `<div class="state-picker-cat">專案掃描到的 State</div><div style="font-size:11px; color:var(--muted); padding:3px 7px 6px;">（尚無額外自訂 State；新增後點上方「↻ 重新掃描」即會出現在此列表）</div>`;
+  }
+  html += renderGroup("帶入時間軸既有步驟", refSteps);
+
+  return html || `<div style="font-size:11px; color:var(--muted); padding:8px; text-align:center;">找不到符合的 State</div>`;
+}
+
+function renderLogicChainItemFields(s, branchKey, b, depth = 0) {
+  if (!b || b.type === "NONE") return "";
+  if (b.type === "LOGIC_SWITCH") {
+    if (depth >= 5) {
+      return `<span style="font-size:11px; color:var(--amber)">已達最大巢狀層數 (5 層)</span>`;
+    }
+    return `
+      <div class="logic-nested-wrap">
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+          <span style="font-size:11px; color:var(--amber); font-weight:700;">IF 條件</span>
+          <select onchange="updateLogicNodeField('${b.id}','condMode',this.value,true)" style="flex:1; min-width:130px;">
+            <option value="true" ${b.condMode==='true'?'selected':''}>true（固定執行 True）</option>
+            <option value="false" ${b.condMode==='false'?'selected':''}>false（固定執行 False）</option>
+            <option value="isBlue" ${b.condMode==='isBlue'?'selected':''}>藍隊 (team == Blue)</option>
+            <option value="isRed" ${b.condMode==='isRed'?'selected':''}>紅隊 (team == Red)</option>
+            <option value="custom" ${b.condMode==='custom'?'selected':''}>自訂布林表達式...</option>
+          </select>
+        </div>
+        ${b.condMode === "custom" ? `
+          <input style="font-family:Consolas,monospace; width:100%;" value="${escapeHtml(b.condExpr || "true")}" oninput="updateLogicNodeField('${b.id}','condExpr',this.value)" placeholder="例：Limelight.getInstance().hasTarget()" />
+        ` : ""}
+        <div class="logic-branch-grid">
+          ${renderLogicBranchBox(b, "trueChain", "✓ True 子分支", "true-box", depth + 1)}
+          ${renderLogicBranchBox(b, "falseChain", "✕ False 子分支", "false-box", depth + 1)}
+        </div>
+      </div>`;
+  }
+  if (b.type === "TO") {
+    return `
+      <span style="font-size:11px; color:var(--muted)">X</span>
+      <input type="number" step="0.5" style="width:58px" value="${b.x}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','x',parseFloat(this.value)||0)" />
+      <span style="font-size:11px; color:var(--muted)">Y</span>
+      <input type="number" step="0.5" style="width:58px" value="${b.y}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','y',parseFloat(this.value)||0)" />
+      <span style="font-size:11px; color:var(--muted)">°</span>
+      <input type="number" step="5" style="width:54px" value="${b.h}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','h',parseFloat(this.value)||0)" />
+      <label style="font-size:11px; color:var(--muted); display:inline-flex; align-items:center; gap:3px; cursor:pointer;">
+        <input type="checkbox" ${b.useCtrl ? "checked" : ""} onchange="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','useCtrl',this.checked,true)" />控制點
+      </label>
+      ${b.useCtrl ? `
+        <span style="font-size:10.5px; color:var(--purple)">C1 X</span>
+        <input type="number" step="0.5" style="width:54px" value="${b.ctrlX ?? 0}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','ctrlX',parseFloat(this.value)||0)" />
+        <span style="font-size:10.5px; color:var(--purple)">Y</span>
+        <input type="number" step="0.5" style="width:54px" value="${b.ctrlY ?? 0}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','ctrlY',parseFloat(this.value)||0)" />
+      ` : ""}`;
+  }
+  if (b.type === "INTAKE") {
+    return `
+      <select onchange="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','mode',this.value,true)">
+        <option value="INTAKE" ${b.mode==='INTAKE'?'selected':''}>INTAKE（吸球）</option>
+        <option value="SHOOT" ${b.mode==='SHOOT'?'selected':''}>SHOOT（射球）</option>
+        <option value="OUT" ${b.mode==='OUT'?'selected':''}>OUT（吐球）</option>
+        <option value="IDLE" ${b.mode==='IDLE'?'selected':''}>IDLE（待機）</option>
+      </select>`;
+  }
+  if (b.type === "WAIT") {
+    return `
+      <input type="number" step="50" min="0" style="width:86px" value="${b.ms}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','ms',Math.max(0,parseInt(this.value)||0))" />
+      <span style="font-size:11px; color:var(--muted)">ms</span>`;
+  }
+  if (b.type === "FLYWHEEL") {
+    return `
+      <input type="number" step="50" min="0" style="width:86px" value="${b.rpm}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','rpm',Math.max(0,parseFloat(this.value)||0))" />
+      <span style="font-size:11px; color:var(--muted)">RPM（0=查表）</span>`;
+  }
+  if (b.type === "TURRET_HEADING") {
+    const tm = b.turretMode || "ROBOT_RELATIVE";
+    return `
+      <select onchange="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','turretMode',this.value,true)">
+        <option value="ROBOT_RELATIVE" ${tm==='ROBOT_RELATIVE'?'selected':''}>車身相對</option>
+        <option value="FIELD_RELATIVE" ${tm==='FIELD_RELATIVE'?'selected':''}>場地絕對</option>
+        <option value="AIM_POINT" ${tm==='AIM_POINT'?'selected':''}>瞄準指定點</option>
+        <option value="AUTO_AIM" ${tm==='AUTO_AIM'?'selected':''}>自動瞄準</option>
+      </select>
+      ${(tm === "ROBOT_RELATIVE" || tm === "FIELD_RELATIVE") ? `
+        <input type="number" step="5" style="width:66px" value="${b.angleDeg ?? 0}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','angleDeg',parseFloat(this.value)||0)" />
+        <span style="font-size:11px; color:var(--muted)">°</span>
+      ` : ""}
+      ${tm === "AIM_POINT" ? `
+        <span style="font-size:11px; color:var(--muted)">X</span>
+        <input type="number" step="0.5" style="width:56px" value="${b.targetX ?? 0}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','targetX',parseFloat(this.value)||0)" />
+        <span style="font-size:11px; color:var(--muted)">Y</span>
+        <input type="number" step="0.5" style="width:56px" value="${b.targetY ?? 0}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','targetY',parseFloat(this.value)||0)" />
+      ` : ""}`;
+  }
+  if (b.type === "PROJ_STATE") {
+    const st = discoveredStates.find(x => x.fqcn === b.fqcn);
+    const ctors = st?.constructors || [];
+    const ctorIdx = clamp(b.ctorIdx || 0, 0, Math.max(0, ctors.length - 1));
+    const ctor = ctors[ctorIdx];
+    const ctorSel = ctors.length > 1
+      ? `<select onchange="onLogicBranchProjCtorChange('${s.id}','${branchKey}','${b.id}',parseInt(this.value)||0)">
+           ${ctors.map((c, ci) => `<option value="${ci}" ${ci === ctorIdx ? "selected" : ""}>(${escapeHtml(c.params.map(p => p.type).join(", "))})</option>`).join("")}
+         </select>`
+      : "";
+    const argInputs = (ctor && ctor.params.length)
+      ? ctor.params.map((p, pi) => {
+          const val = (b.args && b.args[pi] !== undefined) ? b.args[pi] : p.defaultVal;
+          const pt = p.type.trim();
+          const enumInfo = p.enumKey ? discoveredEnums[p.enumKey] : discoveredEnums[pt];
+          if (enumInfo && enumInfo.values?.length) {
+            return `<select onchange="onLogicBranchProjArgChange('${s.id}','${branchKey}','${b.id}',${pi},this.value)">
+              ${enumInfo.values.map(v => {
+                const full = `${pt}.${v}`;
+                return `<option value="${escapeHtml(full)}" ${val === full ? "selected" : ""}>${escapeHtml(full)}</option>`;
+              }).join("")}
+            </select>`;
+          }
+          if (pt === "StateObject" || pt.endsWith(".StateObject")) {
+            return `<select onchange="onLogicBranchProjArgChange('${s.id}','${branchKey}','${b.id}',${pi},this.value)">${buildStateObjectOptionsHtml(val, s.id)}</select>`;
+          }
+          return `<input style="font-family:Consolas,monospace; width:100px" title="${escapeHtml(p.type + ' ' + p.name)}" placeholder="${escapeHtml(p.name)}" value="${escapeHtml(val)}" oninput="onLogicBranchProjArgChange('${s.id}','${branchKey}','${b.id}',${pi},this.value)" />`;
+        }).join("")
+      : `<span style="font-size:11px; color:var(--muted)"><code>new ${escapeHtml(b.className || "")}()</code></span>`;
+    return `${ctorSel}${argInputs}`;
+  }
+  return `<input style="font-family:Consolas,monospace; flex:1; min-width:150px" value="${escapeHtml(b.code)}" oninput="updateLogicBranchField('${s.id}','${branchKey}','${b.id}','code',this.value)" />`;
+}
+
+function renderLogicBranchBox(s, branchKey, title, boxCls, depth = 0) {
+  const chain = getLogicChain(s, branchKey);
+
+  const itemsHtml = chain.length
+    ? chain.map((b, idx) => {
+        const pickerKey = `${s.id}:${branchKey}:${b.id}`;
+        const isOpen = (openLogicPickerKey === pickerKey);
+        const tag = idx === 0 ? "1 起點" : `↳ .Then #${idx + 1}`;
+        return `
+          <div class="logic-chain-item">
+            <div class="logic-chain-item-head">
+              <span class="logic-chain-tag">${tag}</span>
+              <div style="display:flex; gap:3px;">
+                <button type="button" class="ghost xs" ${idx === 0 ? "disabled" : ""} onclick="moveLogicChainStep('${s.id}','${branchKey}','${b.id}',-1)" title="上移">↑</button>
+                <button type="button" class="ghost xs" ${idx === chain.length - 1 ? "disabled" : ""} onclick="moveLogicChainStep('${s.id}','${branchKey}','${b.id}',1)" title="下移">↓</button>
+                <button type="button" class="danger xs" onclick="removeLogicChainStep('${s.id}','${branchKey}','${b.id}')" title="刪除此步驟">✕</button>
+              </div>
+            </div>
+            <div class="state-picker">
+              <button type="button" class="state-picker-btn" onclick="toggleLogicPicker('${s.id}','${branchKey}','${b.id}')">
+                <span>${escapeHtml(formatLogicBranchShort(b))}</span>
+                <span style="opacity:0.75">${isOpen ? "▴ 收合" : "▾ 選擇 State"}</span>
+              </button>
+              ${isOpen ? `
+                <div class="state-picker-list">
+                  <input id="logicPickerSearchInput" class="state-picker-search" placeholder="🔎 搜尋 State 名稱..." value="${escapeHtml(logicPickerFilter)}" oninput="onLogicPickerSearch(this.value)" />
+                  <div id="logicPickerOptionsWrap">${renderLogicPickerOptionsHtml(s, branchKey, b.id, logicPickerFilter)}</div>
+                </div>
+              ` : ""}
+            </div>
+            <div class="logic-branch-fields">${renderLogicChainItemFields(s, branchKey, b, depth)}</div>
+          </div>`;
+      }).join("")
+    : `<div style="font-size:11px; color:var(--muted); padding:4px 2px;">空分支（傳入 <code>null</code>，直接進下一步）</div>`;
+
+  return `
+    <div class="logic-branch-box ${boxCls}">
+      <div class="logic-branch-head">
+        <span>${title}</span>
+        <span style="font-size:10.5px; opacity:0.8">${chain.length} 步</span>
+      </div>
+      ${itemsHtml}
+      <button type="button" class="secondary xs logic-chain-add-btn" onclick="addLogicChainStep('${s.id}','${branchKey}')">
+        ${chain.length ? "＋ .Then 接續下一步" : "＋ 新增分支第一個 State"}
+      </button>
+    </div>`;
+}
+
+function renderLogicSwitchBody(s) {
+  return `
+    <div class="step-body">
+      <div class="f span2"><label>步驟名稱</label><input value="${escapeHtml(s.name)}" oninput="updateStepField('${s.id}','name',this.value)" /></div>
+      <div class="f span2"><label>布林條件（BooleanSupplier）</label>
+        <select onchange="updateStepField('${s.id}','condMode',this.value,true)">
+          <option value="true" ${s.condMode==='true'?'selected':''}>true（固定執行 True 分支）</option>
+          <option value="false" ${s.condMode==='false'?'selected':''}>false（固定執行 False 分支）</option>
+          <option value="isBlue" ${s.condMode==='isBlue'?'selected':''}>藍隊判斷（OpModeStorage.team == Blue）</option>
+          <option value="isRed" ${s.condMode==='isRed'?'selected':''}>紅隊判斷（OpModeStorage.team == Red）</option>
+          <option value="custom" ${s.condMode==='custom'?'selected':''}>自訂布林變數 / 表達式...</option>
+        </select>
+      </div>
+      ${s.condMode === "custom" ? `
+        <div class="f span4"><label>自訂布林表達式（自動包成 <code>() -&gt; ...</code>，例：<code>Limelight.getInstance().hasTarget()</code>）</label>
+          <input style="font-family:Consolas,monospace" value="${escapeHtml(s.condExpr)}" oninput="updateStepField('${s.id}','condExpr',this.value)" placeholder="例：isExtraCycle 或 Flywheel.getInstance().getCurrentRPM() > 3200" />
+        </div>
+      ` : ""}
+      <div class="logic-branch-grid">
+        ${renderLogicBranchBox(s, "trueChain", "✓ True 分支（條件為真）", "true-box")}
+        ${renderLogicBranchBox(s, "falseChain", "✕ False 分支（條件為假）", "false-box")}
+      </div>
+      ${renderParallelPanel(s)}
+    </div>`;
+}
+
+window.addEventListener("ftc-theme-change", () => drawField());
+loadPlan();
+</script>
+</body>
+</html>

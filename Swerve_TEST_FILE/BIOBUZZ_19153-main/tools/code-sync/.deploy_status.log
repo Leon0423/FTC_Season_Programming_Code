@@ -1,0 +1,97 @@
+[03:01:20] === FTC #17257 程式建置與載入服務 ===
+[03:01:20] 專案目錄：C:\Users\yaoqi\Desktop\SingleSwerveMain\SingleSwerve
+[03:01:20] 執行模式：install
+[03:01:20] JAVA_HOME：C:\Program Files\Java\jdk-25
+[03:01:20] ADB：C:\Users\yaoqi\AppData\Local\Android\Sdk\platform-tools\adb.exe
+[03:01:20] 尚未偵測到 USB 裝置，嘗試透過 Wi-Fi ADB 連線至 192.168.43.1:5555 ...
+connected to 192.168.43.1:5555
+[03:01:21] 已連線裝置：192.168.43.1:5555
+[03:01:21] 執行：gradlew.bat :TeamCode:installDebug --console=plain
+Starting a Gradle Daemon, 1 incompatible and 9 stopped Daemons could not be reused, use --status for details
+> Task :FtcRobotController:preBuild UP-TO-DATE
+> Task :FtcRobotController:preDebugBuild UP-TO-DATE
+> Task :FtcRobotController:generateDebugBuildConfig
+> Task :FtcRobotController:generateDebugResValues UP-TO-DATE
+> Task :FtcRobotController:generateDebugResources UP-TO-DATE
+> Task :FtcRobotController:packageDebugResources UP-TO-DATE
+> Task :FtcRobotController:processDebugNavigationResources UP-TO-DATE
+> Task :FtcRobotController:parseDebugLocalResources UP-TO-DATE
+> Task :FtcRobotController:generateDebugRFile UP-TO-DATE
+> Task :FtcRobotController:javaPreCompileDebug UP-TO-DATE
+
+> Task :FtcRobotController:compileDebugJavaWithJavac
+Java compiler version 25 has deprecated support for compiling with source/target version 8.
+Try one of the following options:
+    1. [Recommended] Use Java toolchain with a lower language version
+    2. Set a higher source/target version
+    3. Use a lower version of the JDK running the build (if you're not using Java toolchain)
+For more details on how to configure these settings, see https://developer.android.com/build/jdks.
+To suppress this warning, set android.javaCompile.suppressSourceTargetDeprecationWarning=true in gradle.properties.
+
+> Task :TeamCode:preBuild UP-TO-DATE
+> Task :TeamCode:preDebugBuild UP-TO-DATE
+> Task :TeamCode:javaPreCompileDebug UP-TO-DATE
+> Task :FtcRobotController:compileDebugLibraryResources UP-TO-DATE
+> Task :FtcRobotController:writeDebugAarMetadata UP-TO-DATE
+> Task :TeamCode:checkDebugAarMetadata UP-TO-DATE
+> Task :TeamCode:processDebugNavigationResources UP-TO-DATE
+> Task :TeamCode:compileDebugNavigationResources UP-TO-DATE
+> Task :TeamCode:generateDebugResValues UP-TO-DATE
+> Task :TeamCode:mapDebugSourceSetPaths UP-TO-DATE
+> Task :TeamCode:generateDebugResources UP-TO-DATE
+> Task :FtcRobotController:bundleLibCompileToJarDebug
+> Task :TeamCode:mergeDebugResources UP-TO-DATE
+> Task :TeamCode:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :FtcRobotController:extractDeepLinksDebug UP-TO-DATE
+> Task :FtcRobotController:processDebugManifest UP-TO-DATE
+> Task :TeamCode:extractDeepLinksDebug UP-TO-DATE
+> Task :TeamCode:processDebugMainManifest UP-TO-DATE
+> Task :TeamCode:processDebugManifest UP-TO-DATE
+> Task :TeamCode:processDebugManifestForPackage UP-TO-DATE
+> Task :TeamCode:processDebugResources UP-TO-DATE
+
+> Task :TeamCode:compileDebugJavaWithJavac UP-TO-DATE
+Java compiler version 25 has deprecated support for compiling with source/target version 8.
+Try one of the following options:
+    1. [Recommended] Use Java toolchain with a lower language version
+    2. Set a higher source/target version
+    3. Use a lower version of the JDK running the build (if you're not using Java toolchain)
+For more details on how to configure these settings, see https://developer.android.com/build/jdks.
+To suppress this warning, set android.javaCompile.suppressSourceTargetDeprecationWarning=true in gradle.properties.
+
+> Task :FtcRobotController:mergeDebugShaders
+> Task :FtcRobotController:compileDebugShaders NO-SOURCE
+> Task :FtcRobotController:generateDebugAssets UP-TO-DATE
+> Task :FtcRobotController:mergeDebugAssets
+> Task :TeamCode:mergeDebugShaders
+> Task :TeamCode:compileDebugShaders NO-SOURCE
+> Task :TeamCode:generateDebugAssets UP-TO-DATE
+> Task :TeamCode:mergeDebugAssets
+> Task :FtcRobotController:processDebugJavaRes NO-SOURCE
+> Task :TeamCode:processDebugJavaRes NO-SOURCE
+> Task :TeamCode:desugarDebugFileDependencies
+> Task :TeamCode:checkDebugDuplicateClasses
+> Task :TeamCode:compressDebugAssets
+> Task :FtcRobotController:bundleLibRuntimeToDirDebug
+> Task :TeamCode:mergeDebugJavaResource
+> Task :TeamCode:dexBuilderDebug
+> Task :FtcRobotController:mergeDebugJniLibFolders
+> Task :FtcRobotController:mergeDebugNativeLibs NO-SOURCE
+> Task :FtcRobotController:copyDebugJniLibsProjectOnly
+> Task :TeamCode:mergeDebugJniLibFolders
+> Task :TeamCode:validateSigningDebug
+> Task :TeamCode:writeDebugAppMetadata
+> Task :TeamCode:writeDebugSigningConfigVersions
+> Task :TeamCode:mergeDebugNativeLibs
+
+> Task :TeamCode:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libEasyOpenCV.so, libRobotCore.so, libapriltag.so, libc++_shared.so, libopencv_java4.so, libturbojpeg.so. Run with --info option to learn more.
+
+> Task :TeamCode:mergeProjectDexDebug
+> Task :TeamCode:mergeLibDexDebug
+> Task :TeamCode:mergeExtDexDebug
+> Task :TeamCode:packageDebug
+> Task :TeamCode:createDebugApkListingFileRedirect
+
+> Task :TeamCode:installDebug
+Installing APK 'TeamCode-debug.apk' on 'Control Hub v1.0 - 7.1.2' for :TeamCode:debug

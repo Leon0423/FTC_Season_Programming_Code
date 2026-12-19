@@ -1,0 +1,140 @@
+{
+  "className": "BlueScoreAuto",
+  "opName": "Blue_Score_Auto",
+  "group": "Auto",
+  "team": "Blue",
+  "origin": "center",
+  "avgSpeed": 36,
+  "botW": 14,
+  "botL": 14,
+  "start": {
+    "x": 13.3,
+    "y": 64.3,
+    "h": 0
+  },
+  "target": {
+    "x": 12.25,
+    "y": 20
+  },
+  "steps": [
+    {
+      "id": "s_g504dm6",
+      "type": "INTAKE",
+      "name": "切換 Intake",
+      "mode": "INTAKE",
+      "parallels": []
+    },
+    {
+      "id": "s_lgqae4e",
+      "type": "FOLLOW",
+      "moveMode": "TO",
+      "name": "前往點 1",
+      "curveType": "LINE",
+      "headingMode": "linear",
+      "endX": 64.3,
+      "endY": 64.6,
+      "endH": 0,
+      "ctrl1X": 2.7,
+      "ctrl1Y": 68,
+      "ctrl2X": 0.5,
+      "ctrl2Y": 68,
+      "parallels": []
+    },
+    {
+      "id": "s_y2d7q0l",
+      "type": "FOLLOW",
+      "moveMode": "TO",
+      "name": "前往點 2",
+      "curveType": "LINE",
+      "headingMode": "linear",
+      "endX": 37.8,
+      "endY": 47.3,
+      "endH": 0,
+      "ctrl1X": 25.8,
+      "ctrl1Y": 68,
+      "ctrl2X": 33.4,
+      "ctrl2Y": 66.5,
+      "parallels": []
+    },
+    {
+      "id": "s_r49v174",
+      "type": "SHOOT_SEQ",
+      "name": "射球動作",
+      "shootMs": 400,
+      "rpm": 0,
+      "parallels": []
+    },
+    {
+      "id": "s_lpjmipl",
+      "type": "FOLLOW",
+      "moveMode": "TO",
+      "name": "前往點 3",
+      "curveType": "QUAD",
+      "headingMode": "linear",
+      "endX": 59.9,
+      "endY": 23.6,
+      "endH": 0,
+      "ctrl1X": 37,
+      "ctrl1Y": 22.5,
+      "ctrl2X": 55.4,
+      "ctrl2Y": 52.5,
+      "parallels": []
+    },
+    {
+      "id": "s_k5l300p",
+      "type": "FOLLOW",
+      "moveMode": "TO",
+      "name": "前往點 4",
+      "curveType": "QUAD",
+      "headingMode": "linear",
+      "endX": 12.6,
+      "endY": -47.3,
+      "endH": 270,
+      "ctrl1X": 47.8,
+      "ctrl1Y": -43.6,
+      "ctrl2X": 22.3,
+      "ctrl2Y": -26.2,
+      "parallels": []
+    },
+    {
+      "id": "s_psnrv3k",
+      "type": "SHOOT_SEQ",
+      "name": "射球動作",
+      "shootMs": 200,
+      "rpm": 0,
+      "parallels": []
+    },
+    {
+      "id": "s_2apwml2",
+      "type": "FOLLOW",
+      "moveMode": "TO",
+      "name": "前往點 5",
+      "curveType": "QUAD",
+      "headingMode": "linear",
+      "endX": 24.2,
+      "endY": -62.9,
+      "endH": 270,
+      "ctrl1X": 24.7,
+      "ctrl1Y": -49,
+      "ctrl2X": 20.5,
+      "ctrl2Y": -58.4,
+      "parallels": []
+    },
+    {
+      "id": "s_ai3i0rv",
+      "type": "FOLLOW",
+      "moveMode": "TO",
+      "name": "前往點 6",
+      "curveType": "LINE",
+      "headingMode": "linear",
+      "endX": 55.9,
+      "endY": -47.6,
+      "endH": 270,
+      "ctrl1X": 42.6,
+      "ctrl1Y": -44,
+      "ctrl2X": 51.8,
+      "ctrl2Y": -44.5,
+      "parallels": []
+    }
+  ]
+}

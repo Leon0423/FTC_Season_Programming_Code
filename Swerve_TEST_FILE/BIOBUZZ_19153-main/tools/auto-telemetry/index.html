@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC #19153 — 自動模式軌跡回放與耗時分析</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #818cf8; }
+  .field-wrap { height: 340px; }
+  .bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12.5px; }
+  .bar-label { width: 130px; font-family: ui-monospace, monospace; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-track { flex: 1; height: 14px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
+  .bar-sec { width: 52px; text-align: right; font-family: ui-monospace, monospace; font-weight: 700; color: var(--amber-fg); }
+</style>
+</head>
+<body data-tool="auto-telemetry" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background: var(--purple-dim); color: var(--purple); border-color: rgba(129,140,248,0.45);">LOG</div>
+    <h1>自動模式軌跡回放與耗時分析</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="recBadge" class="badge"><span class="dot"></span>待機</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnRec" class="danger sm" onclick="toggleRecord()" disabled>⏺ 開始錄製</button>
+    <button class="secondary sm" onclick="document.getElementById('fileImport').click()">📂 匯入 CSV / JSON</button>
+    <input id="fileImport" type="file" accept=".csv,.json" style="display:none" onchange="onImportFile(event)" />
+    <button class="green sm" onclick="loadDemoRun()">▶ 範例回放</button>
+    <button class="secondary sm" onclick="exportCsv()">匯出 CSV</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <div class="col">
+    <div class="card">
+      <div class="card-head"><h2><span class="step-num">1</span>自動賽程總覽（30 秒上限）</h2></div>
+      <div class="hud-grid" style="grid-template-columns:1fr 1fr;">
+        <div class="hud-box compact"><div class="hud-label">總耗時</div><div id="hudTotalT" class="hud-val" style="color:var(--amber)">0.00 s</div></div>
+        <div class="hud-box compact"><div class="hud-label">最大軌跡誤差</div><div id="hudMaxErr" class="hud-val" style="color:var(--accent)">0.00 in</div></div>
+        <div class="hud-box compact"><div class="hud-label">目前時間</div><div id="hudCurT" class="hud-val">0.00 s</div></div>
+        <div class="hud-box compact"><div class="hud-label">剩餘裕度</div><div id="hudMargin" class="hud-val" style="color:var(--green)">30.00 s</div></div>
+      </div>
+      <div class="sub-panel" id="sourceInfo">資料來源：尚未載入（可連線 Panels 即時錄製，或匯入 CSV / JSON）</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2><span class="step-num">2</span>各狀態耗時拆解</h2></div>
+      <div id="phaseBars"><span style="font-size:12px; color:var(--muted);">錄製或匯入資料後自動計算各狀態耗時</span></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <div class="card-head">
+        <h2>場地軌跡對照（虛線：目標路徑 • 實線：實測軌跡）</h2>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="secondary xs" onclick="togglePlay()" id="btnPlay">▶ 播放</button>
+          <input id="scrub" type="range" min="0" max="100" value="0" style="width:180px" oninput="onScrub()" />
+        </div>
+      </div>
+      <div class="chart-wrap field-wrap"><canvas id="fieldCanvas"></canvas></div>
+    </div>
+  </div>
+</main>
+
+<script>
+let ws = null, connected = false, recording = false;
+let recStartMs = 0, lastPhaseName = "", lastPhaseStartT = 0;
+let samples = []; // { t, tx, ty, ax, ay, err, state }
+let phases = [];  // { name, sec }
+let playing = false, playIdx = 0;
+
+function setBadge(id, text, cls) {
+  const el = document.getElementById(id);
+  el.className = "badge " + (cls || "");
+  el.innerHTML = `<span class="dot"></span>${text}`;
+}
+
+function renderSummary(sourceLabel) {
+  if (sourceLabel) document.getElementById("sourceInfo").textContent = `資料來源：${sourceLabel}（共 ${samples.length} 筆）`;
+  const totalT = samples.length ? samples[samples.length - 1].t : 0;
+  const maxErr = samples.length ? Math.max(...samples.map(s => s.err)) : 0;
+  document.getElementById("hudTotalT").textContent = `${totalT.toFixed(2)} s`;
+  document.getElementById("hudMaxErr").textContent = `${maxErr.toFixed(2)} in`;
+  document.getElementById("hudMargin").textContent = `${Math.max(0, 30 - totalT).toFixed(2)} s`;
+  document.getElementById("scrub").max = Math.max(0, samples.length - 1);
+
+  if (phases.length) {
+    const maxSec = Math.max(0.1, ...phases.map(p => p.sec));
+    document.getElementById("phaseBars").innerHTML = phases.map(p => `
+      <div class="bar-row">
+        <span class="bar-label" title="${p.name}">${p.name}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${(p.sec / maxSec * 100).toFixed(1)}%"></div></div>
+        <span class="bar-sec">${p.sec.toFixed(2)}s</span>
+      </div>
+    `).join("");
+  }
+}
+
+function toggleConnect() {
+  if (ws && ws.readyState <= 1) { ws.close(); return; }
+  const url = `ws://${document.getElementById("hostIp").value.trim()}:${document.getElementById("wsPort").value.trim()}/`;
+  setBadge("connBadge", "連線中...", "warn");
+  try { ws = new WebSocket(url); } catch { setBadge("connBadge", "連線失敗", "err"); return; }
+  ws.onopen = () => {
+    connected = true;
+    setBadge("connBadge", "已連線 Panels", "ok");
+    document.getElementById("btnConnect").textContent = "中斷連線";
+    document.getElementById("btnRec").disabled = false;
+  };
+  ws.onclose = () => {
+    connected = false;
+    if (recording) toggleRecord();
+    setBadge("connBadge", "未連線", "");
+    document.getElementById("btnConnect").textContent = "連線 Panels";
+    document.getElementById("btnRec").disabled = true;
+  };
+  ws.onmessage = (e) => {
+    if (!recording) return;
+    try {
+      const m = JSON.parse(e.data);
+      const d = m.data || m.telemetry || m;
+      const ax = Number(d.poseX ?? d.robotX ?? d.x ?? d.pinpointX);
+      const ay = Number(d.poseY ?? d.robotY ?? d.y ?? d.pinpointY);
+      if (!isFinite(ax) || !isFinite(ay)) return;
+      const tx = Number(d.targetX ?? d.tx ?? ax);
+      const ty = Number(d.targetY ?? d.ty ?? ay);
+      const st = String(d.state ?? d.phase ?? d.autoState ?? "RUNNING");
+      const t = (performance.now() - recStartMs) / 1000;
+      const err = Math.hypot(ax - tx, ay - ty);
+      samples.push({ t, tx, ty, ax, ay, err, state: st });
+
+      if (st !== lastPhaseName) {
+        if (lastPhaseName) phases.push({ name: lastPhaseName, sec: Math.max(0.05, t - lastPhaseStartT) });
+        lastPhaseName = st;
+        lastPhaseStartT = t;
+      }
+      playIdx = samples.length - 1;
+      document.getElementById("scrub").value = playIdx;
+      renderSummary("Panels 即時錄製");
+    } catch {}
+  };
+}
+
+function toggleRecord() {
+  if (!connected) return;
+  recording = !recording;
+  const btn = document.getElementById("btnRec");
+  if (recording) {
+    samples = []; phases = []; playing = false; playIdx = 0;
+    recStartMs = performance.now(); lastPhaseName = ""; lastPhaseStartT = 0;
+    btn.textContent = "⏹ 停止錄製";
+    setBadge("recBadge", "錄製中...", "rec");
+    FTCToast.show("開始錄製 Panels 自動軌跡遙測", "ok");
+  } else {
+    if (lastPhaseName && samples.length) {
+      phases.push({ name: lastPhaseName, sec: Math.max(0.05, samples[samples.length - 1].t - lastPhaseStartT) });
+    }
+    btn.textContent = "⏺ 開始錄製";
+    setBadge("recBadge", `已錄製 ${samples.length} 筆`, "ok");
+    renderSummary("Panels 即時錄製");
+    FTCToast.show(`錄製完成，共 ${samples.length} 筆資料`, "ok");
+  }
+}
+
+async function onImportFile(evt) {
+  const file = evt.target.files && evt.target.files[0];
+  evt.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    if (file.name.toLowerCase().endsWith(".json")) {
+      const json = JSON.parse(text);
+      const pts = json.waypoints || json.points || json.steps || [];
+      if (!Array.isArray(pts) || !pts.length) throw new Error("JSON 找不到路徑點（waypoints/points/steps）");
+      samples = pts.map((p, i) => {
+        const x = Number(p.x ?? p.targetX ?? 72);
+        const y = Number(p.y ?? p.targetY ?? 72);
+        return { t: i * 1.5, tx: x, ty: y, ax: x, ay: y, err: 0, state: p.name || p.label || `Step ${i + 1}` };
+      });
+      phases = samples.map(s => ({ name: s.state, sec: 1.5 }));
+    } else {
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const rows = lines.slice(1);
+      samples = [];
+      phases = [];
+      let curSt = "", stStart = 0;
+      for (const r of rows) {
+        const c = r.split(",");
+        const t = parseFloat(c[0]), tx = parseFloat(c[1]), ty = parseFloat(c[2]), ax = parseFloat(c[3]), ay = parseFloat(c[4]);
+        if (!isFinite(t) || !isFinite(ax) || !isFinite(ay)) continue;
+        const err = isFinite(parseFloat(c[5])) ? parseFloat(c[5]) : Math.hypot(ax - tx, ay - ty);
+        const st = (c[6] || "AUTO").trim();
+        samples.push({ t, tx: isFinite(tx) ? tx : ax, ty: isFinite(ty) ? ty : ay, ax, ay, err, state: st });
+        if (st !== curSt) {
+          if (curSt) phases.push({ name: curSt, sec: Math.max(0.05, t - stStart) });
+          curSt = st; stStart = t;
+        }
+      }
+      if (curSt && samples.length) phases.push({ name: curSt, sec: Math.max(0.05, samples[samples.length - 1].t - stStart) });
+    }
+    if (!samples.length) throw new Error("檔案中無有效資料");
+    playIdx = 0; playing = true;
+    document.getElementById("btnPlay").textContent = "⏸ 暫停";
+    setBadge("recBadge", "已匯入檔案", "ok");
+    renderSummary(`本機檔案：${file.name}`);
+    FTCToast.show(`已匯入 ${file.name}（${samples.length} 筆）`, "ok");
+  } catch (e) {
+    FTCToast.show(`匯入失敗：${e.message}`, "err");
+  }
+}
+
+function loadDemoRun() {
+  samples = [];
+  const totalT = 18.4;
+  phases = [
+    { name: "Start → Score1", sec: 3.1 },
+    { name: "Shoot 3 Balls",  sec: 2.4 },
+    { name: "To Intake #1",   sec: 2.8 },
+    { name: "Collect & Aim",  sec: 2.6 },
+    { name: "Score #2",       sec: 2.5 },
+    { name: "To Intake #2",   sec: 2.7 },
+    { name: "Park Zone",      sec: 2.3 }
+  ];
+  for (let i = 0; i <= 184; i++) {
+    const t = i * 0.1, p = t / totalT;
+    const tx = 18 + Math.sin(p * Math.PI * 2.2) * 46 + p * 54;
+    const ty = 22 + Math.cos(p * Math.PI * 1.6) * 34 + p * 44;
+    const errX = Math.sin(t * 2.1) * 1.4, errY = Math.cos(t * 1.7) * 1.1;
+    samples.push({ t, tx, ty, ax: tx + errX, ay: ty + errY, err: Math.hypot(errX, errY), state: "DEMO" });
+  }
+  playIdx = 0; playing = true;
+  document.getElementById("btnPlay").textContent = "⏸ 暫停";
+  setBadge("recBadge", "範例回放中", "ok");
+  renderSummary("BlueScoreAuto 內建範例");
+}
+
+function togglePlay() {
+  if (!samples.length) { loadDemoRun(); return; }
+  playing = !playing;
+  document.getElementById("btnPlay").textContent = playing ? "⏸ 暫停" : "▶ 播放";
+}
+
+function onScrub() {
+  playing = false;
+  document.getElementById("btnPlay").textContent = "▶ 播放";
+  playIdx = parseInt(document.getElementById("scrub").value, 10) || 0;
+}
+
+function exportCsv() {
+  if (!samples.length) { FTCToast.show("尚未載入任何遙測資料", "warn"); return; }
+  const csv = "t,targetX,targetY,actualX,actualY,err,state\n" +
+    samples.map(s => `${s.t.toFixed(2)},${s.tx.toFixed(2)},${s.ty.toFixed(2)},${s.ax.toFixed(2)},${s.ay.toFixed(2)},${s.err.toFixed(2)},${s.state || "AUTO"}`).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "auto_telemetry.csv";
+  a.click();
+  FTCToast.show("已匯出 auto_telemetry.csv", "ok");
+}
+
+function drawField() {
+  const cv = document.getElementById("fieldCanvas");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = "rgba(125, 179, 226, 0.14)";
+  for (let i = 1; i < 6; i++) {
+    ctx.beginPath(); ctx.moveTo((w * i) / 6, 0); ctx.lineTo((w * i) / 6, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, (h * i) / 6); ctx.lineTo(w, (h * i) / 6); ctx.stroke();
+  }
+
+  if (!samples.length) return;
+  const sx = x => (x / 144) * w;
+  const sy = y => h - (y / 144) * h;
+
+  ctx.setLineDash([6, 5]);
+  ctx.strokeStyle = "rgba(245, 158, 11, 0.72)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  samples.forEach((s, i) => { if (i === 0) ctx.moveTo(sx(s.tx), sy(s.ty)); else ctx.lineTo(sx(s.tx), sy(s.ty)); });
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  for (let i = 0; i <= playIdx && i < samples.length; i++) {
+    const s = samples[i];
+    if (i === 0) ctx.moveTo(sx(s.ax), sy(s.ay)); else ctx.lineTo(sx(s.ax), sy(s.ay));
+  }
+  ctx.stroke();
+
+  const cur = samples[Math.min(playIdx, samples.length - 1)];
+  if (cur) {
+    document.getElementById("hudCurT").textContent = `${cur.t.toFixed(2)} s`;
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath(); ctx.arc(sx(cur.ax), sy(cur.ay), 6, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+setInterval(() => {
+  if (playing && samples.length) {
+    playIdx = (playIdx + 1) % samples.length;
+    document.getElementById("scrub").value = playIdx;
+  }
+  drawField();
+}, 40);
+</script>
+</body>
+</html>

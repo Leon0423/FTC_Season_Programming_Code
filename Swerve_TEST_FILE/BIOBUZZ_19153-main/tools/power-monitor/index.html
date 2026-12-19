@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FTC #19153 — 電池壓降與馬達電流監控</title>
+<link rel="stylesheet" href="../_shared/ftc-theme.css" />
+<script src="../_shared/ftc-shell.js"></script>
+<style>
+  :root { --tool-accent: #fb7185; }
+  .volt-wrap { height: 220px; }
+  .amp-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .amp-bar { height: 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  .amp-fill { height: 100%; background: linear-gradient(90deg, #34d399, #f59e0b, #f87171); transition: width 0.12s linear; }
+</style>
+</head>
+<body data-tool="power" data-root="../">
+
+<header class="tool-header">
+  <div class="brand">
+    <div class="brand-icon" style="background: var(--pink-dim); color: var(--pink); border-color: rgba(251,113,133,0.45);">PWR</div>
+    <h1>電池壓降與馬達電流監控</h1>
+    <span id="connBadge" class="badge"><span class="dot"></span>未連線</span>
+    <span id="warnBadge" class="badge ok"><span class="dot"></span>供電正常</span>
+  </div>
+  <div class="conn-bar">
+    <div class="input-group">
+      <input id="hostIp" value="192.168.43.1" style="width:120px" />
+      <span class="sep">:</span>
+      <input id="wsPort" value="8002" style="width:58px" />
+    </div>
+    <button id="btnConnect" onclick="toggleConnect()">連線 Panels</button>
+    <button id="btnSim" class="purple sm" onclick="toggleSim()">離線模擬預覽</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <div class="col">
+    <div class="card">
+      <div class="card-head"><h2><span class="step-num">1</span>電池健康摘要</h2></div>
+      <div class="hud-grid" style="grid-template-columns:1fr 1fr;">
+        <div class="hud-box compact"><div class="hud-label">即時電壓</div><div id="hudVolt" class="hud-val" style="color:var(--green)">12.80 V</div></div>
+        <div class="hud-box compact"><div class="hud-label">最低壓降</div><div id="hudMinV" class="hud-val" style="color:var(--amber)">12.80 V</div></div>
+        <div class="hud-box compact"><div class="hud-label">總估算電流</div><div id="hudTotA" class="hud-val" style="color:var(--accent)">0.0 A</div></div>
+        <div class="hud-box compact"><div class="hud-label">峰值電流</div><div id="hudPeakA" class="hud-val" style="color:var(--pink)">0.0 A</div></div>
+      </div>
+      <div class="actions">
+        <button class="secondary sm" onclick="resetPeaks()">重設最低/峰值記錄</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2><span class="step-num">2</span>各馬達即時電流（上限 20A）</h2></div>
+      <div class="amp-grid" id="ampGrid"></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <div class="card-head">
+        <h2>主電池電壓即時曲線（紅線 = 10.5V 低壓警戒）</h2>
+        <button class="secondary xs" onclick="voltHist=[]">清除曲線</button>
+      </div>
+      <div class="chart-wrap volt-wrap"><canvas id="voltChart"></canvas></div>
+    </div>
+  </div>
+</main>
+
+<script>
+let ws = null, sim = false, simTimer = null;
+let minV = 13.5, peakA = 0, voltHist = [];
+const MOTORS = [
+  { id: "lf", name: "LF Drive", amp: 0 },
+  { id: "rf", name: "RF Drive", amp: 0 },
+  { id: "lb", name: "LB Drive", amp: 0 },
+  { id: "rb", name: "RB Drive", amp: 0 },
+  { id: "fw", name: "Flywheel", amp: 0 },
+  { id: "in", name: "Intake",   amp: 0 }
+];
+
+function renderMotors() {
+  document.getElementById("ampGrid").innerHTML = MOTORS.map(m => `
+    <div class="hud-box compact">
+      <div style="display:flex; justify-content:space-between; font-size:12px;">
+        <strong>${m.name}</strong>
+        <span style="font-family:ui-monospace,monospace; color:${m.amp > 14 ? 'var(--red)' : 'var(--amber-fg)'}">${m.amp.toFixed(1)} A</span>
+      </div>
+      <div class="amp-bar"><div class="amp-fill" style="width:${Math.min(100, (m.amp / 20) * 100).toFixed(1)}%"></div></div>
+    </div>
+  `).join("");
+}
+
+function resetPeaks() { minV = 13.5; peakA = 0; FTCToast.show("已重設峰值記錄", "ok"); }
+
+function ingest(v, amps) {
+  if (v < minV) minV = v;
+  let tot = 0;
+  MOTORS.forEach((m, i) => { m.amp = amps[i] || 0; tot += m.amp; });
+  if (tot > peakA) peakA = tot;
+
+  document.getElementById("hudVolt").textContent = `${v.toFixed(2)} V`;
+  document.getElementById("hudMinV").textContent = `${minV.toFixed(2)} V`;
+  document.getElementById("hudTotA").textContent = `${tot.toFixed(1)} A`;
+  document.getElementById("hudPeakA").textContent = `${peakA.toFixed(1)} A`;
+
+  const wb = document.getElementById("warnBadge");
+  if (v < 10.8) { wb.className = "badge err"; wb.innerHTML = `<span class="dot"></span>低壓警告 (<10.8V)`; }
+  else if (v < 11.6) { wb.className = "badge warn"; wb.innerHTML = `<span class="dot"></span>負載壓降`; }
+  else { wb.className = "badge ok"; wb.innerHTML = `<span class="dot"></span>供電正常`; }
+
+  voltHist.push({ t: performance.now(), v });
+  while (voltHist.length && performance.now() - voltHist[0].t > 15000) voltHist.shift();
+  renderMotors();
+}
+
+function toggleConnect() {
+  if (sim) toggleSim();
+  if (ws && ws.readyState <= 1) { ws.close(); return; }
+  const url = `ws://${document.getElementById("hostIp").value.trim()}:${document.getElementById("wsPort").value.trim()}/`;
+  const b = document.getElementById("connBadge");
+  b.className = "badge warn"; b.innerHTML = `<span class="dot"></span>連線中...`;
+  try { ws = new WebSocket(url); } catch { b.className = "badge err"; b.innerHTML = `<span class="dot"></span>失敗`; return; }
+  ws.onopen = () => { b.className = "badge ok"; b.innerHTML = `<span class="dot"></span>已連線`; document.getElementById("btnConnect").textContent = "中斷連線"; };
+  ws.onclose = () => { b.className = "badge"; b.innerHTML = `<span class="dot"></span>未連線`; document.getElementById("btnConnect").textContent = "連線 Panels"; };
+}
+
+function toggleSim() {
+  sim = !sim;
+  document.getElementById("btnSim").textContent = sim ? "停止模擬" : "離線模擬預覽";
+  const b = document.getElementById("connBadge");
+  if (sim) {
+    b.className = "badge ok"; b.innerHTML = `<span class="dot"></span>模擬模式`;
+    let t = 0;
+    simTimer = setInterval(() => {
+      t += 0.1;
+      const burst = (Math.sin(t * 1.1) > 0.6) ? 1 : 0;
+      const amps = [
+        2.5 + burst * 6.2 + Math.random(),
+        2.4 + burst * 6.0 + Math.random(),
+        2.2 + burst * 5.8 + Math.random(),
+        2.3 + burst * 5.9 + Math.random(),
+        4.2 + burst * 5.5 + Math.random() * 0.8,
+        1.2 + Math.random() * 0.8
+      ];
+      const v = 13.0 - (amps.reduce((a, b) => a + b, 0) * 0.045);
+      ingest(v, amps);
+    }, 100);
+  } else {
+    clearInterval(simTimer);
+    b.className = "badge"; b.innerHTML = `<span class="dot"></span>未連線`;
+  }
+}
+
+function drawChart() {
+  const cv = document.getElementById("voltChart");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const minY = 9.5, maxY = 14.0;
+  const yOf = val => h - ((val - minY) / (maxY - minY)) * h;
+
+  // 10.5V warning line
+  ctx.setLineDash([5, 4]);
+  ctx.strokeStyle = "rgba(248, 113, 113, 0.7)";
+  ctx.beginPath(); ctx.moveTo(0, yOf(10.5)); ctx.lineTo(w, yOf(10.5)); ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (voltHist.length > 1) {
+    const now = performance.now();
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    voltHist.forEach((p, i) => {
+      const x = w * (1 - (now - p.t) / 15000);
+      const y = yOf(Math.max(minY, Math.min(maxY, p.v)));
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  requestAnimationFrame(drawChart);
+}
+
+renderMotors();
+drawChart();
+</script>
+</body>
+</html>
