@@ -93,6 +93,11 @@ public class Constants {
         c.maxAchievableStrafeVelocity.set(40.0);    // in/s
         c.naturalForwardDeceleration.set(40.0);     // in/s²（Tuner 回傳絕對值，正數）
         c.naturalStrafeDeceleration.set(40.0);
+
+        // 3-2 減速上限 = 自然減速度（in/s²）
+        // * 官方 swerve 建議：負功率煞車對 swerve 太猛會震盪，限制規劃減速度不超過自然滑停
+        // ! 必須放在 naturalForwardDeceleration 設定之後，get() 才讀得到值；貼上 Tuner 結果時保留這行
+        c.maxDecelerationConstraint.set(c.naturalForwardDeceleration.get());
     });
 
     // =====================================================================
