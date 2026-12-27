@@ -11,10 +11,13 @@ import org.firstinspires.ftc.teamcode.Swerve.pedro.PedroConstants;
 import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 
 /**
  * 瞄準計算：從車子的位置與速度，算出目標的距離（給 Flywheel）與砲台角度（給 Turret）
+ *
+ * 這裡只管「機器中心在哪、目標在哪」；每座砲台用自己的 offset 呼叫 solve()，單砲台、雙砲台都一樣
  *
  * 不碰任何硬體，車子的位置從建構子傳進來的底盤讀：
  *   手動、自寫自動  new AimTarget(swerve, 聯盟)
@@ -23,7 +26,7 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstan
  * * 每圈先跑 OpMode.Loop()（底盤讀位置），再跑這裡，所以用的是這一圈的位置，不會慢一圈
  * ! 要比 Turret、Flywheel 先 RegisterBehavior
  *
- * 單位：距離 in、角度 rad（逆時針為正）
+ * 單位：距離 in、角度 rad（逆時針為正）；座標跟模擬器一樣，原點在場地角落，見 AimConstants 4-1
  *
  * 檔案分區：
  *   1. 欄位
@@ -32,6 +35,7 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstan
  *   4. 結果
  *   5. 生命週期
  *   6. 內部計算
+ *   7. 內部類別 Solution
  */
 public class AimTarget extends OpBehavior {
 
@@ -47,7 +51,7 @@ public class AimTarget extends OpBehavior {
     // 1-2 自己指定的目標（單位 in）；NaN = 用 AimConstants 的目標
     private double customXInches = Double.NaN;
     private double customYInches = Double.NaN;
-    private double side = 1.0;           // 目標在哪個半場：+1 = y 正，-1 = y 負
+    private double targetXInches, targetYInches;   // 這一圈真正瞄準的點
 
     // 1-3 這一圈車子的狀態（場地座標）
     private double robotXInches, robotYInches, robotHeadingRad;
@@ -58,8 +62,6 @@ public class AimTarget extends OpBehavior {
     private boolean hasHeading = false;
     private boolean hasDistance = false;
     private double distanceInches = 0.0;
-    private double turretRad = 0.0;
-    private double turretRateRadPerSec = 0.0;
 
     // =====================================================================
     // 2. 建構子
@@ -118,19 +120,37 @@ public class AimTarget extends OpBehavior {
         return hasDistance;
     }
 
-    /** 砲台轉軸到目標的距離 (in) */
+    /** 砲台轉軸到目標的距離 (in)；雙砲台時是兩座轉軸的中間到目標 */
     public double getDistanceInches() {
         return distanceInches;
     }
 
-    /** 砲台要轉到的角度 (rad，-π ~ π，相對車頭) */
-    public double getTurretRad() {
-        return turretRad;
-    }
+    /**
+     * 算出一座砲台該轉到哪裡，結果寫進 out；回傳 false = 沒有結果，不要用 out
+     * * 每座砲台的轉軸位置不同，同一個目標要轉的角度也不同，所以要各算各的
+     */
+    boolean solve(TurretConfig turret, Solution out) {
+        out.rateRadPerSec = 0.0;
+        if (!hasSolution) return false;
 
-    /** 上面那個角度正在變化的速度 (rad/s) */
-    public double getTurretRateRadPerSec() {
-        return turretRateRadPerSec;
+        // 4-1 砲台轉軸的位置：機器中心 + 安裝偏移（轉成場地座標）
+        double cos = Math.cos(robotHeadingRad), sin = Math.sin(robotHeadingRad);
+        double offsetX = turret.offsetXInches * cos - turret.offsetYInches * sin;
+        double offsetY = turret.offsetXInches * sin + turret.offsetYInches * cos;
+
+        // 4-2 轉軸 → 目標的角度，再扣掉車頭方向
+        double dx = targetXInches - robotXInches - offsetX;
+        double dy = targetYInches - robotYInches - offsetY;
+        double distance = Math.hypot(dx, dy);
+        if (Double.isNaN(distance)) return false;                            // offset 還沒填
+        if (distance < AimConstants.kMinAimDistanceInches) return true;      // 太近：沿用上一次的角度
+        out.angleRad = SwerveMath.angleWrapRad(Math.atan2(dy, dx) - robotHeadingRad);
+
+        // 4-3 角度變化速度 = 目標方位的變化 − 車子自轉
+        double pivotVx = robotVxInPerSec - robotOmegaRadPerSec * offsetY;
+        double pivotVy = robotVyInPerSec + robotOmegaRadPerSec * offsetX;
+        out.rateRadPerSec = (dy * pivotVx - dx * pivotVy) / (distance * distance) - robotOmegaRadPerSec;
+        return true;
     }
 
     /** 車頭方向 (rad，場地座標) */
@@ -166,11 +186,11 @@ public class AimTarget extends OpBehavior {
         // ! 位置不能相信時不可沿用上一次的結果：車子還在動，會射到錯的方向
         if (!readRobot()) {
             hasSolution = false;
-            turretRateRadPerSec = 0.0;
             if (!hasHeading) robotOmegaRadPerSec = 0.0;
             return;
         }
-        solve();
+        chooseTarget();
+        if (hasSolution) updateDistance();
     }
 
     @Override
@@ -214,39 +234,39 @@ public class AimTarget extends OpBehavior {
         return true;
     }
 
-    private void solve() {
-        // 6-1 目標座標：紅方 x 變號，y 跟著車子所在的半場
-        if (Math.abs(robotYInches) > AimConstants.kSideSwitchInches) side = Math.signum(robotYInches);
-        double targetX = customXInches, targetY = customYInches;
-        if (Double.isNaN(targetX) || Double.isNaN(targetY)) {
-            targetX = AimConstants.kBlueTargetXInches * (alliance == Alliance.RED ? -1.0 : 1.0);
-            targetY = AimConstants.kBlueTargetYInches * side;
+    /** 這一圈瞄準哪一點；座標還沒填時 hasSolution = false */
+    private void chooseTarget() {
+        targetXInches = customXInches;
+        targetYInches = customYInches;
+        if (Double.isNaN(targetXInches) || Double.isNaN(targetYInches)) {
+            targetXInches = AimConstants.forAlliance(AimConstants.kBlueTargetXInches, alliance);
+            targetYInches = AimConstants.forAlliance(AimConstants.kBlueTargetYInches, alliance);
         }
-        hasSolution = !Double.isNaN(targetX) && !Double.isNaN(targetY);
-        if (!hasSolution) {
-            turretRateRadPerSec = 0.0;
-            return;
-        }
+        hasSolution = !Double.isNaN(targetXInches) && !Double.isNaN(targetYInches);
+    }
 
-        // 6-2 砲台轉軸的位置：車子中心 + 安裝偏移（轉成場地座標）
+    /** 飛輪用的距離：從所有砲台轉軸的中間算（單砲台就是它自己的轉軸） */
+    private void updateDistance() {
+        double forward = 0.0, left = 0.0;
+        for (TurretConfig turret : TurretConstants.kTurrets) {
+            forward += turret.offsetXInches / TurretConstants.kTurrets.length;
+            left += turret.offsetYInches / TurretConstants.kTurrets.length;
+        }
         double cos = Math.cos(robotHeadingRad), sin = Math.sin(robotHeadingRad);
-        double offsetX = TurretConstants.kOffsetXInches * cos - TurretConstants.kOffsetYInches * sin;
-        double offsetY = TurretConstants.kOffsetXInches * sin + TurretConstants.kOffsetYInches * cos;
-
-        // 6-3 轉軸 → 目標的距離與角度
-        double dx = targetX - robotXInches - offsetX;
-        double dy = targetY - robotYInches - offsetY;
-        distanceInches = Math.hypot(dx, dy);
+        double distance = Math.hypot(targetXInches - robotXInches - (forward * cos - left * sin),
+                targetYInches - robotYInches - (forward * sin + left * cos));
+        if (Double.isNaN(distance)) return;   // offset 還沒填
+        distanceInches = distance;
         hasDistance = true;
-        if (distanceInches < AimConstants.kMinAimDistanceInches) {
-            turretRateRadPerSec = 0.0;
-            return;
-        }
-        turretRad = SwerveMath.angleWrapRad(Math.atan2(dy, dx) - robotHeadingRad);
+    }
 
-        // 6-4 角度變化速度 = 目標方位的變化 − 車子自轉
-        double pivotVx = robotVxInPerSec - robotOmegaRadPerSec * offsetY;
-        double pivotVy = robotVyInPerSec + robotOmegaRadPerSec * offsetX;
-        turretRateRadPerSec = (dy * pivotVx - dx * pivotVy) / (distanceInches * distanceInches) - robotOmegaRadPerSec;
+    // =====================================================================
+    // 7. 內部類別 Solution
+    // =====================================================================
+
+    /** 一座砲台的瞄準結果；每座砲台自己留一份重複使用，不會每圈產生垃圾 */
+    static final class Solution {
+        double angleRad;         // 要轉到的角度 (rad，-π ~ π，相對車頭)
+        double rateRadPerSec;    // 上面那個角度正在變化的速度 (rad/s)
     }
 }

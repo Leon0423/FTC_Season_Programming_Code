@@ -8,7 +8,12 @@ import org.firstinspires.ftc.teamcode.Swerve_PoseAuto;
 import org.firstinspires.ftc.teamcode.Swerve_TeleOp;
 import org.firstinspires.ftc.teamcode.arch.op.OpObject;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.ServoRange;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
+import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
@@ -84,6 +89,7 @@ public final class PhysicsCheck {
         checkPedro();
         checkVariations();
         checkTurret();
+        checkServoTurret();
         checkFlywheelTable();
         if (args.length > 0) checkConstantsWriter(Path.of(args[0], "..", "java", "org", "firstinspires", "ftc", "teamcode").normalize());
         try {
@@ -1449,7 +1455,7 @@ public final class PhysicsCheck {
     // =====================================================================
 
     private static void checkTurret() {
-        section("7. 砲台 Turret：只在量到的兩端之間轉", "停在 / 轉過的最小、最大角度；目標在轉不到的地方就停在最近的一端");
+        section("7. 砲台 Turret（CR 型）：只在量到的兩端之間轉", "停在 / 轉過的最小、最大角度；目標在轉不到的地方就停在最近的一端");
         // * 90° → -110°：抄近路只要 160°，但會穿過轉不到的那一段
         checkTurretMove(-115, 95, 90, -110, -110);
         checkTurretMove(-115, 95, -110, 90, 90);
@@ -1463,6 +1469,151 @@ public final class PhysicsCheck {
         checkTurretMove(-175, 175, 0, 180, 172);
         // * 沒有極限：走最短的方向，跟以前一樣
         checkTurretMove(-180, 180, 90, -110, 250);
+    }
+
+    // ── SERVO 型 + 自動瞄準 ─────────────────────────────────────────────
+
+    // 檢查用的目標（單位 in，從 field.png 推估）；不讀 AimConstants，那裡還沒填也能檢查
+    private static final double kAimX = 83.0, kAimY = 59.0;
+    private static final double kServoLeftDeg = 150.0, kServoRightDeg = -42.0;   // 單位 deg：假設兩端量到這裡
+
+    /** 照「Test_4_TurretServo」的步驟，在模擬的伺服上量出三個點 */
+    private static TurretConfig servoConfig(TurretConfig base, double offsetX, double offsetY) {
+        return new TurretConfig(base.name, base.servoName, offsetX, offsetY,
+                new ServoRange(SimHardware.kTurretServoFront, servoPosition(kServoLeftDeg), kServoLeftDeg,
+                        servoPosition(kServoRightDeg), kServoRightDeg, (kServoLeftDeg - kServoRightDeg) / 300.0), null);
+    }
+
+    private static double servoPosition(double deg) {
+        return SimHardware.kTurretServoFront + Math.toRadians(deg) / SimHardware.kTurretServoRadPerPosition;
+    }
+
+    private static void checkServoTurret() {
+        section("7. 砲台 Turret（SERVO 型）：自動瞄準", "偏離 = 砲台指的那條線離目標幾 in，用車子真正的位置算；正負 3° 在 53 in 外約 2.8 in");
+
+        // 9-1 紅方目標 = 藍方目標繞場地中心轉 180°
+        check("藍 (83, 59) → 紅方 x", AimConstants.forAlliance(kAimX, Alliance.RED), "in", 61, 61);
+        check("藍 (83, 59) → 紅方 y", AimConstants.forAlliance(kAimY, Alliance.RED), "in", 85, 85);
+
+        // 9-2 停在不同地方、不同車頭；兩個 offset 都不是 0，正負號寫錯就會偏
+        double[][] places = {{36, 36, 30}, {120, 30, 120}, {110, 110, -150}, {24, 100, -60}, {60, 20, 0}, {130, 70, 170}};
+        for (double[] place : places) {
+            AimRig rig = new AimRig(place, servoConfig(TurretConstants.kMain, -1.5, 3.0));
+            rig.run(1.5, 0, 0, 0);
+            check(String.format(Locale.US, "停在 (%.0f, %.0f)、車頭 %.0f°，偏離", place[0], place[1], place[2]),
+                    rig.missInches(0, rig.robot.physics.turretAngleRad), "in", 0, 0.8);
+            count("停穩後 isAtTarget", rig.turrets[0].isAtTarget());
+        }
+
+        // 9-3 雙砲台：同一個目標，左右兩座各轉各的
+        // * 標準是手算的：左 atan2(17.8, 50) − 30 = −10.4°，右 atan2(28.2, 44) − 30 = 2.7°
+        AimRig dual = new AimRig(new double[]{36, 36, 30},
+                servoConfig(TurretConstants.kLeft, 0, 6), servoConfig(TurretConstants.kRight, 0, -6));
+        dual.run(1.5, 0, 0, 0);
+        double leftRad = dual.robot.hardware.getServoTurretRad(TurretConstants.kLeft.servoName);
+        double rightRad = dual.robot.hardware.getServoTurretRad(TurretConstants.kRight.servoName);
+        check("雙砲台，左邊轉到", Math.toDegrees(leftRad), "°", -10.9, -9.9);
+        check("雙砲台，右邊轉到", Math.toDegrees(rightRad), "°", 2.2, 3.2);
+        check("雙砲台，左邊偏離", dual.missInches(0, leftRad), "in", 0, 0.8);
+        check("雙砲台，右邊偏離", dual.missInches(1, rightRad), "in", 0, 0.8);
+
+        // 9-4 到位判斷：從另一端轉過來，回報「對準」的那一刻，真正的砲台也要到了
+        AimRig swing = new AimRig(new double[]{36, 36, 30}, servoConfig(TurretConstants.kMain, 0, 0));
+        swing.aiming = false;
+        swing.robot.physics.turretAngleRad = Math.toRadians(kServoLeftDeg);
+        swing.turrets[0].turnToRobotAngle(-30);
+        double startSec = swing.robot.physics.tSec;
+        while (swing.robot.physics.tSec < startSec + 3.0 && !swing.turrets[0].isAtTarget()) swing.run(0, 0, 0, 0);
+        check("150° → -30°，多久回報對準", swing.robot.physics.tSec - startSec, "s", 0.55, 0.75);
+        check("回報對準時，真正還差", Math.abs(Math.toDegrees(swing.robot.physics.turretAngleRad) + 30), "°", 0, 5);
+
+        // 9-5 目標在轉不到的地方：停在最近的一端，不能說對準了
+        swing.turrets[0].turnToRobotAngle(-80);
+        swing.run(1.5, 0, 0, 0);
+        check("目標 -80°（轉不到），停在", Math.toDegrees(swing.robot.physics.turretAngleRad), "°", -42.5, -41.5);
+        count("轉不到時不能回報對準", !swing.turrets[0].isAtTarget());
+
+        // 9-6 目標在兩端正中間附近抖動（-126° 離兩端一樣遠）：不能整座來回甩
+        double low = 999, high = -999;
+        for (int i = 0; i < 200; i++) {
+            swing.turrets[0].turnToRobotAngle(-126 + (i % 2 == 0 ? 3 : -3));
+            swing.run(0, 0, 0, 0);
+            if (i < 100) continue;
+            low = Math.min(low, Math.toDegrees(swing.robot.physics.turretAngleRad));
+            high = Math.max(high, Math.toDegrees(swing.robot.physics.turretAngleRad));
+        }
+        check("目標在死角抖動 ±3°，砲台來回甩", high - low, "°", 0, 1);
+
+        // 9-7 還沒量兩端：完全不能送指令
+        AimRig unmeasured = new AimRig(new double[]{36, 36, 30}, new TurretConfig("砲台", TurretConstants.kMain.servoName, 0, 0,
+                new ServoRange(0.87, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN), null));
+        unmeasured.run(1.0, 0, 0, 0);
+        count("兩端還沒量時不能動", Double.isNaN(unmeasured.robot.hardware.getServoTurretRad(TurretConstants.kMain.servoName)));
+
+        // 9-8 邊開邊瞄：伺服自己會慢一點，這裡只看有沒有跟著目標走
+        AimRig moving = new AimRig(new double[]{40, 20, 60}, servoConfig(TurretConstants.kMain, -1.5, 0));
+        moving.run(1.5, 0, 0, 0);
+        moving.worstMissInches = 0;
+        moving.run(1.5, 0.8, 0, 0);
+        check("邊開 0.8 m/s 邊瞄，最多偏離", moving.worstMissInches, "in", 0, 4);
+        AimRig spinning = new AimRig(new double[]{36, 36, 0}, servoConfig(TurretConstants.kMain, -1.5, 0));
+        spinning.run(1.5, 0, 0, 0);
+        spinning.worstMissInches = 0;
+        spinning.run(0.5, 0, 0, Math.toRadians(90));
+        check("原地轉 90 °/s 邊瞄，最多偏離", spinning.worstMissInches, "in", 0, 6);
+    }
+
+    /** 底盤 + AimTarget + 一到兩座 SERVO 型砲台，照 Swerve_TeleOp 的順序執行 */
+    private static final class AimRig {
+        final Rig robot = new Rig();
+        final AimTarget aim;
+        final TurretConfig[] configs;
+        final Turret[] turrets;
+        boolean aiming = true;           // false = 由檢查自己下角度
+        double worstMissInches;
+
+        AimRig(double[] placeInDeg, TurretConfig... configs) {
+            this.configs = configs;
+            robot.place(DistanceUnit.INCH.toMeters(placeInDeg[0]), DistanceUnit.INCH.toMeters(placeInDeg[1]), placeInDeg[2]);
+            TurretHost host = new TurretHost();
+            host.hardwareMap = robot.hardware;
+            aim = new AimTarget(robot.swerve, Alliance.BLUE);
+            aim.aimAtPoint(kAimX, kAimY);
+            host.RegisterBehavior(aim);
+            aim.Init();
+            turrets = new Turret[configs.length];
+            for (int i = 0; i < configs.length; i++) {
+                turrets[i] = new Turret(aim, configs[i], TurretConstants.Type.SERVO);
+                host.RegisterBehavior(turrets[i]);
+                turrets[i].Init();
+                turrets[i].Start();
+            }
+        }
+
+        /** 跑 sec 秒（至少一圈）；速度是場地座標，單位 m/s、rad/s */
+        void run(double sec, double vxMps, double vyMps, double omegaRadPerSec) {
+            double end = robot.physics.tSec + sec;
+            do {
+                robot.swerve.periodic();
+                robot.swerve.drive(vxMps, vyMps, omegaRadPerSec, true, Rig.kLoopSec);
+                aim.Loop();
+                for (Turret turret : turrets) {
+                    if (aiming) turret.autoAim();
+                    turret.Loop();
+                }
+                robot.advance();
+                worstMissInches = Math.max(worstMissInches, missInches(0, robot.physics.turretAngleRad));
+            } while (robot.physics.tSec < end);
+        }
+
+        /** 第 i 座砲台轉到 turretRad 時，瞄準線離目標幾 in；用物理的真實位置算，不經過 AimTarget。指反了 = 999 */
+        double missInches(int i, double turretRad) {
+            double heading = robot.physics.headingRad, cos = Math.cos(heading), sin = Math.sin(heading);
+            double dx = kAimX - DistanceUnit.METER.toInches(robot.physics.x) - (configs[i].offsetXInches * cos - configs[i].offsetYInches * sin);
+            double dy = kAimY - DistanceUnit.METER.toInches(robot.physics.y) - (configs[i].offsetXInches * sin + configs[i].offsetYInches * cos);
+            double aimX = Math.cos(heading + turretRad), aimY = Math.sin(heading + turretRad);
+            return dx * aimX + dy * aimY <= 0 ? 999 : Math.abs(dx * aimY - dy * aimX);
+        }
     }
 
     /** 從網頁貼回來的兩行有沒有貼錯：少貼一行、格數不同，比賽時查表會當掉或查錯 */
@@ -1603,7 +1754,7 @@ public final class PhysicsCheck {
         SimHardware hardware = new SimHardware(physics, 1);
         TurretHost host = new TurretHost();
         host.hardwareMap = hardware;
-        Turret turret = new Turret(null);
+        Turret turret = new Turret(null, TurretConstants.kMain, TurretConstants.Type.CR);
         host.RegisterBehavior(turret);
         physics.turretAngleRad = Math.toRadians(fromDeg);
         turret.Init();

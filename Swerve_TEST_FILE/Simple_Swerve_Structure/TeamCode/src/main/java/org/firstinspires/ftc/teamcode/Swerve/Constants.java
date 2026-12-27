@@ -351,7 +351,10 @@ public class Constants {
 
     public static final class TeleOpStartConstants {
 
-        // 6-1 起始位置（Pedro 座標，單位 in / deg；SwerveSubsystem 建構子換算一次）
+        // 6-1 起始位置（單位 in / deg，機器中心；SwerveSubsystem 建構子換算一次）
+        // * 座標以模擬器為準：原點在場地角落，x、y 都是 0 ~ 144，說明見 subsystem 的 AimConstants 4-1
+        // ! 砲台靠這個位置瞄準：(0, 0) = 車子中心壓在場地角落，一定瞄錯
+        // ! 自動的結束位置會交給手動，所以 Swerve_PoseAuto、Swerve_Autonomous 的起點也要填真正的位置
         // TODO: 自動階段停車點固定後，填入自動結束時的位置
         public static final double kStartXInches = 0.0;
         public static final double kStartYInches = 0.0;

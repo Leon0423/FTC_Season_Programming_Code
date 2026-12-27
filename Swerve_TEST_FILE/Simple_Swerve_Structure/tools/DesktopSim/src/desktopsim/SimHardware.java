@@ -13,6 +13,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.I2cDeviceSynchSimple;
 import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
@@ -27,6 +28,7 @@ import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.IntakeConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 
 import java.lang.reflect.InvocationHandler;
@@ -93,6 +95,11 @@ public final class SimHardware extends HardwareMap {
 
     public Runnable onPinpointRead = () -> { };   // 程式每次讀 Pinpoint 時呼叫（DriverHub 用）
 
+    // * 模擬的 SERVO 型砲台：position 從 0 到 1 順時針轉 385°，0.87 時朝正前方（10:11 齒輪、350° 伺服）
+    // * 故意不用 Constants 的數字：檢查時要像實車一樣，先「量」出三個點再交給程式
+    static final double kTurretServoFront = 0.87;
+    static final double kTurretServoRadPerPosition = Math.toRadians(-385.0);
+
     // 1-3 統計
     public int hubWrites = 0;                  // 馬達 + 伺服寫入次數
     public int voltageReads = 0;
@@ -100,6 +107,8 @@ public final class SimHardware extends HardwareMap {
     // 1-4 內部
     private final Random random;
     private final Map<String, Object> devices = new HashMap<>();
+    private final Map<String, Servo> servos = new HashMap<>();        // 分開放：砲台的 SERVO 型與 CR 型用同一個名稱
+    private final Map<String, Double> servoPositions = new HashMap<>();   // 程式寫下的 position
     private final double[] commandedDrive = new double[4];   // 程式寫下的功率（還沒生效）
     private final double[] commandedTurn = new double[4];
     private final boolean[] commandedBrake = {true, true, true, true};
@@ -159,13 +168,21 @@ public final class SimHardware extends HardwareMap {
             if (m.getName().equals("setPower")) physics.feeding = (Double) a[0] * Intake.Mode.SHOOT.feederPower > 0.0;
             return defaultValue(m);
         }));
-        if (TurretConstants.kType == TurretConstants.Type.CR) {
-            devices.put(TurretConstants.kServoName, proxy(CRServo.class, (o, m, a) -> {
-                if (m.getName().equals("setPower")) physics.turretPower = (Double) a[0] * TurretConstants.kDirection;
-                return defaultValue(m);
+        devices.put(TurretConstants.kMain.servoName, proxy(CRServo.class, (o, m, a) -> {
+            if (m.getName().equals("setPower")) physics.turretPower = (Double) a[0] * TurretConstants.kDirection;
+            return defaultValue(m);
+        }));
+        devices.put(TurretConstants.kEncoderName, new AnalogInput(proxy(AnalogInputController.class, (o, m, a) ->
+                m.getName().equals("getAnalogInputVoltage") ? turretVolts() : defaultValue(m)), 0));
+        for (TurretConfig turret : new TurretConfig[]{TurretConstants.kMain, TurretConstants.kLeft, TurretConstants.kRight}) {
+            servos.put(turret.servoName, proxy(Servo.class, (o, m, a) -> {
+                if (!m.getName().equals("setPosition")) return defaultValue(m);
+                servoPositions.put(turret.servoName, (Double) a[0]);
+                hubWrites++;
+                // * 物理只有一座砲台：雙砲台的左右兩座只記 position
+                if (turret == TurretConstants.kMain) physics.turretServoTargetRad = getServoTurretRad(turret.servoName);
+                return null;
             }));
-            devices.put(TurretConstants.kEncoderName, new AnalogInput(proxy(AnalogInputController.class, (o, m, a) ->
-                    m.getName().equals("getAnalogInputVoltage") ? turretVolts() : defaultValue(m)), 0));
         }
     }
 
@@ -264,13 +281,19 @@ public final class SimHardware extends HardwareMap {
         return commandedTurn[pod];
     }
 
+    /** SERVO 型砲台被命令到的真實角度 (rad)；程式還沒送過指令時是 NaN */
+    public double getServoTurretRad(String servoName) {
+        Double position = servoPositions.get(servoName);
+        return position == null ? Double.NaN : (position - kTurretServoFront) * kTurretServoRadPerPosition;
+    }
+
     // =====================================================================
     // 4. HardwareMap 介面
     // =====================================================================
 
     @Override
     public <T> T get(Class<? extends T> type, String name) {
-        Object device = devices.get(name);
+        Object device = type == Servo.class ? servos.get(name) : devices.get(name);
         if (device == null) throw new IllegalArgumentException("模擬器沒有這個硬體：" + name);
         return type.cast(device);
     }
@@ -278,7 +301,7 @@ public final class SimHardware extends HardwareMap {
     /** 跟真的一樣：找不到、或種類不對就回傳 null */
     @Override
     public <T> T tryGet(Class<? extends T> type, String name) {
-        Object device = devices.get(name);
+        Object device = type == Servo.class ? servos.get(name) : devices.get(name);
         return type.isInstance(device) ? type.cast(device) : null;
     }
 

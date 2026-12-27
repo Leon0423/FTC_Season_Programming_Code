@@ -118,10 +118,10 @@ final class MechanismTests {
             }
             flywheel = wheel;
             Turret turning = null;
-            // * SERVO 型是伺服自己定位，沒有 PID 可以調
-            if (TurretConstants.kType == TurretConstants.Type.CR
-                    && hardwareMap.tryGet(CRServo.class, TurretConstants.kServoName) != null) {
-                turning = new Turret(null);
+            // * SERVO 型是伺服自己定位，沒有 PID 可以調；練習模式的砲台固定是 CR 型，隨時都能練習
+            if ((simulated || TurretConstants.kType == TurretConstants.Type.CR)
+                    && hardwareMap.tryGet(CRServo.class, TurretConstants.kMain.servoName) != null) {
+                turning = new Turret(null, TurretConstants.kMain, TurretConstants.Type.CR);
                 host.RegisterBehavior(turning);
                 turning.Init();
             }
@@ -537,7 +537,7 @@ final class MechanismTests {
 
         TurretTest(SwerveTuner host, String kind, JSONObject params, boolean needsRange) {
             super(host, kind, host.rig.turret != null,
-                    TurretConstants.kType == TurretConstants.Type.CR ? "砲台的伺服或編碼器" : "可以調的砲台（SERVO 型沒有 PID）",
+                    TurretConstants.kType == TurretConstants.Type.CR ? "砲台的伺服或編碼器" : "可以調的砲台（SERVO 型沒有 PID，用 OpMode「Test_4_TurretServo」量）",
                     params, "tSec,targetDeg,angleDeg,power");
             if (needsRange && !rig.hasTurretRange()) throw new IllegalArgumentException("先做「量正中間與兩端」，才知道砲台可以轉到哪裡");
             minRad = Math.toRadians(rig.turretMinDeg);

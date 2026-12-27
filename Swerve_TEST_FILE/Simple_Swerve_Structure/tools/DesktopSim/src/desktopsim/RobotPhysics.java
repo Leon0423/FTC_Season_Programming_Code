@@ -84,6 +84,8 @@ public final class RobotPhysics {
     public double flywheelTicksPerRev = 28.0;
     public boolean feeding = false;                         // 送球輪正在把球推進飛輪
     public double turretPower;
+    public double turretServoTargetRad = Double.NaN;        // SERVO 型砲台：伺服要去的角度；NaN = 沒有用（CR 型）
+    public double turretServoRadPerSec = Math.toRadians(300.0);
 
     // 1-3 狀態
     public double tSec;
@@ -291,6 +293,10 @@ public final class RobotPhysics {
         turretRateRadPerSec = servoRate(turretRateRadPerSec, appliedTurretPower,
                 turretBreakaway, turretFullPower, turretMaxRadPerSec, turretTauSec, dt);
         turretAngleRad += turretRateRadPerSec * dt;
+        if (!Double.isNaN(turretServoTargetRad)) {
+            double maxStepRad = turretServoRadPerSec * dt;
+            turretAngleRad += Math.max(-maxStepRad, Math.min(maxStepRad, turretServoTargetRad - turretAngleRad));
+        }
         if (turretAngleRad < turretMinRad || turretAngleRad > turretMaxRad) {
             turretAngleRad = Math.max(turretMinRad, Math.min(turretMaxRad, turretAngleRad));
             turretRateRadPerSec = 0.0;

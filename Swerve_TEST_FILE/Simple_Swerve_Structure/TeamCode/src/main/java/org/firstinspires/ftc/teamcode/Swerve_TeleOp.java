@@ -17,6 +17,7 @@ import org.firstinspires.ftc.teamcode.subsystem.Flywheel;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
 /**
@@ -74,7 +75,7 @@ public class Swerve_TeleOp extends OpObject {
 
     // 1-3 機構
     private AimTarget aim;
-    private Turret turret;
+    private Turret[] turrets;                  // 單砲台 1 座、雙砲台 2 座，在 TurretConstants 5-2 切換
     private Flywheel flywheel;
     private Intake intake;
 
@@ -104,11 +105,12 @@ public class Swerve_TeleOp extends OpObject {
 
         // 2-2 機構：掛上之後每圈自動執行，找不到硬體只會警告、不會當掉
         aim = new AimTarget(swerve, alliance);
-        turret = new Turret(aim);
+        turrets = new Turret[TurretConstants.kTurrets.length];
+        for (int i = 0; i < turrets.length; i++) turrets[i] = new Turret(aim, TurretConstants.kTurrets[i]);
         flywheel = new Flywheel(aim);
         intake = new Intake();
         RegisterBehavior(aim);        // ! 要第一個掛，砲台和飛輪才會用到這一圈的瞄準結果
-        RegisterBehavior(turret);
+        for (Turret turret : turrets) RegisterBehavior(turret);
         RegisterBehavior(flywheel);
         RegisterBehavior(intake);
 
@@ -185,13 +187,13 @@ public class Swerve_TeleOp extends OpObject {
         } else {
             flywheel.spinAt(FlywheelConstants.kNoTargetRpm);    // 不知道距離 → 固定轉速
         }
-        turret.autoAim();                                       // 沒有目標或 Pinpoint 斷線時，砲台自己會停住
+        for (Turret turret : turrets) turret.autoAim();         // 沒有目標或 Pinpoint 斷線時，砲台自己會停住
 
         // ───────────── 3-2 RT 射球：什麼時候可以開始送球 ─────────────
         if (!rtPressed || ltPressed) {
             feeding = false;                                    // 放開 RT 或按下 LT → 下次重新檢查
             shootTimer.reset();
-        } else if (flywheel.isAtSpeed() && turret.isAtTarget()) {
+        } else if (flywheel.isAtSpeed() && turretsAtTarget()) {
             feeding = true;                                     // 飛輪到速、砲台對準 → 馬上送
         } else if (shootTimer.seconds() > kShootMaxWaitSec) {
             feeding = true;                                     // 等太久 → 照樣送
@@ -300,6 +302,14 @@ public class Swerve_TeleOp extends OpObject {
         }
 
         if (Debug.isLogCycle()) updateTelemetry();              // 10 Hz
+    }
+
+    /** true = 每一座砲台都對準了 */
+    private boolean turretsAtTarget() {
+        for (Turret turret : turrets) {
+            if (!turret.isAtTarget()) return false;
+        }
+        return true;
     }
 
     // =====================================================================

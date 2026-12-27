@@ -28,7 +28,7 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 │     │  │  └─ core/           平常不用打開：輪子與底盤的計算
 │     │  │     ├─ teleop/      手動的零件
 │     │  │     ├─ auto/        自寫自動的零件
-│     │  │     └─ tuning/      調參用的 OpMode「Swerve_Tuner」與 Test_1 ~ Test_3
+│     │  │     └─ tuning/      調參用的 OpMode「Swerve_Tuner」與 Test_1 ~ Test_4
 │     │  ├─ subsystem/         進球、飛輪、砲台、瞄準、Limelight（功能表見第 5 節）
 │     │  └─ arch/              OpMode 的底層，加新機構看這裡
 │     └─ assets/swerve_tuner/  調參網頁與教學（一個檔）
@@ -133,7 +133,13 @@ powershell -ExecutionPolicy Bypass -File tools\DesktopSim\run.ps1 check
 
 射球時會自動數每顆讓轉速掉多少、多久恢復。幾顆都可以，間隔不用一樣；兩顆隔得比恢復時間短，後一顆會射得比較近。
 
-砲台要先做「量正中間與兩端」，後面的測試才能開始：
+SERVO 型砲台（目前的設定）沒有 PID，網頁會跳過這一章，改用 OpMode「Test_4_TurretServo」：
+
+1. 十字鍵轉砲台，正前方按 Y、最左端按 X、最右端按 B；兩端要在碰到機構、扯到線之前就停。
+2. 按 A 三次，量從右端轉到左端要幾秒。
+3. 用量角器量兩端的角度（左正右負），跟畫面最下面那一行一起抄回 `TurretConstants` 5-2。
+
+CR 型砲台要先做「量正中間與兩端」，後面的測試才能開始：
 
 1. 用手把砲台拉到正前方，按「記正中間」。
 2. 轉到其中一端，按「記這一端」；再轉到另一端記一次。用手拉，或按 ±3°、±15° 的按鈕慢慢轉都可以，先量哪一端也都可以。
@@ -176,8 +182,8 @@ powershell -ExecutionPolicy Bypass -File tools\DesktopSim\run.ps1 check
 | --- | --- | --- | --- | --- |
 | `Intake` | 吸球、送球 | 模式有變才寫兩顆馬達的功率 | 馬達 `intake 1`、`intake 2` | 確認方向：吸球時兩顆都是正轉，射球時 `intake 2` 要反過來把球送進飛輪 |
 | `Flywheel` | 飛輪轉速 | 算目標轉速，交給馬達內建 PIDF；停止時斷電滑行 | 馬達 `shooter`（要接編碼器線） | 確認方向，用調參網頁的「飛輪」那一章調；目標座標沒填時用固定的 `kNoTargetRpm`，填了才依距離查表 |
-| `AimTarget` | 算目標距離與砲台角度 | 讀底盤位置與速度，算距離、角度、角度變化速度；位置不能相信時沒有結果 | 無 | 填 `kBlueTargetXInches`、`kBlueTargetYInches`；要第一個掛 |
-| `Turret` | 砲台轉向 | 讀編碼器 → 檢查卡住 → PD 加速度前饋，只在兩端極限之間轉 | 連續旋轉伺服 `turn`、類比 `turnEncoder` | 用調參網頁的「砲台」那一章量正中間、兩端，再調 PID；編碼器要跟砲台 1:1；兩端沒量之前會走最短方向、一直轉 |
+| `AimTarget` | 算目標距離與每座砲台的角度 | 讀底盤位置與速度，照各座砲台的 offset 算角度、角度變化速度；位置不能相信時沒有結果 | 無 | 填 `kBlueTargetXInches`、`kBlueTargetYInches` 與起點，座標跟模擬器一樣（原點在場地角落，0 ~ 144 in）；要第一個掛 |
+| `Turret` | 一座砲台轉向；雙砲台就 new 兩座 | SERVO：角度 → 三個量測點內插成 position；CR：讀編碼器 → 檢查卡住 → PD 加速度前饋。都只在兩端極限之間轉 | 伺服 `turn`；CR 型另外要類比 `turnEncoder` | 在 `TurretConstants` 用 `kType` 選 SERVO / CR、用 `kTurrets` 選單 / 雙砲台。SERVO 用「Test_4_TurretServo」量，沒量之前不會動；CR 用調參網頁的「砲台」那一章，編碼器要跟砲台 1:1，兩端沒量之前會走最短方向、一直轉 |
 | `Limelight` | 相機的左右、上下偏角 | 背景抓影像，要用時拿最新一筆 | Limelight 3A `limelight` | 確認紅藍 pipeline；目前沒有機構在用它 |
 
 全部接上會多 3 顆馬達，Control Hub 的 4 個馬達埠已經給底盤，所以需要 Expansion Hub。
