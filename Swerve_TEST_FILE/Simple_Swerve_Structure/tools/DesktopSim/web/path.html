@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動路徑</title>
+<link rel="icon" href="data:,">
+<!--
+  自動路徑：用滑鼠畫，產生整個 buildPath() 方法，貼進 Swerve_PoseAuto 取代原本的
+  * 路線、車頭、速度、時間都是伺服器用車上同一份 PathBuilder 算的，這裡只負責畫和改，不另外算一次
+  不連外網、不用任何函式庫
+
+  /path        自己一頁
+  /path?embed  放在調參網頁左邊清單的「自動路徑」裡（不顯示標題列，深淺色跟著那一頁）
+
+  JavaScript 分區：
+    1. 小工具             5. 畫圖
+    2. 路線資料           6. 滑鼠與鍵盤
+    3. 路線 → 程式碼      7. 右邊的面板
+    4. 程式碼 → 路線      8. 動畫
+                          9. 啟動
+-->
+<style>
+/* 顏色跟調參網頁（TeamCode/src/main/assets/swerve_tuner/index.html）同一套，那邊改了這裡也要改 */
+:root { --bg:#ffd12e; --bg-2:#ffb51c; --panel:#fffdf5; --raised:#fbf1cd; --line:rgba(64,46,0,.14); --strong-line:rgba(64,46,0,.34);
+  --ink:#1d1808; --ink-2:#51472a; --ink-3:#685a33; --accent:#ffc400; --button:#1d1808; --button-ink:#ffdb57; --bad:#b3201f; --bad-soft:#fde0da;
+  --shadow:0 1px 0 rgba(255,255,255,.8) inset,0 3px 0 rgba(96,64,0,.16);
+  --font:"Noto Sans TC","PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei",system-ui,sans-serif; color-scheme:light; }
+:root[data-theme=dark] { --bg:#1b160a; --bg-2:#100d06; --panel:#221d10; --raised:#30291a; --line:rgba(255,236,170,.12); --strong-line:rgba(255,236,170,.3);
+  --ink:#fbf5e3; --ink-2:#cfc4a3; --ink-3:#a89d78; --accent:#ffce1f; --button:#ffce1f; --button-ink:#1d1808; --bad:#ff9b8f; --bad-soft:#452019;
+  --shadow:0 1px 0 rgba(255,240,190,.05) inset,0 3px 0 rgba(0,0,0,.35); color-scheme:dark; }
+* { box-sizing:border-box; scrollbar-color:var(--strong-line) transparent; }
+[hidden] { display:none !important; }
+body { display:flex; flex-direction:column; height:100vh; margin:0; background:linear-gradient(160deg,var(--bg),var(--bg-2)) fixed; color:var(--ink);
+  font:15px/1.55 var(--font); font-variant-numeric:tabular-nums; }
+[data-embed] { background:none; } [data-embed] header { display:none; }
+h1, h2, p { margin:0; } h2 { font-size:16px; }
+button, select, input, textarea { font:inherit; color:inherit; }
+button { cursor:pointer; } button:disabled { opacity:.45; cursor:not-allowed; }
+:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+svg { flex:none; width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.row { display:flex; align-items:center; gap:8px; } .grow { flex:1; }
+.muted { color:var(--ink-2); font-size:13px; }
+header { display:flex; align-items:center; gap:16px; flex:none; height:60px; padding:0 24px 6px; color:#fbf5e3;
+  background:repeating-linear-gradient(-45deg,#ffc400 0 14px,#1d1808 14px 28px) bottom/39.6px 6px repeat-x,#1d1808; }
+header h1 { font-size:18px; } header a { color:#ffdb57; }
+
+/* 左邊場地、右邊面板：場地自動縮放到剛好放得下，面板自己捲 */
+/* --stage = 場地那一塊的寬度：照視窗高度算，剛好包住正方形的場地；剩下的寬度都給面板 */
+main { --stage:calc(100vh - 270px); display:grid; grid-template-columns:minmax(0,var(--stage)) minmax(330px,1fr); gap:16px; flex:1; min-height:0; padding:16px 24px 24px; }
+[data-embed] main { --stage:calc(100vh - 174px); padding:0 0 4px; } [data-embed] aside { padding-bottom:76px; }   /* 右下角留給「問 AI」 */
+.card { min-width:0; padding:16px; border:1px solid var(--line); border-radius:22px; background:var(--panel); box-shadow:var(--shadow); }
+.stage { display:flex; flex-direction:column; gap:10px; min-height:0; padding:12px; }
+aside { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; align-content:start; align-items:start; min-height:0; overflow-y:auto; scrollbar-width:thin; border-radius:22px; }
+.col { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+
+/* 工具列 */
+.tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.shapes { display:flex; flex-wrap:wrap; gap:4px; padding:4px; border-radius:16px; background:var(--raised); }
+.tool { display:inline-flex; align-items:center; gap:5px; min-height:38px; padding:4px 8px 4px 5px; border:0; border-radius:12px; background:none; font-weight:600; white-space:nowrap; transition:background .15s; }
+.tool:hover { background:var(--line); }
+.tool[aria-pressed=true] { background:var(--accent); color:#1d1808; font-weight:700; }
+.icon { display:grid; place-items:center; width:42px; height:42px; padding:0; border:1.5px solid var(--strong-line); border-radius:50%; background:none; }
+.icon:not(:disabled):hover { background:var(--raised); }
+
+/* 場地 */
+.fit { position:relative; container-type:size; display:grid; place-items:center; flex:1; min-height:0; }
+#field { display:block; width:min(100cqw,100cqh); aspect-ratio:1; touch-action:none; cursor:crosshair; }
+#hint { position:absolute; padding:14px 22px; border-radius:99px; background:#1d1808e8; color:#fbf5e3; font-size:17px; font-weight:700; pointer-events:none; }
+.legend { display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; padding:0 4px; } #mouse { min-width:110px; text-align:right; }
+#speedKey { width:80px; height:8px; border-radius:4px; background:linear-gradient(90deg,#5aa6f5,#ff8a4c); }
+
+/* 動畫的播放列 */
+.film { display:flex; align-items:center; gap:12px; } .film .go { width:auto; min-width:116px; min-height:42px; padding:4px 18px 4px 12px; font-size:15px; }
+.film input[type=range] { flex:1; min-width:0; background:linear-gradient(var(--strong-line),var(--strong-line)) center/100% 5px no-repeat; } .film input:disabled { opacity:.45; cursor:not-allowed; }
+#filmText { min-width:150px; text-align:right; }
+
+/* 時間與兩個主要按鈕 */
+.summary { display:grid; gap:12px; }
+#total { font-size:15px; color:var(--ink-2); } #total b { margin-right:6px; font-size:34px; line-height:1.1; color:var(--ink); }
+#error { padding:10px 14px; border-radius:14px; background:var(--bad-soft); color:var(--bad); font-size:14px; font-weight:700; white-space:pre-line; } #error:empty { display:none; }
+.go { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:48px; padding:8px 14px; border:0; border-radius:99px; background:var(--button); color:var(--button-ink); font-size:16px; font-weight:800; transition:transform .15s; }
+.go:not(:disabled):hover { transform:translateY(-2px); }
+.ghost { min-height:44px; border:1.5px solid var(--strong-line); background:none; color:inherit; font-weight:700; }
+.small { min-height:36px; padding:2px 14px; border:1.5px solid var(--strong-line); border-radius:99px; background:none; font-size:14px; font-weight:600; } .small:not(:disabled):hover, .ghost:not(:disabled):hover { background:var(--raised); }
+
+/* 每一段：用一條線串起來 */
+#list { display:grid; margin-top:8px; }
+.leg { position:relative; display:flex; align-items:center; }
+.leg:not(:last-child)::before { content:""; position:absolute; left:20px; top:50%; height:100%; width:4px; background:repeating-linear-gradient(var(--accent) 0 8px,transparent 8px 14px); }
+.pick { position:relative; display:flex; flex:1; align-items:center; gap:12px; min-width:0; min-height:52px; padding:6px 8px; border:0; border-radius:14px; background:none; text-align:left; }
+.pick:hover { background:var(--raised); } .pick[aria-pressed=true] { background:var(--accent); color:#1d1808; }
+.pick .no { display:grid; place-items:center; flex:none; width:28px; height:28px; border:3px solid #1d1808; border-radius:50%; background:#fff; color:#1d1808; font-size:13px; font-weight:800; line-height:1; }
+.pick b, .pick small { display:block; line-height:1.35; } .pick small { font-size:13px; color:var(--ink-2); } .pick[aria-pressed=true] small { color:#4a3a08; }
+.drop { width:36px; height:36px; border:0; border-radius:50%; background:none; color:var(--ink-3); } .drop:hover { background:var(--bad-soft); color:var(--bad); }
+
+/* 選到的那一段 */
+#form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:10px; }
+.f { display:grid; gap:3px; align-content:start; } .f > span { font-size:13px; color:var(--ink-2); } .wide { grid-column:1/-1; }
+.f :is(input[type=number],input[type=text],select,textarea) { width:100%; min-height:42px; padding:6px 12px; border:1.5px solid var(--strong-line); border-radius:12px; background:var(--raised); }
+.speed { display:flex; align-items:center; gap:10px; } .speed input { flex:1; min-width:0; } .speed b { min-width:52px; text-align:right; font-size:19px; }
+input[type=range] { appearance:none; height:30px; margin:0; background:linear-gradient(90deg,#5aa6f5,#ff8a4c) center/100% 7px no-repeat; cursor:pointer; }
+input[type=range]::-webkit-slider-thumb { appearance:none; width:24px; height:24px; border:3px solid #1d1808; border-radius:50%; background:#ffce1f; }
+input[type=range]::-moz-range-thumb { width:18px; height:18px; border:3px solid #1d1808; border-radius:50%; background:#ffce1f; }
+.f option { background:var(--panel); }
+.check { display:flex; align-items:center; justify-content:space-between; min-height:42px; } .check > span { font-size:15px; color:inherit; }
+.check input { position:relative; appearance:none; flex:none; width:48px; height:28px; margin:0; border:2px solid var(--strong-line); border-radius:99px; background:var(--raised); cursor:pointer; }
+.check input::after { content:""; position:absolute; left:3px; top:3px; width:18px; height:18px; border-radius:50%; background:var(--ink-3); transition:transform .15s; }
+.check input:checked { background:var(--accent); border-color:var(--accent); } .check input:checked::after { background:#1d1808; transform:translateX(20px); }
+
+/* 程式碼 */
+#code { display:block; width:100%; margin:10px 0 8px; padding:12px 14px; border:0; border-radius:14px; background:#100d06; color:#fbf0cf; font:12.5px/1.6 ui-monospace,"Cascadia Mono",Consolas,monospace; white-space:pre; resize:vertical; }
+
+@media (max-width:860px) {   /* 窄視窗：上下排，整頁一起捲 */
+  body { height:auto; } main { grid-template-columns:minmax(0,1fr); } aside { overflow:visible; }
+  .fit { container-type:inline-size; } #field { width:100cqw; }
+}
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<header><h1>自動路徑</h1><span class="grow"></span><a href="/">回模擬器</a></header>
+<main>
+  <section class="card stage" aria-label="場地">
+    <div class="tools"><div class="shapes" id="shapes" role="group" aria-label="點場地時加哪一種"></div>
+      <button class="tool" id="addTurn"></button><span class="grow"></span>
+      <button class="icon" id="undo" title="復原（Ctrl + Z）" aria-label="復原"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      <button class="icon" id="clear" title="全部清掉" aria-label="全部清掉"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>
+    <div class="fit"><canvas id="field"></canvas><div id="hint">點一下場地，加第一段路線</div></div>
+    <div class="film"><button class="go" id="play"></button><input type="range" id="seek" min="0" max="0" step="any" value="0" aria-label="動畫時間"><span class="muted" id="filmText"></span></div>
+    <div class="legend muted"><span><b>拖線</b>拉彎</span><span><b>拖圓點</b>移動</span><span><b>拖箭頭</b>轉車頭</span><span><b>點空白處</b>加一段</span><span><b>Delete</b> 刪掉</span></div>
+    <div class="legend muted"><span class="row">慢<span id="speedKey"></span><span id="speedText"></span></span><span class="grow"></span><span id="mouse"></span></div>
+  </section>
+  <aside>
+    <div class="col"><section class="card summary"><div id="total"></div><p id="error" role="alert"></p>
+      <button class="go" id="copy"></button><button class="go ghost" id="run"></button></section>
+    <section class="card"><h2>路線</h2><div id="list"></div></section></div>
+    <div class="col"><section class="card"><h2 id="formTitle"></h2><div id="form"></div></section>
+    <section class="card"><h2>程式碼</h2>
+      <textarea id="code" rows="9" spellcheck="false" aria-label="程式碼"></textarea>
+      <p class="muted">「複製 Java」後貼進 Swerve_PoseAuto，取代整個 buildPath() 方法（起點也在裡面）。要改舊的路線：把整個 Swerve_PoseAuto 檔案貼進上面這格。動作會原樣保留，段與段之間的註解不會。</p></section></div>
+  </aside>
+</main>
+
+<script>
+'use strict';
+// =====================================================================
+// 1. 小工具
+// =====================================================================
+const $ = id => document.getElementById(id);
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const rad = deg => deg * Math.PI / 180;
+const snap = v => clamp(Math.round(v * 2) / 2, 0, 144);   // 單位 in
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+/** 一筆畫的小圖示；d = SVG 路徑，24 × 24 */
+function icon(d) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
+function store(key, value) {   // 瀏覽器不給存就算了，不影響使用
+  try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch (e) { return null; }
+}
+
+// =====================================================================
+// 2. 路線資料（單位 in / deg，跟 PathBuilder 一樣）
+// =====================================================================
+const kShapes = {line: '直線', curve: '曲線', spline: '平滑曲線', arc: '圓弧', turn: '原地轉'};
+const kIcons = {line: 'M5 19L19 5', curve: 'M4 19C4 8 20 16 20 5', spline: 'M3 15c3-9 6-9 9-3s6 6 9-3', arc: 'M4 18a8.5 8.5 0 0 1 16 0', turn: 'M19 12a7 7 0 1 1-2.2-5.1M19 3v4.5h-4.5',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', run: 'M8 5l11 7-11 7z', pause: 'M8 5v14M16 5v14', done: 'M5 13l4 4L19 7'};
+const kHeads = {keep: '維持上一段的角度', heading: '走到終點時轉到', headingAt: '途中指定位置轉到', tangent: '車頭朝前進方向',
+  tangentReversed: '車尾朝前進方向', facePoint: '一直看著某一點'};
+const emptyModel = () => ({start: {x: 24, y: 16, deg: 0}, pieces: []});
+/** 一段；mids = 控制點或經過的點，at = [[走了幾成, 角度], …]，then = 寫在 .then( ) 裡的 Java */
+const makePiece = props => ({shape: 'line', x: 0, y: 0, mids: [], head: 'keep', deg: 0, at: [[0.2, 0], [0.6, 90]], face: [72, 72],
+  speed: null, pass: false, passSpeed: null, then: '', ...props});
+
+let model = emptyModel();
+let selected = -1;          // 第幾段；-1 = 起點
+let hover = null;           // 滑鼠正指著哪一段的線；null = 沒有
+let shape = 'line';         // 點場地時加哪一種
+let past = [];              // 復原用
+let preview = null;         // 伺服器算好的路線；null = 還沒算好或寫錯了
+let shapes = [];            // 每一段各自的點 [[x, y], …]，判斷滑鼠按到哪一段；算不出來時是空的
+let heads = [];             // 每一段走完時車頭朝哪 (deg)；從寫錯的那一段開始沒有
+let info = {robotIn: 15, achievableMps: 2, defaultMps: 1.4};
+
+/** 第 i 段的終點；原地轉 = 上一段的終點 */
+function endOf(i) {
+  while (i >= 0 && model.pieces[i].shape === 'turn') i--;
+  return i < 0 ? [model.start.x, model.start.y] : [model.pieces[i].x, model.pieces[i].y];
+}
+/** 換形狀時，中間點不夠就放一個在旁邊（超出場地就放另一邊） */
+function fitMids(piece, [x0, y0]) {
+  if (piece.shape === 'line' || piece.shape === 'turn') piece.mids = [];
+  else if (!piece.mids.length) {
+    const beside = side => [(x0 + piece.x) / 2 - side * (piece.y - y0) / 4, (y0 + piece.y) / 2 + side * (piece.x - x0) / 4];
+    const inside = beside(1).every(v => v >= 0 && v <= 144);
+    piece.mids = [beside(inside ? 1 : -1).map(snap)];
+  }
+  if (piece.shape === 'arc') piece.mids.length = 1;
+}
+function remember() {
+  past.push(JSON.stringify([model, selected]));
+  if (past.length > 100) past.shift();
+}
+function edit(change) { remember(); change(); refresh(); }
+function undo() {
+  if (!past.length) return;
+  [model, selected] = JSON.parse(past.pop());
+  refresh();
+}
+function addPiece(props) {
+  edit(() => {
+    const from = endOf(selected), piece = makePiece(props);
+    fitMids(piece, from);
+    model.pieces.splice(++selected, 0, piece);
+  });
+}
+function removePiece(i) {
+  if (i >= 0) edit(() => { model.pieces.splice(i, 1); if (selected >= i) selected--; });
+}
+
+/** 重算、重畫；每次改完都呼叫 */
+let asked = 0;
+async function refresh() {
+  const mine = ++asked;
+  clearFilm();   // 路線改了，舊的動畫就不對了
+  store('drawnRoute', JSON.stringify(model));
+  $('code').value = toCode(model);
+  showPanels();
+  draw();
+  let error = '', found = [], foundHeads = [];
+  try {
+    // ! 產生的程式碼要能原樣讀回來：動作的括號沒關好時，在這裡就會發現
+    if (toCode(parse(toCode(model)).model) !== toCode(model)) throw new Error('動作的寫法有問題，請檢查括號');
+    if (model.pieces.length) {
+      const reply = await fetch('/api/preview', {method: 'POST', body: toWire(model)}).then(r => r.json());
+      if (mine !== asked) return;   // 已經又改了，這個結果過期
+      found = reply.shapes || [];   // 車頭或速度寫錯時還是有形狀，才能繼續拖著改
+      foundHeads = reply.heads || [];
+      if (!reply.ok) throw new Error(reply.error);
+      preview = reply.segments;
+    } else preview = [];
+  } catch (e) {
+    if (mine !== asked) return;
+    preview = null;
+    error = e instanceof TypeError ? '連不到模擬器：它的視窗是不是關掉了？' : e.message;
+  }
+  shapes = found; heads = foundHeads;
+  showList();
+  if (preview && preview.some(s => s.points.some(isOutside))) error = '▲ 車身會超出場地（紅色的地方）';
+  $('error').textContent = routeError = error;
+  $('run').disabled = $('play').disabled = !preview || !preview.length;
+  const waits = model.pieces.reduce((sum, p) => sum + waitSec(p.then), 0);
+  const seconds = preview && preview.length ? (preview.reduce((sum, s) => sum + s.sec, 0) + waits).toFixed(1) : '–';
+  $('total').replaceChildren(...model.pieces.length ? [el('b', {textContent: seconds}), `秒，${model.pieces.length} 段（不含停穩）`] : ['還沒有路線']);
+  draw();
+}
+
+// =====================================================================
+// 3. 路線 → 程式碼、送給伺服器的文字
+// =====================================================================
+/** 每一段要呼叫哪些方法：[名稱, 數字…]；程式碼跟預覽都從這裡產生，不會不一致 */
+function calls(p) {
+  const list = [p.shape === 'turn' ? ['turn', p.deg] : [p.shape, ...p.mids.flat(), p.x, p.y]];
+  if (p.shape !== 'turn') {
+    const values = {heading: [p.deg], headingAt: p.at.flat(), facePoint: p.face}[p.head] || [];
+    if (p.head !== 'keep') list.push([p.head, ...values]);
+    if (p.speed != null) list.push(['speed', p.speed]);
+  }
+  if (p.pass) list.push(p.passSpeed != null ? ['passThrough', p.passSpeed] : ['passThrough']);
+  return list;
+}
+// 速度：畫面用 %（100% = 全功率能跑多快），程式碼用 m/s；自動最多只用 85%（SampledPath 的 kWheelSpeedBudgetMps），再高也不會更快
+const kMinPercent = 5, kMaxPercent = 85;
+const toPercent = mps => Math.round(mps / info.achievableMps * 100);
+const toMps = percent => Math.round(percent * info.achievableMps) / 100;   // 小數 2 位
+const waitSec = then => +(/^[^"]*"(?:\\.|[^"\\])*"\s*,\s*([\d.]+)/.exec(then) || [0, 0])[1];
+function toWire({start, pieces}) {
+  const lines = [['start', start.x, start.y, start.deg]];
+  for (const p of pieces) lines.push(...calls(p), ...(p.then ? [['then', waitSec(p.then)]] : []));
+  return lines.map(words => words.join(' ')).join('\n');
+}
+function toCode({start, pieces}) {
+  const pairs = v => '{' + Array.from({length: v.length / 2}, (_, i) => `{${v[2 * i]}, ${v[2 * i + 1]}}`).join(', ') + '}';
+  const write = ([name, ...v]) => {
+    if (name === 'headingAt') return `.headingAt(new double[][]${pairs(v)})`;
+    if (name === 'curve' || name === 'spline') return `.${name}(new double[][]${pairs(v.slice(0, -2))}, ${v.slice(-2).join(', ')})`;
+    return `.${name}(${v.join(', ')})`;
+  };
+  const indent = '\n                ';
+  return `    private static PathBuilder buildPath(AutoGains gains) {
+        return new PathBuilder(${start.x}, ${start.y}, ${start.deg}, gains)`
+    + pieces.map(p => indent + calls(p).map(write).join('') + (p.then ? `${indent}.then(${p.then})` : '')).join('') + ';\n    }';
+}
+
+// =====================================================================
+// 4. 程式碼 → 路線
+// =====================================================================
+/** 讀第一個 new PathBuilder(…)；看不懂的寫法一定報錯，不會偷偷漏掉 */
+function parse(text) {
+  // 4-1 註解和字串換成一樣長的空白：找括號時不會被裡面的字騙到，位置也不變
+  const mask = text.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"/g, s => ' '.repeat(s.length));
+  const constants = new Map([...mask.matchAll(/(\w+)\s*=\s*(-?[\d.]+)\s*;/g)].map(m => [m[1], +m[2]]));
+  const number = word => {
+    const value = constants.has(word) ? constants.get(word) : word ? Number(word) : NaN;
+    if (!Number.isFinite(value)) throw new Error(`看不懂「${word}」：請改成數字，或把整個檔案貼上來（才找得到常數）`);
+    return value;
+  };
+  const numbers = part => {
+    const words = part.replace(/new\s+double\s*(\[\s*\]\s*)+/g, '').replace(/[{}]/g, ' ').trim();
+    return words ? words.split(',').map(w => number(w.trim())) : [];
+  };
+  const pairs = v => Array.from({length: v.length / 2}, (_, i) => [v[2 * i], v[2 * i + 1]]);
+
+  // 4-2 從 at 的「(」讀到成對的「)」
+  const count = mask.split('new PathBuilder(').length - 1;
+  if (!count) throw new Error('找不到 new PathBuilder(…)');
+  let at = mask.indexOf('new PathBuilder(') + 'new PathBuilder'.length;
+  const inside = () => {
+    const from = at + 1;
+    let depth = 0;
+    do {
+      if (at >= mask.length) throw new Error('括號沒有關好');
+      if ('({['.includes(mask[at])) depth++;
+      if (')}]'.includes(mask[at])) depth--;
+      at++;
+    } while (depth > 0);
+    return [from, at - 1];
+  };
+  const [x, y, deg] = mask.slice(...inside()).split(',').slice(0, 3).map(w => number(w.trim()));
+  const pieces = [];
+
+  // 4-3 一個一個讀 .方法(…)
+  for (let next; (next = /^\s*\.\s*(\w+)\s*(?=\()/.exec(mask.slice(at)));) {
+    const name = next[1];
+    at += next[0].length;
+    const range = inside(), part = mask.slice(...range), p = pieces[pieces.length - 1];
+    if (name === 'build') break;
+    if (name in kShapes) {
+      const split = part.lastIndexOf('}') + 1;   // curve、spline：大括號裡是中間點，後面才是終點
+      const mids = name === 'arc' ? [numbers(part).slice(0, 2)] : pairs(numbers(part.slice(0, split)));
+      const rest = name === 'arc' ? numbers(part).slice(2) : numbers(part.slice(split).replace(/^\s*,/, ''));
+      if (name === 'turn') pieces.push(makePiece({shape: 'turn', deg: rest[0]}));
+      else pieces.push(makePiece({shape: name, x: rest[0], y: rest[1], mids,
+        ...(rest.length > 2 ? {head: 'heading', deg: rest[2]} : {}), speed: rest[3] ?? null}));
+      continue;
+    }
+    if (!p) throw new Error(`.${name}() 前面要先有形狀（line、curve…）`);
+    if (p.shape === 'turn' && name in kHeads) throw new Error(`原地轉後面不能接 .${name}()，角度直接寫在 turn(…) 裡`);
+    if (name === 'then') {
+      if (p.then) throw new Error('一段只能有一個 .then()');
+      p.then = text.slice(...range).trim();
+    } else if (name === 'passThrough') { p.pass = true; p.passSpeed = numbers(part)[0] ?? null;
+    } else if (name === 'speed') { p.speed = numbers(part)[0];
+    } else if (name in kHeads) {
+      p.head = name;
+      if (name === 'heading') p.deg = numbers(part)[0];
+      if (name === 'headingAt') p.at = pairs(numbers(part));
+      if (name === 'facePoint') p.face = numbers(part);
+    } else throw new Error(`看不懂 .${name}()`);
+  }
+  return {model: {start: {x, y, deg}, pieces}, count};
+}
+function load(text) {
+  try {
+    const found = parse(text);
+    edit(() => { model = found.model; selected = model.pieces.length - 1; });
+    $('formTitle').scrollIntoView({block: 'nearest'});
+    if (found.count > 1) alert(`貼上的程式碼有 ${found.count} 條路線，載入的是第一條。`);
+  } catch (e) {
+    $('code').value = toCode(model);
+    $('error').textContent = '沒有載入，路線沒變：' + e.message;
+  }
+}
+
+// =====================================================================
+// 5. 畫圖
+// =====================================================================
+const canvas = $('field'), kLeft = 26, kTop = 8;
+const fieldImage = new Image();
+fieldImage.onload = () => draw();
+fieldImage.src = '/field.png';
+const scale = () => (canvas.clientWidth - kLeft - 8) / 144;                       // 單位 px / in
+const toPx = ([x, y]) => [kLeft + x * scale(), kTop + (144 - y) * scale()];
+const toField = event => {
+  const box = canvas.getBoundingClientRect();
+  return [(event.clientX - box.left - kLeft) / scale(), 144 - (event.clientY - box.top - kTop) / scale()];
+};
+/** 車身四個角 (in) */
+function corners([x, y, deg]) {
+  const half = info.robotIn / 2, c = Math.cos(rad(deg)) * half, s = Math.sin(rad(deg)) * half;
+  return [[x + c - s, y + s + c], [x - c - s, y - s + c], [x - c + s, y - s - c], [x + c + s, y + s - c]];
+}
+const isOutside = point => corners(point).some(corner => corner.some(v => v < -0.1 || v > 144.1));
+
+/** 可以拖的東西；選到的那一段放最前面，疊在一起時先拖到它 */
+function handles() {
+  // 中間點只有選到的那一段才出現，畫面才不會太亂；別段直接拖線就好
+  const groups = [-1, ...model.pieces.keys()].map(i => {
+    const p = i < 0 ? model.start : model.pieces[i], list = [], end = endOf(i);
+    const point = (at, move, small) => list.push({i, at, move, small});
+    // 沒寫車頭的段也有箭頭：指著現在的角度，拖了就變成「走到終點時轉到」
+    const keeps = i >= 0 && p.shape !== 'turn' && p.head === 'keep', deg = keeps ? heads[i] : p.deg;
+    if (i === selected && deg !== undefined && (i < 0 || p.shape === 'turn' || p.head === 'heading' || keeps)) {
+      const reach = Math.max(16, 58 / scale());   // 單位 in：場地縮小時也不會跟圓點疊在一起
+      const at = [end[0] + reach * Math.cos(rad(deg)), end[1] + reach * Math.sin(rad(deg))];
+      list.push({i, at, from: end, move: (x, y) => { if (keeps) p.head = 'heading'; p.deg = Math.round(Math.atan2(y - end[1], x - end[0]) * 36 / Math.PI) * 5; }});
+    }
+    if (p.shape !== 'turn') point(end, (x, y) => { p.x = snap(x); p.y = snap(y); });
+    if (i >= 0 && i === selected) {
+      p.mids.forEach((mid, j) => point(mid, (x, y) => { p.mids[j] = [snap(x), snap(y)]; }, true));
+      if (p.head === 'facePoint') point(p.face, (x, y) => { p.face = [snap(x), snap(y)]; }, true);
+    }
+    return list;
+  });
+  const [mine] = groups.splice(selected + 1, 1);
+  return [...mine, ...groups.reverse().flat()];
+}
+
+const degText = deg => `${Math.round(deg) + 0}°`;   // + 0：不要出現 -0
+
+function draw() {
+  // 5-1 準備畫布
+  const w = canvas.clientWidth, ratio = devicePixelRatio || 1, g = canvas.getContext('2d'), size = 144 * scale();
+  if (!w) return;
+  canvas.width = canvas.height = Math.round(w * ratio);
+  g.scale(ratio, ratio);
+  g.lineJoin = g.lineCap = 'round';
+  const line = (points, stroke, width, dash = []) => {
+    g.beginPath(); points.forEach(p => g.lineTo(...toPx(p)));
+    g.strokeStyle = stroke; g.lineWidth = width; g.setLineDash(dash); g.stroke(); g.setLineDash([]);
+  };
+  // 5-2 場地圖；轉的角度與缺邊跟 index.html 的 drawField() 一樣，換一季時兩邊一起改
+  g.save();
+  g.beginPath(); g.roundRect(kLeft, kTop, size, size, 14); g.clip();
+  g.fillStyle = '#2a2a2a'; g.fillRect(kLeft, kTop, size, size);
+  if (fieldImage.naturalWidth) {
+    const k = size / 1518, corner = -size / 2 + 15 * k;
+    g.save();
+    g.translate(kLeft + size / 2, kTop + size / 2); g.rotate(rad(90)); g.globalAlpha = 0.75;
+    g.drawImage(fieldImage, corner, corner, fieldImage.naturalWidth * k, fieldImage.naturalHeight * k);
+    g.restore();
+  }
+  // 5-3 車子會掃過的地方；超出場地的車身另外畫成紅色
+  const trace = box => { box.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...toPx(p))); g.closePath(); };
+  const robot = (point, stroke, fill) => {
+    const box = corners(point);
+    g.beginPath(); trace(box);
+    g.fillStyle = fill; g.fill(); g.strokeStyle = stroke; g.lineWidth = 2; g.stroke();
+    line([box[0], box[3]], '#ffce1f', 5);   // 黃色的那一邊 = 車頭
+  };
+  g.beginPath();
+  for (const {points} of preview || []) for (const point of points) trace(corners(point));
+  g.fillStyle = '#ffce1f1f'; g.fill();
+  for (const {points} of preview || []) for (const point of points) if (isOutside(point)) robot(point, '#ff5a5a', '#ff5a5a30');
+  // 5-4 路線：顏色 = 速度；寫錯時用虛線畫形狀，連形狀都算不出來就連各點
+  if (hover !== null && shapes[hover]) line(shapes[hover], '#ffffff55', 16);
+  if (shapes[selected]) line(shapes[selected], '#ffce1f66', 16);
+  if (preview) {
+    const mix = t => `rgb(${[[90, 255], [166, 138], [245, 76]].map(([a, b]) => Math.round(a + (b - a) * t))})`;
+    for (const {points} of preview) line(points.map(p => [p[0], p[1]]), '#000c', 8);
+    for (const {points} of preview) points.slice(1).forEach((p, i) =>
+      line([points[i].slice(0, 2), p.slice(0, 2)], mix(clamp(p[3] / info.achievableMps * 100 / kMaxPercent, 0, 1)), 4.5));
+  } else for (const points of shapes.length ? shapes : [[-1, ...model.pieces.keys()].map(endOf)]) line(points, '#ff8a4c', 3, [7, 7]);
+  // 5-5 起點與每段終點的車身
+  robot([model.start.x, model.start.y, model.start.deg], '#fffdf5', '#fffdf526');
+  for (const {points} of preview || []) robot(points[points.length - 1], '#fffdf5', '#fffdf526');
+  // 5-5-1 動畫：走過的地方（白線）與車子現在的位置
+  if (film) {
+    const now = filmAt(filmSec);
+    line([...film.points.slice(0, Math.floor(filmSec / film.stepSec) + 1), now].map(p => p.slice(0, 2)), '#fffdf5', 2.5);
+    robot(now, '#ffce1f', '#1d1808e0');
+  }
+  // 5-6 拖曳點
+  const p = model.pieces[selected];
+  if (p && p.mids.length) line([endOf(selected - 1), ...p.mids, endOf(selected)], '#ffffff90', 1, [3, 4]);
+  const font = getComputedStyle(document.body).fontFamily;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const h of handles().reverse()) {
+    const [px, py] = toPx(h.at), mine = h.i === selected;
+    if (h.from) line([h.from, h.at], '#ffce1f', 3, [2, 6]);
+    g.save();
+    g.translate(px, py);
+    g.beginPath();
+    if (h.from) {   // 車頭：箭頭指向的方向
+      g.rotate(-Math.atan2(h.at[1] - h.from[1], h.at[0] - h.from[0]));
+      g.beginPath(); g.moveTo(11, 0); g.lineTo(-7, -9); g.lineTo(-3, 0); g.lineTo(-7, 9); g.closePath();
+    } else if (h.small) { g.rotate(Math.PI / 4); g.rect(-6, -6, 12, 12);
+    } else g.arc(0, 0, mine ? 13 : 11, 0, 7);
+    g.fillStyle = h.from || mine && !h.small ? '#ffce1f' : '#fffdf5';
+    g.fill(); g.strokeStyle = '#1d1808'; g.lineWidth = 3; g.stroke();
+    g.restore();
+    if (!h.from && !h.small) { g.fillStyle = '#1d1808'; g.font = `800 ${mine ? 14 : 12}px ${font}`; g.fillText(h.i < 0 ? '起' : h.i + 1, px, py + 0.5); }
+  }
+  // 5-7 車頭角度：寫在車尾那一側，不會蓋到箭頭
+  g.font = `800 13px ${font}`;
+  [-1, ...model.pieces.keys()].forEach(i => {
+    const deg = i < 0 ? model.start.deg : heads[i];
+    if (deg === undefined) return;
+    const text = degText(deg), half = g.measureText(text).width / 2 + 7, away = info.robotIn / 2 * scale() + 20, [cx, cy] = toPx(endOf(i));
+    const x = clamp(cx - Math.cos(rad(deg)) * (away + half - 11), kLeft + half + 2, kLeft + size - half - 2), y = clamp(cy + Math.sin(rad(deg)) * away, kTop + 13, kTop + size - 13);
+    g.beginPath(); g.roundRect(x - half, y - 11, 2 * half, 22, 11);
+    g.fillStyle = i === selected ? '#ffce1f' : '#1d1808'; g.fill(); g.strokeStyle = '#ffce1f'; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = i === selected ? '#1d1808' : '#ffdb57'; g.fillText(text, x, y + 0.5);
+  });
+  g.restore();
+  // 5-8 座標軸
+  g.fillStyle = getComputedStyle(document.body).color; g.font = `12px ${font}`;
+  for (let v = 24; v <= 120; v += 24) {
+    g.textAlign = 'center'; g.fillText(v, toPx([v, 0])[0], kTop + size + 10);
+    g.textAlign = 'right'; g.fillText(v, kLeft - 4, toPx([0, v])[1]);
+  }
+  g.textAlign = 'right'; g.fillText('x', kLeft + size, kTop + size + 10); g.fillText('y', kLeft - 4, kTop + 6);
+}
+
+// =====================================================================
+// 6. 滑鼠與鍵盤
+// =====================================================================
+let dragging = null, moved = false;
+
+/** 貝茲曲線走到 t（0 ~ 1）時，n 個點各佔多少 */
+function weights(n, t) {
+  let w = [1];
+  while (w.length < n) w = [...w, 0].map((v, i) => v * (1 - t) + (w[i - 1] || 0) * t);
+  return w;
+}
+/** 按在線上 → 可以拖的東西：把那一段拉彎，線會跟著滑鼠走 */
+function grabLine(x, y) {
+  let i = -1, k = 0, nearest = 9 / scale();
+  shapes.forEach((points, a) => points.forEach((point, b) => {
+    const away = Math.hypot(point[0] - x, point[1] - y);
+    if (away < nearest) [i, k, nearest] = [a, b, away];
+  }));
+  const p = model.pieces[i], line = shapes[i];
+  if (!p) return null;
+  let bend = null;   // 第一次真的拖動時才準備：只點一下不會改到路線
+  const start = () => {
+    if (p.shape === 'arc') return (mx, my) => { p.mids[0] = [snap(mx), snap(my)]; };
+    if (p.shape === 'spline') {   // 在抓的地方加一個經過的點；k 前面有幾個點，就插在第幾個
+      const at = p.mids.filter(mid => {
+        const far = line.map(point => Math.hypot(point[0] - mid[0], point[1] - mid[1]));
+        return far.indexOf(Math.min(...far)) < k;
+      }).length;
+      p.mids.splice(at, 0, [x, y]);
+      return (mx, my) => { p.mids[at] = [snap(mx), snap(my)]; };
+    }
+    const from = endOf(i - 1);
+    if (p.shape === 'line') { p.shape = 'curve'; p.mids = [[(from[0] + p.x) / 2, (from[1] + p.y) / 2]]; }
+    // 找出抓在曲線的哪裡，再移動影響那裡最多的控制點
+    const all = [from, ...p.mids, [p.x, p.y]];
+    let best = null, away = Infinity;
+    for (let t = 0; t <= 1; t += 0.01) {
+      const w = weights(all.length, t), sum = axis => w.reduce((s, v, j) => s + v * all[j][axis], 0);
+      const d = Math.hypot(sum(0) - x, sum(1) - y);
+      if (d < away) [best, away] = [w, d];
+    }
+    const inner = best.slice(1, -1), j = inner.indexOf(Math.max(...inner)), [cx, cy] = p.mids[j];
+    const gain = 1 / Math.max(inner[j], 0.25);   // 抓在兩端時不要放大太多倍，控制點才不會飛走
+    return (mx, my) => { p.mids[j] = [snap(cx + (mx - x) * gain), snap(cy + (my - y) * gain)]; };
+  };
+  return {i, line: true, at: [x, y], move: (mx, my) => { bend = bend || start(); bend(mx, my); }};
+}
+const grab = (x, y) => handles().find(h => Math.hypot(h.at[0] - x, h.at[1] - y) < 13 / scale()) || grabLine(x, y);
+canvas.onpointerdown = event => {
+  if (event.button) return;
+  const [x, y] = toField(event), hit = grab(x, y);
+  if (hit) {
+    dragging = hit; moved = false;
+    canvas.setPointerCapture(event.pointerId);
+    if (selected !== hit.i) { selected = hit.i; showPanels(); draw(); }
+  } else if (x >= 0 && x <= 144 && y >= 0 && y <= 144) addPiece({shape, x: snap(x), y: snap(y)});
+};
+canvas.onpointermove = event => {
+  const [x, y] = toField(event);
+  $('mouse').textContent = `x ${snap(x)}、y ${snap(y)} in`;
+  const under = dragging || grab(x, y), on = under && under.line ? under.i : null;
+  canvas.style.cursor = dragging ? 'grabbing' : under ? 'grab' : '';
+  if (hover !== on) { hover = on; draw(); }
+  // 指著線的時候，多顯示那一點的車頭與速度
+  if (on !== null && preview) {
+    const [near] = preview.flatMap(s => s.points).map(p => [Math.hypot(p[0] - x, p[1] - y), p]).reduce((a, b) => b[0] < a[0] ? b : a).slice(1);
+    $('mouse').textContent = `車頭 ${degText(Math.atan2(Math.sin(rad(near[2])), Math.cos(rad(near[2]))) * 180 / Math.PI)}、速度 ${toPercent(near[3])}%`;
+  }
+  if (!dragging) return;
+  if (!moved && Math.hypot(dragging.at[0] - x, dragging.at[1] - y) * scale() < 4) return;   // 只是點一下，不算拖
+  if (!moved) { remember(); moved = true; }
+  dragging.move(x, y);
+  refresh();
+};
+canvas.onpointerup = canvas.onpointercancel = () => { dragging = null; };
+canvas.onpointerleave = () => { $('mouse').textContent = ''; hover = null; draw(); };
+document.onkeydown = event => {
+  if (/INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
+  if (kEmbed && !event.repeat && ['Space', 'Escape'].includes(event.code)) parent.postMessage(event.code, '*');   // 調參網頁那邊的車子要能停
+  if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); removePiece(selected); }
+  if (event.ctrlKey && event.key.toLowerCase() === 'z') { event.preventDefault(); undo(); }
+};
+
+// =====================================================================
+// 7. 右邊的面板
+// =====================================================================
+/** 每一段；算好車頭之後會再畫一次 */
+function showList() {
+  const pick = i => () => { selected = i; showPanels(); draw(); };
+  const row = (i, title, detail) => {
+    const button = el('button', {className: 'pick', onclick: pick(i)}, el('span', {className: 'no', textContent: i < 0 ? '起' : i + 1}),
+      el('span', {}, el('b', {textContent: title}), el('small', {textContent: detail})));
+    button.setAttribute('aria-pressed', i === selected);
+    const box = el('div', {className: 'leg'}, button);
+    if (i >= 0) box.append(el('button', {className: 'drop', textContent: '✕', title: '刪掉這一段', ariaLabel: `刪掉第 ${i + 1} 段`, onclick: () => removePiece(i)}));
+    return box;
+  };
+  const {start, pieces} = model;
+  const kinds = {headingAt: '途中轉', tangent: '朝前進方向', tangentReversed: '倒著開', facePoint: '看著一點'};
+  $('list').replaceChildren(row(-1, '起點', `(${start.x}, ${start.y})，車頭 ${degText(start.deg)}`), ...pieces.map((p, i) => row(i, kShapes[p.shape],
+    [p.shape !== 'turn' && `到 (${p.x}, ${p.y})`, `車頭 ${heads[i] === undefined ? '?' : degText(heads[i])}`, p.shape !== 'turn' && kinds[p.head], p.shape !== 'turn' && p.speed != null && `${toPercent(p.speed)}%`, p.pass && '不停車', p.then && '有動作'].filter(Boolean).join('，'))));
+  $('hint').hidden = pieces.length > 0;
+  $('copy').disabled = !pieces.length;
+}
+
+function showPanels() {
+  $('undo').disabled = !past.length;
+  showList();
+  const {start, pieces} = model;
+  // 選到的那一段；重建後把游標放回同一格，Tab 鍵才能一直往下按
+  const focused = document.activeElement && document.activeElement.dataset.key;
+  const rows = [];
+  const add = (label, input, look = '') => { input.dataset.key = label; rows.push(el('label', {className: `f ${look}`}, el('span', {textContent: label}), input)); };
+  // 等焦點移到下一格再重建
+  const commit = change => setTimeout(() => edit(change));
+  const number = (label, value, set, optional, look) => {
+    const input = el('input', {type: 'number', step: 'any', value: value ?? '', placeholder: optional || ''});
+    input.onchange = () => input.value === '' && !optional ? showPanels() : commit(() => set(input.value === '' ? null : +input.value));
+    add(label, input, look);
+  };
+  /** 用 % 的滑桿；mps = null 時顯示 unset（預設、不限） */
+  const speed = (label, mps, unsetPercent, unset, set) => {
+    const percent = mps == null ? unsetPercent : toPercent(mps), text = el('b', {textContent: mps == null && unset === '不限' ? unset : `${percent}%`});
+    const input = el('input', {type: 'range', min: kMinPercent, max: kMaxPercent, value: percent});
+    input.oninput = () => { text.textContent = `${input.value}%`; };
+    input.onchange = () => commit(() => set(toMps(+input.value)));
+    input.dataset.key = label;
+    const reset = el('button', {className: 'small', textContent: unset, disabled: mps == null, onclick: () => edit(() => set(null))});
+    rows.push(el('div', {className: 'f wide'}, el('span', {textContent: label}), el('label', {className: 'speed', ariaLabel: label}, input, text, reset)));
+  };
+  const choice = (label, options, value, set) => {
+    const input = el('select', {}, ...Object.entries(options).map(([key, text]) => el('option', {value: key, textContent: text})));
+    input.value = value;
+    input.onchange = () => commit(() => set(input.value));
+    add(label, input, 'wide');
+  };
+  const p = pieces[selected];
+  $('formTitle').textContent = p ? `第 ${selected + 1} 段` : '起點';
+  if (!p) {
+    number('x (in)', start.x, v => { start.x = v; });
+    number('y (in)', start.y, v => { start.y = v; });
+    number('車頭 (deg)', start.deg, v => { start.deg = v; }, '', 'wide');
+  } else {
+    const from = endOf(selected - 1);
+    choice('形狀', kShapes, p.shape, v => {
+      if (p.shape === 'turn') [p.x, p.y] = [clamp(from[0] + 24, 0, 144), from[1]];
+      p.shape = v;
+      fitMids(p, from);
+    });
+    if (p.shape === 'turn') number('轉到 (deg)', p.deg, v => { p.deg = v; }, '', 'wide');
+    else {
+      number('終點 x (in)', p.x, v => { p.x = v; });
+      number('終點 y (in)', p.y, v => { p.y = v; });
+      p.mids.forEach((mid, j) => {
+        number(`中間點 ${j + 1} x`, mid[0], v => { mid[0] = v; });
+        number(`中間點 ${j + 1} y`, mid[1], v => { mid[1] = v; });
+      });
+      if (p.shape !== 'arc') {
+        const last = p.mids[p.mids.length - 1] || from;
+        const more = el('button', {className: 'small', textContent: '＋中間點', onclick: () => edit(() => p.mids.push([snap((last[0] + p.x) / 2), snap((last[1] + p.y) / 2)]))});
+        const less = el('button', {className: 'small', textContent: '－中間點', disabled: p.mids.length < 2, onclick: () => edit(() => p.mids.pop())});
+        if (p.shape !== 'line') rows.push(el('div', {className: 'row wide'}, more, less));
+      }
+      choice('車頭', kHeads, p.head, v => { p.head = v; });
+      if (p.head === 'heading') number('終點車頭 (deg)', p.deg, v => { p.deg = v; }, '', 'wide');
+      if (p.head === 'facePoint') { number('看著 x (in)', p.face[0], v => { p.face[0] = v; }); number('看著 y (in)', p.face[1], v => { p.face[1] = v; }); }
+      if (p.head === 'headingAt') {
+        const input = el('input', {type: 'text', value: p.at.map(pair => pair.join(':')).join(', '), title: '走了幾成 0 ~ 1 : 角度 deg，用逗號隔開'});
+        input.onchange = () => {
+          const at = input.value.split(',').map(pair => pair.split(':').map(v => v.trim() === '' ? NaN : +v));
+          if (at.every(pair => pair.length === 2 && pair.every(Number.isFinite))) commit(() => { p.at = at; });
+          else $('error').textContent = '「幾成:角度」看不懂，要像這樣：0.2:0, 0.6:90';
+        };
+        add('幾成:角度', input, 'wide');
+      }
+      speed('最快速度', p.speed, toPercent(info.defaultMps), '預設', v => { p.speed = v; });
+    }
+    const pass = el('input', {type: 'checkbox', checked: p.pass});
+    pass.onchange = () => commit(() => { p.pass = pass.checked; });
+    add('不停車接下一段', pass, 'wide check');
+    if (p.pass) speed('經過這一點時最快', p.passSpeed, kMaxPercent, '不限', v => { p.passSpeed = v; });
+    const then = el('textarea', {rows: 2, value: p.then, placeholder: 'action("放置", 0.5, () -> claw.open())', spellcheck: false});
+    then.onchange = () => commit(() => { p.then = then.value.trim(); });
+    add('到點動作（Java）', then, 'wide');
+  }
+  $('form').replaceChildren(...rows);
+  if (focused) for (const node of $('form').querySelectorAll('[data-key]')) if (node.dataset.key === focused) node.focus();
+}
+for (const [key, text] of Object.entries(kShapes)) {
+  if (key === 'turn') continue;
+  const button = el('button', {className: 'tool', onclick: () => { shape = key; showShapes(); }}, icon(kIcons[key]), text);
+  button.dataset.shape = key;
+  $('shapes').append(button);
+}
+function showShapes() { for (const b of $('shapes').children) b.setAttribute('aria-pressed', b.dataset.shape === shape); }
+$('addTurn').append(icon(kIcons.turn), '＋原地轉');
+$('addTurn').onclick = () => addPiece({shape: 'turn', deg: 90});
+$('undo').onclick = undo;
+$('clear').onclick = () => edit(() => { model = emptyModel(); selected = -1; });   // 按錯可以復原，不另外問
+$('code').onpaste = event => { event.preventDefault(); load(event.clipboardData.getData('text')); };
+$('code').onchange = () => load($('code').value);
+const copyLabel = done => $('copy').replaceChildren(icon(done ? kIcons.done : kIcons.copy), done ? '已複製，可以貼上了' : '複製 Java');
+copyLabel(false);
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(toCode(model)); } catch (e) { $('code').select(); document.execCommand('copy'); }
+  copyLabel(true);
+  setTimeout(copyLabel, 2500, false);
+};
+$('run').append(icon(kIcons.run), '放進模擬器試跑');
+$('run').onclick = async () => {
+  const reply = await fetch('/api/drawn', {method: 'POST', body: toWire(model)}).then(r => r.json()).catch(() => ({error: '連不到模擬器'}));
+  if (!reply.ok) $('error').textContent = reply.error;
+  else if (kEmbed) window.open('/', 'swerve-sim');   // 嵌在調參網頁裡：開在另一個分頁，同一個一直重用
+  else location.href = '/';
+};
+
+// =====================================================================
+// 8. 動畫：伺服器用車上同一份自動程式、在模擬的物理裡跑一次，這裡只負責播
+// =====================================================================
+let routeError = '';   // 路線本身的錯誤；動畫的訊息過期後換回它
+let film = null;       // {stepSec, points: [[x, y, 車頭 deg, 車速 m/s], …]}；null = 還沒跑，或路線改過了
+let filmSec = 0;       // 播到第幾秒
+let ticking = 0;       // requestAnimationFrame 的編號；0 = 沒在播
+const filmEnd = () => (film.points.length - 1) * film.stepSec;
+
+/** 第 sec 秒的 [x, y, 車頭, 車速]；兩點之間補齊，畫面才順 */
+function filmAt(sec) {
+  const at = clamp(sec / film.stepSec, 0, film.points.length - 1), i = Math.floor(at), next = film.points[i + 1] || film.points[i];
+  return film.points[i].map((v, k) => v + (next[k] - v) * (at - i));
+}
+function showFilm() {
+  const label = ticking ? '暫停' : film && filmSec >= filmEnd() ? '再看一次' : film && filmSec > 0 ? '繼續' : '看動畫';
+  if ($('play').textContent !== label) $('play').replaceChildren(icon(ticking ? kIcons.pause : kIcons.run), label);
+  $('seek').disabled = !film;
+  $('seek').max = film ? filmEnd() : 0;
+  $('seek').value = filmSec;
+  $('filmText').textContent = film ? `${filmSec.toFixed(1)} / ${filmEnd().toFixed(1)} 秒，${toPercent(filmAt(filmSec)[3])}%` : '';
+}
+function pauseFilm() { cancelAnimationFrame(ticking); ticking = 0; showFilm(); }
+function clearFilm() { film = null; filmSec = 0; pauseFilm(); }
+function playFilm() {
+  if (filmSec >= filmEnd()) filmSec = 0;
+  let last = performance.now();
+  const tick = now => {
+    filmSec = Math.min(filmEnd(), filmSec + Math.max(0, now - last) / 1000);
+    last = now;
+    ticking = filmSec < filmEnd() ? requestAnimationFrame(tick) : 0;
+    showFilm();
+    draw();
+  };
+  ticking = requestAnimationFrame(tick);
+  showFilm();
+}
+$('play').onclick = async () => {
+  if (ticking) return pauseFilm();
+  if (!film) {
+    const mine = asked;
+    $('play').disabled = true;
+    const reply = await fetch('/api/animate', {method: 'POST', body: toWire(model)}).then(r => r.json())
+      .catch(e => ({error: e instanceof TypeError ? '連不到模擬器：它的視窗是不是關掉了？' : '模擬器還是舊的：請把 DesktopSim 重開一次，才有動畫'}));
+    if (mine !== asked) return;   // 等的時候路線又改了
+    $('play').disabled = false;
+    if (!reply.ok) { $('error').textContent = reply.error; return; }
+    $('error').textContent = reply.done ? routeError : '▲ 模擬時沒有照計畫走完，看動畫停在哪裡';
+    film = reply;
+  }
+  playFilm();
+};
+$('seek').oninput = () => { filmSec = +$('seek').value; pauseFilm(); draw(); };
+
+// =====================================================================
+// 9. 啟動
+// =====================================================================
+const kEmbed = new URLSearchParams(location.search).has('embed');
+function setTheme(theme) { document.documentElement.dataset.theme = theme; draw(); }
+window.addEventListener('message', event => { if (kEmbed && event.source === parent && event.data.theme) setTheme(event.data.theme); });
+(async () => {
+  // 深淺色：嵌在調參網頁時跟著它，自己開時跟模擬器用同一個設定
+  setTheme(new URLSearchParams(location.search).get('theme') || store('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  document.body.toggleAttribute('data-embed', kEmbed);
+  try { model = JSON.parse(store('drawnRoute')) || model; selected = model.pieces.length - 1; } catch (e) { /* 存壞了就從空的開始 */ }
+  showShapes();
+  try { info = {...info, ...await fetch('/api/info').then(r => r.json())}; } catch (e) { /* refresh() 會顯示連不到 */ }
+  $('speedText').textContent = `快（0 ~ ${kMaxPercent}%）`;
+  refresh();
+  new ResizeObserver(draw).observe(canvas);
+})();
+</script>
+</body>
+</html>

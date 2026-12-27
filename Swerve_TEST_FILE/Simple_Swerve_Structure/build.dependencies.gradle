@@ -1,6 +1,7 @@
 repositories {
     mavenCentral()
-    maven { url 'https://repo.dairy.foundation/releases/'}
+    maven { url 'https://repo.dairy.foundation/releases/'} // Panels 會用到裡面的 Sloth，不能刪
+    maven { url 'https://mymaven.bylazar.com/releases' }   // Panels（arch/OpObject 用到）
     google() // Needed for androidx
 }
 
@@ -16,5 +17,5 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.2.0'
 
     implementation 'com.pedropathing:revhub:3.0.2'
-    implementation 'com.pedropathing:tuning:1.0.3'
+    implementation 'com.bylazar:fullpanels:1.0.20'   // arch/OpObject：Panels 網頁手把、遙測
 }

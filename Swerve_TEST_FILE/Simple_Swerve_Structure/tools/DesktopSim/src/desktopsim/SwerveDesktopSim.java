@@ -1,0 +1,1284 @@
+package desktopsim;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.qualcomm.robotcore.hardware.Gamepad;
+import com.qualcomm.robotcore.util.RobotLog;
+
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
+import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
+import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
+import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
+import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
+import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
+import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathBuilder;
+import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathFollower.AutoGains;
+import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathFollower;
+import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathSegment;
+import org.firstinspires.ftc.teamcode.Swerve.core.auto.SampledPath;
+import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.net.BindException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.DoubleConsumer;
+import java.util.function.DoubleSupplier;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
+
+/**
+ * 電腦版 Swerve 模擬器：不接機器人，在瀏覽器裡開車、跑自動路線
+ *
+ * * 開車的程式就是 TeamCode 那一份（SwerveSubsystem、JoystickDrive、SegmentCommand…），沒有另外抄寫
+ * * 這個檔案只做三件事：讓時間往前走、把按鍵交給程式、把結果送到網頁
+ * * 三種模式：手動、自動（這個檔案的迴圈，可以拉滑桿）、Driver Hub（跑 TeamCode 裡整個 OpMode，見 DriverHub）
+ *
+ *   網頁 index.html（開車）、path.html（畫路線）  ←HTTP→  這個檔案  →  TeamCode 的程式  →  SimHardware（假硬體）→  RobotPhysics（物理）
+ *
+ * 啟動方式見 run.ps1；不看畫面、只檢查數字用 PhysicsCheck
+ *
+ * 檔案分區：
+ *   1. 欄位
+ *   2. 主程式與時間
+ *   3. 每圈控制（跟實車 OpMode 的 Loop 一樣）
+ *   4. 網頁指令
+ *   5. 可調參數與故障
+ *   6. 測試路線、畫的路線
+ *   7. HTTP
+ *   8. 送給網頁的資料
+ *   9. 內部類別：AutoRun（跑一次路線）、SegmentResult、Route、Slider、Json
+ */
+public final class SwerveDesktopSim {
+
+    // =====================================================================
+    // 1. 欄位
+    // =====================================================================
+
+    // 1-1 常數
+    private static final int kDefaultPort = 8780;          // ! 不可用 8765：那是 tools/pidf_tuner 儀表板的 port
+    static final double kLoopSec = 0.012;                  // 單位 s：控制程式一圈多久
+    static final double kFieldInches = 144.0;
+    private static final double kInputLostSec = 0.5;       // 單位 s：網頁這麼久沒送搖桿 → 當作放開
+    private static final double kMaxCatchUpSec = 0.1;      // 單位 s：電腦卡住時最多補跑這麼久，不會一口氣暴衝
+    static final double kPushNewtons = 230.0;              // 「推一下」的力量與時間，大約推開 20 cm
+    static final double kPushSec = 0.14;
+    private static final double kBlockSec = 1.5;           // 單位 s：「擋住」多久
+    private static final int kSampleCapacity = 2500;       // 圖表最多留幾筆（約 30 s）
+    static final Pose2d kTeleStart = pose(24, 16, 0);
+    private static final int kAnimateLoops = 2;            // 畫路線的動畫：每幾圈記一點
+    private static final double kAnimateMaxSec = 60.0;     // 單位 s：動畫最長跑多久
+
+    // 1-2 車子：物理 → 假硬體 → 真正的控制程式
+    // ! 順序不能換：SimHardware 會把控制程式的時鐘換成模擬時間，要在 swerve、drive 之前建立
+    private final RobotPhysics physics = new RobotPhysics();
+    private final SimHardware hardware = new SimHardware(physics, 1);
+    private final SwerveSubsystem swerve = new SwerveSubsystem(hardware);
+    private final JoystickDrive drive = new JoystickDrive();
+
+    // 1-3 時間
+    private double loopSec = kLoopSec;
+    private double playSpeed = 1.0;                        // 1 = 跟真實時間一樣快
+    private boolean paused = false;
+    private double owedSec = 0.0;                          // 還沒補跑的模擬時間
+    private String crash = "";                             // 控制程式丟出例外時的文字
+
+    // 1-4 手動
+    private double leftX, leftY, rightX;                   // FTC 搖桿：往前推 = 負、往右推 = 正
+    private long lastInputNanos = 0;
+    private boolean fieldRelative = true;
+    private boolean pathCorrection = false;                // true = 跟 Swerve_PathTeleOp 一樣，偏了會走回路線
+
+    // 1-5 自動
+    private boolean autoMode = false;
+    private Route route = kRoutes.get(0);
+    private String drawnText = "";                         // 「畫路線」網頁送來的路線，格式見 drawnRoute()
+    private final List<Route> routes = new ArrayList<>(kRoutes);   // 測試路線 + 最後一條「我畫的路線」
+    private final AutoGains gains = AutoGains.defaults();  // 網頁上的滑桿；按「開始」時才複製一份去用
+    private AutoRun auto = null;                           // null = 還沒開始
+    private boolean stoppedByUser = false;
+    private double[] pathXY = new double[0];               // 單位 m
+    private Pose2d startPose = kTeleStart;
+    private int pathVersion = 0;
+    private String pathError = "";
+
+    // 1-5-1 Driver Hub：跑真正的 OpMode
+    private final DriverHub hub = new DriverHub(physics, hardware, kTeleStart);
+    private boolean hubMode = false;
+    private final Gamepad[] pads = {new Gamepad(), new Gamepad()};   // 網頁送來的手把 1、2
+
+    // 1-6 干擾與故障
+    private double pushUntilSec, pushX, pushY;             // 推：固定力量
+    private double blockUntilSec, blockX, blockY;          // 擋：把車子按在這個位置
+    private final Map<String, double[]> faults = new TreeMap<>();   // 名稱 → 每顆輪子的值（整台車的只有 1 個值）
+
+    // 1-7 圖表資料：時間、要求車速、實際車速，再來每顆輪子「目標角度、實際角度」（deg）
+    private final double[][] samples = new double[kSampleCapacity][];
+    private int sampleCount = 0;                           // 總共記了幾筆（取餘數就是位置）
+
+    private final List<Slider> sliders = buildSliders();
+
+    private SwerveDesktopSim() {
+        routes.add(new Route("drawn", "我畫的路線", g -> drawnRoute(drawnText, g)));
+    }
+
+    // =====================================================================
+    // 2. 主程式與時間
+    // =====================================================================
+
+    /** 參數：網頁資料夾、port（可省略） */
+    public static void main(String[] args) throws Exception {
+        Path webDir = Paths.get(args.length > 0 ? args[0] : "web").toAbsolutePath();
+        int port = args.length > 1 ? Integer.parseInt(args[1]) : kDefaultPort;
+
+        if (System.getProperty("sim.assets") == null) {   // Swerve_Tuner 的網頁檔
+            System.setProperty("sim.assets", webDir.resolve("../../../TeamCode/src/main/assets").normalize().toString());
+        }
+        SwerveDesktopSim sim = new SwerveDesktopSim();
+        for (String key : new String[]{"driveReversed", "servoReversed", "offsetDeg", "encoderDead", "jammed", "weak"}) {
+            sim.faults.put(key, new double[4]);
+        }
+        for (String key : new String[]{"swapped", "pinpointDead", "podsUnplugged", "xPodReversed", "yPodReversed"}) {
+            sim.faults.put(key, new double[1]);
+        }
+        // * 一打開就是手動模式，電壓補償要跟 Swerve_TeleOp 一樣關掉
+        sim.swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
+        sim.place(kTeleStart);
+        try {
+            sim.startServer(webDir, port);
+        } catch (BindException e) {
+            System.out.println("port " + port + " 已經有人在用：可能模擬器已經開著，或換一個，例如 .\\run.ps1 web " + (port + 10));
+            System.exit(1);
+        }
+        System.out.println("模擬器已啟動，用 Chrome / Edge 打開 http://localhost:" + port);
+
+        // * 畫面更新和模擬時間分開：過了多少真實時間，就補跑多少圈「固定長度」的控制迴圈
+        long lastNanos = System.nanoTime();
+        while (true) {
+            Thread.sleep(4);
+            long nowNanos = System.nanoTime();
+            double wallSec = Math.min((nowNanos - lastNanos) / 1e9, kMaxCatchUpSec);
+            lastNanos = nowNanos;
+            sim.catchUp(wallSec);
+        }
+    }
+
+    private synchronized void catchUp(double wallSec) {
+        if (paused) return;
+        owedSec += wallSec * playSpeed;
+        // ! OpMode 跑在自己的執行緒：電腦卡一下就一次補很多圈的話，它會以為 Pinpoint 斷線 0.2 s，所以寧可慢一點
+        if (hubMode) owedSec = Math.min(owedSec, 3 * loopSec);
+        while (owedSec >= loopSec && !paused) {
+            owedSec -= loopSec;
+            cycle();
+        }
+    }
+
+    // =====================================================================
+    // 3. 每圈控制（跟實車 OpMode 的 Loop 一樣）
+    // =====================================================================
+
+    private void cycle() {
+        double requestedMps = 0.0;
+        try {
+            if (hubMode) {
+                if (isInputLost()) Arrays.setAll(pads, i -> new Gamepad());
+                hub.step(loopSec, pads[0], pads[1]);
+                requestedMps = hub.getRequestedMps();
+            } else {
+                swerve.periodic();
+                requestedMps = autoMode ? autoLoop() : teleLoop();
+            }
+        } catch (RuntimeException e) {
+            crash = e.toString();
+            paused = true;
+            e.printStackTrace();
+        }
+        applyDisturbance();
+        hardware.advance(loopSec);
+        record(requestedMps);
+    }
+
+    /** 手動：跟 Swerve_TeleOp 2-3-1 一樣，三個軸都要加負號 */
+    private double teleLoop() {
+        if (isInputLost()) leftX = leftY = rightX = 0.0;
+        if (swerve.isPoseLost()) drive.resetHeadingHold();
+        drive.update(-leftY, -leftX, -rightX, fieldRelative, swerve.getHeading(),
+                swerve.getVelXMps(), swerve.getVelYMps(), swerve.getVelOmegaRadPerSec());
+        if (pathCorrection && fieldRelative && !swerve.isPoseBroken()) {
+            Pose2d pose = swerve.getPose();
+            drive.correctPath(pose.getX(), pose.getY(), swerve.getVelXMps(), swerve.getVelYMps());
+        } else {
+            drive.resetPath();
+        }
+        swerve.drive(drive.vxMps, drive.vyMps, drive.omegaRadPerSec, fieldRelative, drive.getControlDtSec());
+        return Math.hypot(drive.vxMps, drive.vyMps);
+    }
+
+    private boolean isInputLost() {
+        return (System.nanoTime() - lastInputNanos) / 1e9 > kInputLostSec;
+    }
+
+    private double autoLoop() {
+        if (auto == null || stoppedByUser) {
+            swerve.stopModules();
+            return 0.0;
+        }
+        auto.step(loopSec);
+        return auto.getPlannedMps();
+    }
+
+    /** 推、擋：把外力交給物理模型 */
+    private void applyDisturbance() {
+        physics.pushXNewtons = physics.pushYNewtons = 0.0;
+        if (physics.tSec < pushUntilSec) {
+            physics.pushXNewtons = pushX;
+            physics.pushYNewtons = pushY;
+        }
+        if (physics.tSec < blockUntilSec) {
+            physics.pushXNewtons = holdForce(blockX - physics.x, physics.vx);
+            physics.pushYNewtons = holdForce(blockY - physics.y, physics.vy);
+        }
+    }
+
+    /** 把車子按在原地的力量 (N)，最多 400 N */
+    static double holdForce(double offMeters, double velocityMps) {
+        return clamp(offMeters * 6000.0 - velocityMps * 400.0, -400.0, 400.0);
+    }
+
+    /** 記一筆圖表資料；輪子沒有在追目標時，目標角度記成 NaN（圖上就不畫） */
+    private void record(double requestedMps) {
+        double[] row = new double[11];
+        row[0] = physics.tSec;
+        row[1] = requestedMps;
+        row[2] = Math.hypot(physics.vx, physics.vy);
+        for (int i = 0; i < 4; i++) {
+            row[3 + 2 * i] = targetDeg(i);
+            row[4 + 2 * i] = wheelDeg(i);
+        }
+        samples[sampleCount++ % kSampleCapacity] = row;
+    }
+
+    /** 程式要第 i 顆輪子轉到的角度（照程式自己的座標，零點歪掉時會跟實際差一截）；沒在追就是 NaN */
+    private double targetDeg(int i) {
+        SwerveModule module = module(i);
+        if (module == null) return Double.NaN;
+        boolean steering = hubMode ? module.getLastDrivePower() != 0.0 || module.getLastTurnPower() != 0.0
+                : autoMode ? auto != null && !stoppedByUser && auto.isRunning()
+                : Math.hypot(drive.vxMps, drive.vyMps)
+                + Math.abs(drive.omegaRadPerSec) * DriveConstants.kDriveBaseRadiusMeters
+                > ModuleConstants.kMinDriveSpeedMps;
+        return steering ? Math.toDegrees(SwerveMath.angleWrapRad(module.getAngleRad() + module.getAngleErrorRad()))
+                : Double.NaN;
+    }
+
+    /** 現在在控制第 i 顆輪子的程式；Driver Hub 模式下 OpMode 沒用到底盤時是 null */
+    private SwerveModule module(int i) {
+        return hubMode ? hub.modules[i] : swerve.getModule(i);
+    }
+
+    /** 程式的第 i 顆輪子真正的角度 (deg) */
+    private double wheelDeg(int i) {
+        return Math.toDegrees(SwerveMath.angleWrapRad(physics.wheelAngleRad[hardware.wiredTo[i]]));
+    }
+
+    // =====================================================================
+    // 4. 網頁指令
+    // =====================================================================
+
+    /** 執行一個指令；內容不對就丟例外（網頁會顯示文字） */
+    private synchronized void command(String name, String text, int pod) {
+        double value = text == null || text.isEmpty() ? 0.0 : Double.parseDouble(text);
+        if (Double.isNaN(value) || Double.isInfinite(value)) throw new IllegalArgumentException("不是數字：" + text);
+        // ! OpMode 裡的 ElapsedTime 用真實時間，模擬時間一變快、變慢、暫停，兩邊就對不上
+        if (hubMode && (name.equals("step") || name.equals("playSpeed") || name.equals("pause") && value != 0)) {
+            throw new IllegalArgumentException("Driver Hub 模式只能用真實時間跑");
+        }
+        switch (name) {
+            // 4-1 時間
+            case "pause": paused = value != 0; crash = ""; break;
+            case "step": paused = true; cycle(); break;
+            case "playSpeed": playSpeed = clamp(value, 0.05, 8.0); break;
+            // 4-2 手動（跟 TeleOp 的 A、B、LB 一樣）
+            case "resetView": swerve.resetDriverForward(); drive.reset(); break;
+            case "headingHold": drive.toggleHeadingHold(); break;
+            case "fieldRelative": fieldRelative = !fieldRelative; drive.reset(); break;
+            case "pathCorrection": pathCorrection = !pathCorrection; break;
+            // 4-3 模式、路線
+            case "auto": setHubMode(false); setAutoMode(value != 0); break;
+            case "route": chooseRoute((int) value); break;
+            case "start": startAuto(); break;
+            case "stop": stoppedByUser = true; break;
+            case "reset": resetPosition(); break;
+            // 4-3-1 Driver Hub：v = 第幾個 OpMode
+            case "hub": setHubMode(true); break;
+            case "hubInit": setHubMode(true); hub.init((int) value); break;
+            case "hubStart": hub.start(); break;
+            case "hubStop": hub.stop(); break;
+            // 4-4 干擾：1 = 往車子左邊推、-1 = 往右邊推
+            case "push": push(value); break;
+            case "block": block(); break;
+            // 4-5 故障、滑桿
+            case "clearFaults": clearFaults(); break;
+            default:
+                if (name.startsWith("fault.")) setFault(name.substring(6), pod, value);
+                else findSlider(name).set(value);
+        }
+    }
+
+    /** 一支手把一段，用「;」隔開：leftX,leftY,rightX,rightY,LT,RT,按鍵（第幾個 bit 見 setPad） */
+    private synchronized void setInput(String body) {
+        String[] texts = body.trim().split(";");
+        String[] parts = texts[0].split(",");
+        if (parts.length < 3) return;
+        for (int i = 0; i < pads.length; i++) setPad(pads[i], i < texts.length ? texts[i].split(",") : new String[0]);
+        leftX = clamp(Double.parseDouble(parts[0]), -1, 1);
+        leftY = clamp(Double.parseDouble(parts[1]), -1, 1);
+        rightX = clamp(Double.parseDouble(parts[2]), -1, 1);
+        lastInputNanos = System.nanoTime();
+    }
+
+    private static void setPad(Gamepad pad, String[] parts) {
+        double[] v = new double[7];
+        if (parts.length == v.length) Arrays.setAll(v, i -> Double.parseDouble(parts[i]));
+        pad.left_stick_x = (float) clamp(v[0], -1, 1);
+        pad.left_stick_y = (float) clamp(v[1], -1, 1);
+        pad.right_stick_x = (float) clamp(v[2], -1, 1);
+        pad.right_stick_y = (float) clamp(v[3], -1, 1);
+        pad.left_trigger = (float) clamp(v[4], 0, 1);
+        pad.right_trigger = (float) clamp(v[5], 0, 1);
+        // * 順序跟瀏覽器的手把按鍵一樣（6、7 是 LT、RT，上面已經有了）
+        int buttons = (int) v[6];
+        pad.a = (buttons & 1) != 0;
+        pad.b = (buttons & 1 << 1) != 0;
+        pad.x = (buttons & 1 << 2) != 0;
+        pad.y = (buttons & 1 << 3) != 0;
+        pad.left_bumper = (buttons & 1 << 4) != 0;
+        pad.right_bumper = (buttons & 1 << 5) != 0;
+        pad.back = (buttons & 1 << 8) != 0;
+        pad.start = (buttons & 1 << 9) != 0;
+        pad.left_stick_button = (buttons & 1 << 10) != 0;
+        pad.right_stick_button = (buttons & 1 << 11) != 0;
+        pad.dpad_up = (buttons & 1 << 12) != 0;
+        pad.dpad_down = (buttons & 1 << 13) != 0;
+        pad.dpad_left = (buttons & 1 << 14) != 0;
+        pad.dpad_right = (buttons & 1 << 15) != 0;
+        pad.guide = (buttons & 1 << 16) != 0;
+    }
+
+    /** 進出 Driver Hub：車子交給 OpMode 或交還給這裡的控制程式 */
+    private void setHubMode(boolean on) {
+        if (on == hubMode) return;
+        if (hub.isActive()) throw new IllegalArgumentException("OpMode 還在跑，先按 STOP 再切換");
+        if (on) {
+            setAutoMode(false);
+            paused = false;
+            playSpeed = 1.0;
+            swerve.stopModules();   // ! 交出去之前先停：模組會記住上次寫的功率，回來時才對得上
+            hubMode = true;
+            hub.resetPlace();
+        } else {
+            hubMode = false;
+            swerve.setPodOffsetsMm(GyroConstants.kPinpointXPodOffsetMm, GyroConstants.kPinpointYPodOffsetMm);   // 測試 OpMode 會改掉
+            resetPosition();
+        }
+    }
+
+    private void setAutoMode(boolean on) {
+        if (on == autoMode) return;
+        autoMode = on;
+        swerve.setVoltageCompensation(on
+                ? DriveConstants.kAutoVoltageCompensation : DriveConstants.kTeleOpVoltageCompensation);
+        resetPosition();
+    }
+
+    /** 選路線：畫出路徑、把車子放到起點，等「開始」 */
+    private void chooseRoute(int index) {
+        route = routes.get((int) clamp(index, 0, routes.size() - 1));
+        if (autoMode) resetPosition();
+    }
+
+    private synchronized void useDrawnRoute(String text) {
+        setHubMode(false);
+        drawnText = text;
+        chooseRoute(routes.size() - 1);
+        setAutoMode(true);
+    }
+
+    private void resetPosition() {
+        if (hubMode) {
+            hub.resetPlace();
+            return;
+        }
+        auto = null;
+        pathError = "";
+        pathXY = new double[0];
+        pathVersion++;             // 網頁看到版本變了，就會重抓路徑、清掉走過的路
+        startPose = kTeleStart;
+        if (autoMode) buildRoute(gains);
+        place(startPose);
+    }
+
+    private void startAuto() {
+        setAutoMode(true);
+        AutoGains used = copy(gains);   // * 跑到一半拉滑桿不影響這一次，再按「開始」才用新的值
+        List<PathSegment> segments = buildRoute(used);
+        if (segments.isEmpty()) return;
+        place(startPose);
+        auto = new AutoRun(swerve, physics, segments, used);
+    }
+
+    private List<PathSegment> buildRoute(AutoGains used) {
+        pathError = "";
+        List<PathSegment> segments = new ArrayList<>();
+        try {
+            PathBuilder builder = route.builder.apply(used);
+            startPose = builder.getStartPose();
+            segments = builder.build();
+        } catch (RuntimeException e) {
+            pathError = "路徑寫錯了：" + e.getMessage();
+        }
+        pathXY = PathSegment.outline(segments);
+        pathVersion++;
+        return segments;
+    }
+
+    private void place(Pose2d target) {
+        // * 路線會碰到場地邊時（例如 Swerve_PoseAuto 的測試起點 0, 0）先不算牆壁
+        physics.fieldMeters = isInsideField(target) ? DistanceUnit.INCH.toMeters(kFieldInches) : 0.0;
+        pushUntilSec = blockUntilSec = 0.0;
+        stoppedByUser = false;
+        placeRobot(physics, hardware, swerve, target);
+        drive.reset();
+    }
+
+    /** 把車子放到 target：先靜止幾圈讓感測器讀到新位置，再告訴程式「你在這裡」 */
+    static void placeRobot(RobotPhysics physics, SimHardware hardware, SwerveSubsystem swerve, Pose2d target) {
+        physics.place(target.getX(), target.getY(), target.getHeading());
+        hardware.resync();
+        for (int i = 0; i < 5; i++) {
+            swerve.periodic();
+            swerve.stopModules();
+            hardware.advance(kLoopSec);
+        }
+        swerve.periodic();
+        swerve.resetOdometry(target);
+        physics.resetPeaks();
+    }
+
+    private boolean isInsideField(Pose2d start) {
+        double low = RobotPhysics.kRobotHalfMeters - 0.02;
+        double high = DistanceUnit.INCH.toMeters(kFieldInches) - low;
+        boolean inside = start.getX() > low && start.getX() < high && start.getY() > low && start.getY() < high;
+        for (double value : pathXY) inside &= value > low && value < high;
+        return inside;
+    }
+
+    private void push(double side) {
+        pushX = -Math.sin(physics.headingRad) * kPushNewtons * side;
+        pushY = Math.cos(physics.headingRad) * kPushNewtons * side;
+        pushUntilSec = physics.tSec + kPushSec;
+    }
+
+    private void block() {
+        blockX = physics.x;
+        blockY = physics.y;
+        blockUntilSec = physics.tSec + kBlockSec;
+    }
+
+    // =====================================================================
+    // 5. 可調參數與故障
+    // =====================================================================
+
+    /** 網頁上所有滑桿；網頁照這張表畫，要增減只改這裡 */
+    private List<Slider> buildSliders() {
+        List<Slider> list = new ArrayList<>();
+        // 5-1 速度百分比（跟 TeleOp 十字鍵一樣）
+        list.add(new Slider("speed", "drivePercent", "平移速度", "%", OIConstants.kSpeedMinPercent, 100, 10,
+                drive::getDriveSpeedPercent, v -> drive.changeDriveSpeedPercent(v - drive.getDriveSpeedPercent()),
+                "kDriveSpeedStartPercent", ""));
+        list.add(new Slider("speed", "turnPercent", "旋轉速度", "%", OIConstants.kSpeedMinPercent, 100, 10,
+                drive::getTurnSpeedPercent, v -> drive.changeTurnSpeedPercent(v - drive.getTurnSpeedPercent()),
+                "kTurnSpeedStartPercent", ""));
+
+        // 5-2 轉向 P / D / F（四顆一起改）
+        list.add(new Slider("turn", "turnP", "P", "", 0, 1, 0.005, () -> turnPidf().kP,
+                v -> setTurnPidf(new PidfGains(v, turnPidf().kD, turnPidf().kF)),
+                "PidfGains 的 P", "到位太慢 → 加；衝過頭 → 減"));
+        list.add(new Slider("turn", "turnD", "D", "", 0, 0.05, 0.0005, () -> turnPidf().kD,
+                v -> setTurnPidf(new PidfGains(turnPidf().kP, v, turnPidf().kF)),
+                "PidfGains 的 D", "來回擺 → 加"));
+        list.add(new Slider("turn", "turnF", "F", "", 0, 0.8, 0.01, () -> turnPidf().kF,
+                v -> setTurnPidf(new PidfGains(turnPidf().kP, turnPidf().kD, v)),
+                "PidfGains 的 F", "伺服剛好會動的功率：實車用斜坡測試量，不是用猜的"));
+
+        // 5-3 自動 5 個
+        list.add(new Slider("auto", "maxAccelMps2", "加速度", "m/s²", 0.5, 5, 0.1, () -> gains.maxAccelMps2,
+                v -> gains.maxAccelMps2 = v, "kMaxAccelerationMetersPerSecondSquared", "起步打滑、翹頭 → 減"));
+        list.add(new Slider("auto", "maxDecelMps2", "減速度", "m/s²", 0.5, 5, 0.1, () -> gains.maxDecelMps2,
+                v -> gains.maxDecelMps2 = v, "kMaxDecelMetersPerSecondSquared", "衝過頭、煞車點頭 → 減"));
+        list.add(new Slider("auto", "kPTranslation", "平移 kP", "", 1, 12, 0.5, () -> gains.kPTranslation,
+                v -> gains.kPTranslation = v, "kPTranslation", "衝過頭 → 減；停不進 1 cm → 加"));
+        list.add(new Slider("auto", "kPTheta", "朝向 kP", "", 1, 12, 0.5, () -> gains.kPTheta,
+                v -> gains.kPTheta = v, "kPThetaController", "角度差太多 → 加；車頭來回晃 → 減"));
+        list.add(new Slider("auto", "maxLateralAccelMps2", "彎道加速度", "m/s²", 0.5, 5, 0.1,
+                () -> gains.maxLateralAccelMps2, v -> gains.maxLateralAccelMps2 = v,
+                "kMaxLateralAccelMps2", "彎道往外滑 → 減"));
+
+        // 5-4 物理假設（不是調參，是「如果實車長這樣會怎樣」）
+        list.add(new Slider("assume", "massKg", "車重", "kg", 6, 19, 0.5, () -> physics.massKg, v -> {
+            physics.inertiaKgM2 *= v / physics.massKg;   // 車子變重，轉動也跟著變難
+            physics.massKg = v;
+        }, "", ""));
+        list.add(new Slider("assume", "tireMu", "輪胎抓地力", "", 0.3, 1.3, 0.05, () -> physics.tireMu,
+                v -> physics.tireMu = v, "", "越小越容易打滑"));
+        list.add(new Slider("assume", "cgHeightMeters", "重心高度", "m", 0.05, 0.35, 0.01, () -> physics.cgHeightMeters,
+                v -> physics.cgHeightMeters = v, "", "只用來判斷會不會翹起來"));
+        list.add(new Slider("assume", "friction", "驅動摩擦", "功率", 0, 0.2, 0.01, () -> physics.driveFrictionPower, v -> {
+            physics.driveFrictionPower = v;
+            physics.driveStictionPower = v * 4.0 / 3.0;
+        }, "", "車子剛好推得動的功率"));
+        list.add(new Slider("assume", "servoBreakaway", "伺服起動功率", "功率", 0, 0.8, 0.01,
+                () -> physics.servoBreakaway[0], v -> Arrays.fill(physics.servoBreakaway, v),
+                "", "轉向伺服低於這個功率不會動"));
+        list.add(new Slider("assume", "servoFullPower", "伺服全速功率", "功率", 0.1, 1, 0.01,
+                () -> physics.servoFullPower, v -> physics.servoFullPower = v,
+                "", "到這個功率就轉最快；輪子比實車慢就調小，比實車快就調大"));
+        list.add(new Slider("assume", "batteryVolts", "電池電壓", "V", 9, 14, 0.1, () -> physics.batteryOpenVolts,
+                v -> physics.batteryOpenVolts = v, "", "沒有出力時的電壓"));
+        list.add(new Slider("assume", "loopMs", "控制迴圈", "ms", 5, 60, 1, () -> loopSec * 1000.0,
+                v -> loopSec = v / 1000.0, "", "越慢反應越遲鈍"));
+        return list;
+    }
+
+    private Slider findSlider(String key) {
+        for (Slider slider : sliders) {
+            if (slider.key.equals(key)) return slider;
+        }
+        throw new IllegalArgumentException("沒有這個指令：" + key);
+    }
+
+    private PidfGains turnPidf() {
+        return swerve.getModule(0).getTurnPidf();
+    }
+
+    private void setTurnPidf(PidfGains pidf) {
+        for (int i = 0; i < 4; i++) swerve.getModule(i).setTurnPidf(pidf);
+    }
+
+    private static AutoGains copy(AutoGains from) {
+        AutoGains to = AutoGains.defaults();
+        to.maxAccelMps2 = from.maxAccelMps2;
+        to.maxDecelMps2 = from.maxDecelMps2;
+        to.kPTranslation = from.kPTranslation;
+        to.kPTheta = from.kPTheta;
+        to.maxLateralAccelMps2 = from.maxLateralAccelMps2;
+        return to;
+    }
+
+    private void setFault(String key, int pod, double value) {
+        double[] values = faults.get(key);
+        if (values == null) throw new IllegalArgumentException("沒有這個故障：" + key);
+        values[Math.min(pod, values.length - 1)] = value;
+        applyFaults();
+    }
+
+    private void clearFaults() {
+        for (double[] values : faults.values()) Arrays.fill(values, 0.0);
+        applyFaults();
+    }
+
+    /** 把 faults 表交給假硬體 */
+    private void applyFaults() {
+        for (int i = 0; i < 4; i++) {
+            hardware.driveWiredBackwards[i] = faults.get("driveReversed")[i] != 0;
+            hardware.servoWiredBackwards[i] = faults.get("servoReversed")[i] != 0;
+            hardware.offsetErrorDeg[i] = faults.get("offsetDeg")[i];
+            hardware.encoderDead[i] = faults.get("encoderDead")[i] != 0;
+            physics.servoJammed[i] = faults.get("jammed")[i] != 0;
+            physics.driveStrength[i] = faults.get("weak")[i] != 0 ? 0.4 : 1.0;
+        }
+        boolean swapped = faults.get("swapped")[0] != 0;   // FL 與 FR 的名稱填反
+        hardware.wiredTo[0] = swapped ? 1 : 0;
+        hardware.wiredTo[1] = swapped ? 0 : 1;
+        hardware.pinpointDead = faults.get("pinpointDead")[0] != 0;
+        hardware.podsUnplugged = faults.get("podsUnplugged")[0] != 0;
+        hardware.xPodReversed = faults.get("xPodReversed")[0] != 0;
+        hardware.yPodReversed = faults.get("yPodReversed")[0] != 0;
+    }
+
+    // =====================================================================
+    // 6. 測試路線（場地座標：in / deg；PhysicsCheck 也跑同一份）
+    // =====================================================================
+
+    // * 前 7 條的名稱與形狀跟 tools/auto_tuner 相同；速度上限不一定相同，比時間之前先看一下
+    static final List<Route> kRoutes = Arrays.asList(
+            new Route("line24", "直線 24 in", g -> new PathBuilder(24, 16, 0, g).line(48, 16)),
+            new Route("line60", "直線 60 in", g -> new PathBuilder(24, 16, 0, g).line(84, 16).speed(1.5)),
+            new Route("turn90", "原地轉 90°", g -> new PathBuilder(24, 24, 0, g).turn(90)),
+            new Route("line24x180", "直線 24 in，邊走邊轉 180°", g -> new PathBuilder(24, 16, 0, g).line(48, 16, 180)),
+            new Route("scurve", "S 曲線（貝茲）", g -> new PathBuilder(24, 12, 0, g)
+                    .curve(new double[][]{{60, 12}, {24, 36}}, 60, 36).speed(1.2)),
+            new Route("zigzag", "折線，不停車", g -> new PathBuilder(24, 16, 0, g)
+                    .line(36, 28).passThrough().line(48, 16).passThrough().line(60, 28).passThrough().line(72, 16)),
+            new Route("jumps", "連續大跳：前 → 左 → 後 → 右", g -> new PathBuilder(24, 16, 0, g)
+                    .line(48, 16).line(48, 40).line(24, 40).line(24, 16)),
+            new Route("jumpsPass", "連續大跳，圓角不停車", g -> new PathBuilder(24, 16, 0, g)
+                    .line(48, 16).passThrough().line(48, 40).passThrough()
+                    .line(24, 40).passThrough().line(24, 16)),
+            new Route("spline", "平滑曲線，車頭朝前進方向", g -> new PathBuilder(16, 20, 0, g)
+                    .spline(new double[][]{{40, 20}, {64, 32}}, 88, 32).tangent()),
+            new Route("arc", "圓弧，車頭一直看著圓心", g -> new PathBuilder(24, 16, 0, g)
+                    .arc(42, 34, 60, 16).facePoint(42, 16)),
+            new Route("reverse", "倒車曲線，再橫移（途中轉 90°）", g -> new PathBuilder(72, 16, 0, g)
+                    .curve(new double[][]{{48, 16}}, 36, 34).tangentReversed()
+                    .line(84, 34).headingAt(new double[][]{{0.25, -56}, {0.75, 34}})),
+            new Route("backForth", "前進再直接後退（折返不停穩）", g -> new PathBuilder(24, 16, 0, g)
+                    .line(60, 16).passThrough().line(24, 16)),
+            new Route("turnMidway", "直線 48 in，走到 20% ~ 60% 時轉 90°", g -> new PathBuilder(24, 16, 0, g)
+                    .line(72, 16).headingAt(new double[][]{{0.2, 0}, {0.6, 90}})),
+            new Route("lap", "繞一圈回到原點，再原地轉 90°", g -> new PathBuilder(24, 16, 0, g)
+                    .line(48, 16).passThrough().line(48, 40).passThrough()
+                    .line(24, 40).passThrough().line(24, 16).passThrough().turn(90)));
+
+    /** 「畫路線」文字裡，哪些開頭代表新的一段 */
+    private static final List<String> kShapeWords = Arrays.asList("line", "curve", "spline", "arc", "turn");
+
+    /**
+     * 「畫路線」網頁送來的文字 → PathBuilder；一行一個 PathBuilder 方法，後面全是數字
+     * 例如「start 8 64 0」、「curve 48 64 48 88」（控制點、再來終點）、「then 0.5」（動作只留等待秒數）
+     */
+    static PathBuilder drawnRoute(String text, AutoGains gains) {
+        if (text.trim().isEmpty()) throw new IllegalArgumentException("還沒有畫路線，請先按「畫路線」");
+        PathBuilder builder = null;
+        for (String line : text.trim().split("\\R")) {
+            String[] words = line.trim().split(" ");
+            double[] v = Arrays.stream(words).skip(1).mapToDouble(Double::parseDouble).toArray();
+            int end = v.length - 2;   // 最後兩個數字是終點 x、y
+            switch (words[0]) {
+                case "start": builder = new PathBuilder(v[0], v[1], v[2], gains); break;
+                case "line": builder.line(v[0], v[1]); break;
+                case "curve": builder.curve(pairs(v, end), v[end], v[end + 1]); break;
+                case "spline": builder.spline(pairs(v, end), v[end], v[end + 1]); break;
+                case "arc": builder.arc(v[0], v[1], v[2], v[3]); break;
+                case "turn": builder.turn(v[0]); break;
+                case "heading": builder.heading(v[0]); break;
+                case "headingAt": builder.headingAt(pairs(v, v.length)); break;
+                case "tangent": builder.tangent(); break;
+                case "tangentReversed": builder.tangentReversed(); break;
+                case "facePoint": builder.facePoint(v[0], v[1]); break;
+                case "speed": builder.speed(v[0]); break;
+                case "passThrough": if (v.length > 0) builder.passThrough(v[0]); else builder.passThrough(); break;
+                case "then": builder.then(new PathSegment.Action("動作", v[0], () -> { })); break;
+                default: throw new IllegalArgumentException("看不懂：" + line);
+            }
+        }
+        return builder;
+    }
+
+    /** 前 count 個數字兩兩一組 */
+    private static double[][] pairs(double[] values, int count) {
+        double[][] result = new double[count / 2][];
+        for (int i = 0; i < result.length; i++) result[i] = new double[]{values[2 * i], values[2 * i + 1]};
+        return result;
+    }
+
+    static Pose2d pose(double xInches, double yInches, double headingDeg) {
+        return new Pose2d(DistanceUnit.INCH.toMeters(xInches), DistanceUnit.INCH.toMeters(yInches),
+                Math.toRadians(headingDeg));
+    }
+
+    // =====================================================================
+    // 7. HTTP
+    // =====================================================================
+
+    private void startServer(Path webDir, int port) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        // 7-1 網頁與場地圖
+        server.createContext("/", ex -> send(ex, 200, "text/html; charset=utf-8",
+                Files.readAllBytes(webDir.resolve("index.html"))));
+        server.createContext("/field.png", ex -> send(ex, 200, "image/png",
+                Files.readAllBytes(webDir.resolve("field.png"))));
+        server.createContext("/path", ex -> send(ex, 200, "text/html; charset=utf-8",
+                Files.readAllBytes(webDir.resolve("path.html"))));
+        // 7-2 開網頁時抓一次：滑桿、路線、尺寸
+        handle(server, "/api/info", (query, body) -> infoJson());
+        // 7-3 每 33 ms：送手把（格式見 setInput），拿回狀態與 since 之後的圖表資料
+        handle(server, "/api/tick", (query, body) -> {
+            setInput(body);
+            return stateJson(Double.parseDouble(query.getOrDefault("since", "0")));
+        });
+        // 7-4 指令：/api/set?k=名稱&v=數字&i=第幾顆輪子
+        handle(server, "/api/set", (query, body) -> {
+            command(query.getOrDefault("k", ""), query.get("v"),
+                    (int) clamp(Double.parseDouble(query.getOrDefault("i", "0")), 0, 3));
+            return "{\"ok\":true}";
+        });
+        // 7-4-1 Swerve_Tuner：啟動中心問要不要改接這台車，還有「替我推」按鈕
+        handle(server, "/api/tuner", (query, body) -> "{\"on\":" + hub.isTunerOnline() + "}");
+        server.createContext("/push", ex -> {
+            hub.hand.accept(ex.getRequestURI().getQuery());
+            ex.sendResponseHeaders(204, -1);
+            ex.close();
+        });
+        // 7-5 路徑：pathVersion 變了才抓
+        handle(server, "/api/path", (query, body) -> pathJson());
+        // 7-6 畫路線：preview 只算給網頁看；animate 在背景跑一次給網頁播；drawn 把車子放到起點，等使用者按「開始」
+        handle(server, "/api/preview", (query, body) -> previewJson(body));
+        handle(server, "/api/animate", (query, body) -> animateJson(body));
+        handle(server, "/api/drawn", (query, body) -> {
+            useDrawnRoute(body);
+            return "{\"ok\":true}";
+        });
+        // 7-7 把拉過的滑桿寫進 Constants.java：/api/constants?group=turn 或 auto
+        // ! 會改檔案，只收這個網頁自己送的 POST（別的網站也能對 localhost 送要求）
+        Path teamcode = webDir.resolve("../../../TeamCode/src/main/java/org/firstinspires/ftc/teamcode").normalize();
+        server.createContext("/api/constants", ex -> {
+            String host = ex.getRequestHeaders().getFirst("Host"), origin = ex.getRequestHeaders().getFirst("Origin");
+            boolean mine = ex.getRequestMethod().equals("POST") && ("http://" + host).equals(origin)
+                    && (host.equals("localhost:" + port) || host.equals("127.0.0.1:" + port));
+            int status = mine ? 200 : 403;
+            String text = "{\"ok\":false,\"error\":\"只能從模擬器的網頁使用\"}";
+            if (mine) {
+                try {
+                    text = writeConstants(teamcode, parseQuery(ex.getRequestURI().getRawQuery()).getOrDefault("group", ""));
+                } catch (IOException | IllegalArgumentException e) {
+                    status = 400;
+                    text = new Json().put("ok", false).put("error", "沒有寫入：" + e.getMessage()).toString();
+                }
+            }
+            send(ex, status, "application/json; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
+        });
+        server.start();
+    }
+
+    private synchronized String writeConstants(Path teamcode, String group) throws IOException {
+        List<Slider> changed = new ArrayList<>();
+        List<ConstantsWriter.Edit> edits = new ArrayList<>();
+        for (Slider slider : sliders) {
+            if (slider.group.equals(group) && Math.abs(slider.getter.getAsDouble() - slider.savedValue) > slider.step / 10) changed.add(slider);
+        }
+        if (!changed.isEmpty() && group.equals("turn")) {
+            PidfGains now = turnPidf();
+            String value = "new PidfGains(" + number(now.kP) + ", " + number(now.kD) + ", " + number(now.kF) + ")";
+            for (String pod : new String[]{"kFrontLeftPod", "kFrontRightPod", "kBackLeftPod", "kBackRightPod"}) {
+                edits.add(new ConstantsWriter.Edit("Swerve/Constants.java", "DriveConstants", pod, value));
+            }
+        } else if (group.equals("auto")) {
+            for (Slider slider : changed) {
+                edits.add(new ConstantsWriter.Edit("Swerve/Constants.java", "AutoConstants", slider.constantName, number(slider.getter.getAsDouble())));
+            }
+        }
+        ConstantsWriter.write(teamcode, edits);
+        for (Slider slider : changed) slider.savedValue = slider.getter.getAsDouble();   // 之後的「原本」就是剛寫進去的值
+        return new Json().put("ok", true).put("count", edits.size()).toString();
+    }
+
+    /** 最多 4 位小數，不留尾端的 0 */
+    private static String number(double value) {
+        return BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
+
+    private interface Handler {
+        String handle(Map<String, String> query, String body);
+    }
+
+    private static void handle(HttpServer server, String path, Handler handler) {
+        server.createContext(path, ex -> {
+            int status = 200;
+            String text;
+            try {
+                String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                text = handler.handle(parseQuery(ex.getRequestURI().getRawQuery()), body);
+            } catch (RuntimeException e) {
+                status = 400;
+                text = new Json().put("ok", false).put("error", String.valueOf(e.getMessage())).toString();
+            }
+            send(ex, status, "application/json; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
+        });
+    }
+
+    private static void send(HttpExchange ex, int status, String type, byte[] data) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", type);
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        ex.sendResponseHeaders(status, data.length);
+        ex.getResponseBody().write(data);
+        ex.close();
+    }
+
+    private static Map<String, String> parseQuery(String query) {
+        Map<String, String> map = new HashMap<>();
+        if (query == null) return map;
+        for (String part : query.split("&")) {
+            int equals = part.indexOf('=');
+            if (equals > 0) map.put(part.substring(0, equals), part.substring(equals + 1));
+        }
+        return map;
+    }
+
+    // =====================================================================
+    // 8. 送給網頁的資料
+    // =====================================================================
+
+    private synchronized String infoJson() {
+        List<Json> sliderList = new ArrayList<>(), routeList = new ArrayList<>();
+        for (Slider slider : sliders) sliderList.add(slider.toJson());
+        for (Route r : routes) routeList.add(new Json().put("id", r.id).put("label", r.label));
+        List<Json> opModes = new ArrayList<>();
+        for (DriverHub.Entry e : hub.entries) opModes.add(new Json().put("name", e.name).put("group", e.group).put("auto", e.autonomous));
+        return new Json().put("sliders", sliderList).put("routes", routeList).put("opModes", opModes)
+                .put("fieldIn", kFieldInches)
+                .put("wheelBaseIn", toInches(DriveConstants.kWheelBaseMeters))
+                .put("trackIn", toInches(DriveConstants.kTrackWidthMeters))
+                .put("robotIn", toInches(2 * RobotPhysics.kRobotHalfMeters))
+                .put("maxMps", DriveConstants.kPhysicalMaxSpeedMetersPerSecond)
+                .put("achievableMps", DriveConstants.kMaxAchievableSpeedMps)
+                .put("defaultMps", AutoConstants.kDefaultSegmentSpeedMps).toString();
+    }
+
+    private synchronized String pathJson() {
+        double[] shown = hubMode ? hub.pathXY : pathXY;
+        double[] inches = new double[shown.length];
+        for (int i = 0; i < inches.length; i++) inches[i] = toInches(shown[i]);
+        return new Json().put("version", shownPathVersion()).put("xy", inches).toString();
+    }
+
+    /** 兩邊各自數，加起來：不管哪一邊換路線都會變 */
+    private int shownPathVersion() {
+        return pathVersion + hub.pathVersion;
+    }
+
+    /** 用車上同一份 PathBuilder 算出來的路線；寫錯時丟例外，網頁會顯示原因 */
+    private static String previewJson(String text) {
+        AutoGains gains = AutoGains.defaults();   // * 用 Constants 的值，跟實車一樣，不受滑桿影響
+        PathBuilder builder = drawnRoute(text, gains);
+        Json reply = new Json().put("shapes", shapePoints(text, gains)).put("heads", endHeadingsDeg(text, gains));
+        double headingRad = builder.getStartPose().getHeading();
+        List<Json> list = new ArrayList<>();
+        List<PathSegment> segments;
+        try {
+            segments = builder.build();
+        } catch (RuntimeException e) {   // 例如車頭要突然跳：形狀沒錯，照樣送回去讓人拖著改
+            return reply.put("ok", false).put("error", String.valueOf(e.getMessage())).toString();
+        }
+        for (PathSegment segment : segments) {
+            list.add(new Json().put("label", segment.label).put("sec", PathFollower.plannedSec(segment, headingRad, gains))
+                    .put("points", samplePoints(segment.path)));
+            headingRad = segment.targetPose.getHeading();
+        }
+        return reply.put("ok", true).put("segments", list).toString();
+    }
+
+    // ! 控制程式的時鐘全程式只有一個：要鎖住，模擬器的車子才不會同時在跑
+    private synchronized String animateJson(String text) {
+        if (hubMode && hub.isActive()) throw new IllegalArgumentException("模擬器正在跑 OpMode，請先按 STOP 再看動畫");
+        List<double[]> points = new ArrayList<>();
+        AutoRun run = driveDrawn(text, points);
+        int timeouts = 0;
+        for (SegmentResult result : run.results) {
+            if (result.command.getFollower().getResult() == PathFollower.Result.SEGMENT_TIMEOUT) timeouts++;
+        }
+        return new Json().put("ok", true).put("done", run.state == AutoRun.State.DONE && timeouts == 0)
+                .put("stepSec", kAnimateLoops * kLoopSec).put("points", points).toString();
+    }
+
+    /** 另外拿一台車把畫的路線跑完，不會動到畫面上那台；points = 每 kAnimateLoops 圈一點：x、y (in)、車頭 (deg，連續值)、車速 (m/s) */
+    static AutoRun driveDrawn(String text, List<double[]> points) {
+        AutoGains gains = AutoGains.defaults();   // * 跟預覽一樣用 Constants 的值，不受滑桿影響
+        PathBuilder builder = drawnRoute(text, gains);
+        List<PathSegment> segments = builder.build();
+        LongSupplier clock = SwerveModule.nanoClock;
+        try {
+            RobotPhysics physics = new RobotPhysics();   // 沒有牆：會超出場地時，網頁已經用紅色標出來
+            SimHardware hardware = new SimHardware(physics, 1);
+            SwerveSubsystem swerve = new SwerveSubsystem(hardware);
+            swerve.setVoltageCompensation(DriveConstants.kAutoVoltageCompensation);
+            placeRobot(physics, hardware, swerve, builder.getStartPose());
+            AutoRun run = new AutoRun(swerve, physics, segments, gains);
+            for (int loop = 0; ; loop++) {
+                boolean last = !run.isRunning() || run.elapsedSec > kAnimateMaxSec;
+                if (last || loop % kAnimateLoops == 0) {
+                    points.add(new double[]{toInches(physics.x), toInches(physics.y),
+                            Math.toDegrees(physics.headingRad), Math.hypot(physics.vx, physics.vy)});
+                }
+                if (last) return run;
+                swerve.periodic();
+                run.step(kLoopSec);
+                hardware.advance(kLoopSec);
+            }
+        } finally {
+            SwerveModule.nanoClock = clock;
+        }
+    }
+
+    /** 每 5 cm 一點：x、y (in)、車頭 (deg)、速度上限 (m/s) */
+    private static List<double[]> samplePoints(SampledPath path) {
+        int count = Math.max(1, (int) Math.ceil(path.getLengthMeters() / 0.05));
+        List<double[]> points = new ArrayList<>();
+        for (int i = 0; i <= count; i++) {
+            double progress = path.getLengthMeters() * i / count;
+            points.add(new double[]{toInches(path.getX(progress)), toInches(path.getY(progress)),
+                    Math.toDegrees(path.getHeadingRad(progress)), path.getMaxSpeedMps(progress)});
+        }
+        return points;
+    }
+
+    /**
+     * 畫的每一段走完時車頭朝哪 (deg，-180 ~ 180)；寫錯時只有錯的那一段之前的
+     * * 做法：只留到那一段，用同一份 PathBuilder 再算一次，最後停下來的角度就是答案
+     */
+    static List<Double> endHeadingsDeg(String text, AutoGains gains) {
+        List<Double> headings = new ArrayList<>();
+        String[] lines = text.trim().split("\\R");
+        for (int end = 2; end <= lines.length; end++) {
+            // 下一行是新的形狀，或已經沒有下一行 → 這一段到此為止
+            if (end < lines.length && !kShapeWords.contains(lines[end].trim().split(" ")[0])) continue;
+            try {
+                List<PathSegment> segments = drawnRoute(String.join("\n", Arrays.copyOf(lines, end)), gains).build();
+                headings.add(Math.toDegrees(segments.get(segments.size() - 1).targetPose.getHeading()));
+            } catch (RuntimeException e) {
+                break;   // 錯誤原因由 previewJson() 回報
+            }
+        }
+        return headings;
+    }
+
+    /** 畫的每一段各自的點（不停車的段在 segments 裡會合成一條，網頁分不出滑鼠按到哪一段）；原地轉 = 空的 */
+    static List<List<double[]>> shapePoints(String text, AutoGains gains) {
+        List<List<double[]>> shapes = new ArrayList<>();
+        String from = "";   // 這一段的起點「x y」
+        for (String line : text.trim().split("\\R")) {
+            String[] words = line.trim().split(" ");
+            switch (words[0]) {
+                case "start": from = words[1] + " " + words[2]; break;
+                case "turn": shapes.add(new ArrayList<>()); break;
+                case "line": case "curve": case "spline": case "arc":
+                    shapes.add(samplePoints(drawnRoute("start " + from + " 0\n" + line, gains).build().get(0).path));
+                    from = words[words.length - 2] + " " + words[words.length - 1];
+                    break;
+                default:   // 朝向、速度、動作不影響形狀
+            }
+        }
+        return shapes;
+    }
+
+    private synchronized String stateJson(double sinceSec) {
+        // 8-1 車子真正的位置，以及程式從 Pinpoint 讀到的位置（seen）
+        SwerveSubsystem base = hubMode ? hub.swerve : swerve;   // null = OpMode 沒用 SwerveSubsystem（Pedro、測試）
+        Pose2d seen = hubMode ? hub.getSeenPose() : swerve.getPose();
+        StringBuilder stalled = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            if (module(i) != null && module(i).isTurnStalled()) stalled.append(module(i).getName()).append(' ');
+        }
+        double slipMps = 0.0;
+        for (double slip : physics.wheelSlipMps) slipMps = Math.max(slipMps, slip);
+        Json robot = new Json()
+                .put("x", toInches(physics.x)).put("y", toInches(physics.y))
+                .put("deg", Math.toDegrees(SwerveMath.angleWrapRad(physics.headingRad)))
+                .put("seenX", toInches(seen.getX())).put("seenY", toInches(seen.getY()))
+                .put("seenDeg", Math.toDegrees(SwerveMath.angleWrapRad(seen.getHeading())))
+                .put("mps", Math.hypot(physics.vx, physics.vy)).put("degPerSec", Math.toDegrees(physics.omega))
+                .put("accel", physics.accelMps2).put("tipLimit", physics.tipLimitMps2())
+                .put("volts", physics.batteryVolts).put("amps", physics.batteryAmps).put("slip", slipMps)
+                .put("poseLost", hubMode ? !hardware.getPinpointStatus().equals("READY") : swerve.isPoseLost())
+                .put("stalled", stalled.toString().trim())
+                .put("pinpoint", hardware.getPinpointStatus())
+                .put("driveScale", base == null ? Double.NaN : base.getLastDriveScale());
+
+        // 8-2 四顆輪子（順序是程式的 FL、FR、BL、BR；pos = 實際接到哪一顆）
+        List<Json> wheels = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            int wheel = hardware.wiredTo[i];
+            SwerveModule module = module(i);
+            wheels.add(new Json().put("name", DriveConstants.kAllPods[i].podName).put("pos", wheel)
+                    .put("deg", wheelDeg(i)).put("readDeg", module == null ? Double.NaN : Math.toDegrees(module.getAngleRad()))
+                    .put("targetDeg", targetDeg(i))
+                    .put("drive", hardware.getDrivePower(i)).put("turn", hardware.getTurnPower(i))
+                    .put("mps", physics.wheelMps[wheel]).put("slip", physics.wheelSlipMps[wheel])
+                    .put("stalled", module != null && module.isTurnStalled()));
+        }
+
+        // 8-3 其他
+        Json values = new Json(), faultValues = new Json();
+        for (Slider slider : sliders) values.put(slider.key, slider.getter.getAsDouble());
+        faults.forEach(faultValues::put);
+        return new Json().put("t", physics.tSec).put("paused", paused).put("playSpeed", playSpeed).put("crash", crash)
+                .put("robot", robot).put("wheels", wheels).put("tele", teleJson()).put("auto", autoJson())
+                .put("hub", hubJson())
+                .put("values", values).put("faults", faultValues).put("pathVersion", shownPathVersion())
+                .put("samples", samplesSince(sinceSec)).toString();
+    }
+
+    private Json teleJson() {
+        return new Json().put("fieldRelative", fieldRelative).put("pathCorrection", pathCorrection)
+                .put("hold", !drive.isHeadingHoldEnabled() ? "off" : drive.isHoldingHeading() ? "locked" : "waiting")
+                .put("holdDeg", Math.toDegrees(drive.getHoldTargetRad()))
+                .put("stick", new double[]{drive.deadbandX, drive.deadbandY, drive.deadbandTurn})
+                .put("ref", new double[]{drive.refXMps, drive.refYMps})
+                .put("command", new double[]{drive.vxMps, drive.vyMps, drive.omegaRadPerSec});
+    }
+
+    private Json hubJson() {
+        return new Json().put("on", hubMode).put("phase", hub.phase.name()).put("ready", hub.isReady()).put("tuner", hub.isTunerOnline())
+                .put("opMode", hub.entry == null ? -1 : hub.entries.indexOf(hub.entry)).put("sec", hub.phaseSec)
+                .put("text", hub.text).put("warning", RobotLog.getGlobalWarningMessage().message)
+                .put("error", hub.error).put("notice", hub.notice);
+    }
+
+    private Json autoJson() {
+        Json json = new Json().put("on", autoMode).put("route", routes.indexOf(route)).put("error", pathError);
+        if (auto == null) return json.put("state", "IDLE");
+        json.put("state", stoppedByUser ? "STOPPED" : auto.state.name()).put("elapsed", auto.elapsedSec)
+                .put("index", auto.index).put("count", auto.commands.size());
+        List<Json> results = new ArrayList<>();
+        for (SegmentResult result : auto.results) results.add(result.toJson());
+        json.put("results", results);
+        SegmentCommand command = auto.commands.get(auto.index);
+        if (command.isStarted()) {
+            PathFollower follower = command.getFollower();
+            json.put("label", command.segment.label)
+                    .put("progress", follower.getProgressMeters()).put("length", command.segment.path.getLengthMeters())
+                    .put("planned", follower.getPlannedMps())
+                    .put("toEndCm", follower.getDistanceToEndMeters() * 100)
+                    .put("lateralCm", follower.getLateralErrorMeters() * 100)
+                    .put("headingErrDeg", Math.toDegrees(follower.getHeadingTrackErrorRad()))
+                    .put("segSec", follower.getElapsedSec()).put("timeout", follower.getTimeoutSec());
+        }
+        return json;
+    }
+
+    private List<double[]> samplesSince(double sinceSec) {
+        int from = sampleCount;
+        int oldest = Math.max(0, sampleCount - kSampleCapacity);
+        while (from > oldest && samples[(from - 1) % kSampleCapacity][0] > sinceSec) from--;
+        List<double[]> rows = new ArrayList<>();
+        for (int i = from; i < sampleCount; i++) rows.add(samples[i % kSampleCapacity]);
+        return rows;
+    }
+
+    private static double toInches(double meters) {
+        return DistanceUnit.METER.toInches(meters);
+    }
+
+    static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    // =====================================================================
+    // 9. 內部類別
+    // =====================================================================
+
+    // 9-1 跑一次路線：順序跟 Swerve_PoseAuto 的狀態機一樣，順便記錄每段的成績
+    static final class AutoRun {
+        enum State { RUN, WAIT, DONE, FAULT }
+
+        final List<SegmentCommand> commands = new ArrayList<>();
+        final List<SegmentResult> results = new ArrayList<>();
+        State state = State.RUN;
+        int index = 0;
+        double elapsedSec = 0.0;
+        private final SwerveSubsystem swerve;
+        private final RobotPhysics physics;
+        private double waitSec = 0.0;
+
+        AutoRun(SwerveSubsystem swerve, RobotPhysics physics, List<PathSegment> segments, AutoGains gains) {
+            this.swerve = swerve;
+            this.physics = physics;
+            commands.addAll(SegmentCommand.createAll(swerve, segments, gains));
+        }
+
+        boolean isRunning() {
+            return state == State.RUN || state == State.WAIT;
+        }
+
+        double getPlannedMps() {
+            return state == State.RUN ? Math.abs(commands.get(index).getFollower().getPlannedMps()) : 0.0;
+        }
+
+        /** 每圈呼叫一次，在 swerve.periodic() 之後 */
+        void step(double dtSec) {
+            if (isRunning()) elapsedSec += dtSec;
+            if (isRunning() && swerve.isPoseLost()) state = State.FAULT;
+            if (state == State.RUN) {
+                driveSegment(dtSec);
+            } else if (state == State.WAIT) {
+                PathSegment next = commands.get(index).segment;
+                if (next.isTurn() || swerve.aimWheels(next.path.getStartTangentRad())) swerve.stopModules();
+                waitSec -= dtSec;
+                if (waitSec <= 0.0) state = State.RUN;
+            } else {
+                swerve.stopModules();
+            }
+        }
+
+        private void driveSegment(double dtSec) {
+            SegmentCommand command = commands.get(index);
+            if (!command.isStarted()) {
+                command.initialize();
+                results.add(new SegmentResult(command));
+            }
+            command.execute();
+            results.get(index).update(physics, dtSec);
+            if (!command.isFinished()) return;
+
+            command.end(false);
+            waitSec = command.runEndAction();
+            if (index == commands.size() - 1) {
+                state = State.DONE;
+                return;
+            }
+            index++;
+            if (waitSec > 0.0) state = State.WAIT;
+        }
+    }
+
+    // 9-2 一段的成績：全部用「車子真正的位置」算，不是程式自己認為的位置
+    static final class SegmentResult {
+        private static final double kAccelFilterSec = 0.03;   // 單位 s：加速度的平滑時間
+        final SegmentCommand command;
+        double overshootCm, lateralCm, errorCm, errorDeg, trackDeg, maxMps, maxAccelMps2, maxDecelMps2;
+        private double lastMps = -1.0, accelMps2 = 0.0;
+
+        SegmentResult(SegmentCommand command) {
+            this.command = command;
+        }
+
+        void update(RobotPhysics physics, double dtSec) {
+            // 9-2-1 離終點多遠；過頭 = 沿行進方向超過終點多少
+            PathSegment segment = command.segment;
+            double dx = physics.x - segment.targetPose.getX(), dy = physics.y - segment.targetPose.getY();
+            double endRad = segment.path.getEndTangentRad();
+            if (!segment.isTurn()) {
+                overshootCm = Math.max(overshootCm, 100 * (dx * Math.cos(endRad) + dy * Math.sin(endRad)));
+            }
+            errorCm = 100 * Math.hypot(dx, dy);
+            errorDeg = Math.toDegrees(SwerveMath.angleWrapRad(physics.headingRad - segment.targetPose.getHeading()));
+            lateralCm = Math.max(lateralCm, 100 * Math.abs(command.getFollower().getLateralErrorMeters()));
+            // 途中車頭離「走到這裡該朝的方向」最多差多少；原地轉一開始本來就差很多，不算
+            if (!segment.isTurn()) {
+                trackDeg = Math.max(trackDeg, Math.abs(Math.toDegrees(command.getFollower().getHeadingTrackErrorRad())));
+            }
+
+            // 9-2-2 車速與加減速
+            double mps = Math.hypot(physics.vx, physics.vy);
+            if (lastMps >= 0.0) accelMps2 += ((mps - lastMps) / dtSec - accelMps2) * Math.min(1.0, dtSec / kAccelFilterSec);
+            lastMps = mps;
+            maxMps = Math.max(maxMps, mps);
+            maxAccelMps2 = Math.max(maxAccelMps2, accelMps2);
+            maxDecelMps2 = Math.max(maxDecelMps2, -accelMps2);
+        }
+
+        Json toJson() {
+            return new Json().put("label", command.segment.label)
+                    .put("result", command.getFollower().getResult().name())
+                    .put("sec", command.getFollower().getElapsedSec())
+                    .put("overshootCm", overshootCm).put("lateralCm", lateralCm)
+                    .put("errorCm", errorCm).put("errorDeg", errorDeg)
+                    .put("maxMps", maxMps).put("maxDecel", maxDecelMps2);
+        }
+    }
+
+    // 9-3 一條測試路線
+    static final class Route {
+        final String id, label;
+        final Function<AutoGains, PathBuilder> builder;
+
+        Route(String id, String label, Function<AutoGains, PathBuilder> builder) {
+            this.id = id;
+            this.label = label;
+            this.builder = builder;
+        }
+    }
+
+    // 9-4 網頁上的一根滑桿；constantName = 要抄回 Constants 的名稱
+    private static final class Slider {
+        final String group, key, label, unit, constantName, hint;
+        final double min, max, step;
+        double savedValue;                                 // 程式裡的值：一開始是 Constants，寫進程式後換成新的
+        final DoubleSupplier getter;
+        final DoubleConsumer setter;
+
+        Slider(String group, String key, String label, String unit, double min, double max, double step,
+               DoubleSupplier getter, DoubleConsumer setter, String constantName, String hint) {
+            this.group = group;
+            this.key = key;
+            this.label = label;
+            this.unit = unit;
+            this.min = min;
+            this.max = max;
+            this.step = step;
+            this.getter = getter;
+            this.setter = setter;
+            this.constantName = constantName;
+            this.hint = hint;
+            savedValue = getter.getAsDouble();
+        }
+
+        void set(double value) {
+            setter.accept(clamp(value, min, max));
+        }
+
+        Json toJson() {
+            return new Json().put("group", group).put("key", key).put("label", label).put("unit", unit)
+                    .put("min", min).put("max", max).put("step", step).put("def", savedValue)
+                    .put("constant", constantName).put("hint", hint);
+        }
+    }
+
+    // 9-5 最小的 JSON 產生器：數字留 4 位小數，NaN 變成 null
+    private static final class Json {
+        private final Map<String, String> fields = new TreeMap<>();
+
+        Json put(String key, Object value) {
+            fields.put(key, write(value));
+            return this;
+        }
+
+        private static String write(Object value) {
+            if (value instanceof Double) {
+                double number = (Double) value;
+                return Double.isNaN(number) || Double.isInfinite(number) ? "null"
+                        : String.valueOf(Math.round(number * 1e4) / 1e4);
+            }
+            if (value instanceof String) {
+                return "\"" + ((String) value).replace("\\", "\\\\").replace("\"", "\\\"")
+                        .replace("\n", "\\n").replace("\r", "").replace("\t", " ") + "\"";
+            }
+            if (value instanceof double[]) {
+                List<Double> list = new ArrayList<>();
+                for (double number : (double[]) value) list.add(number);
+                return write(list);
+            }
+            if (value instanceof List) {
+                List<String> parts = new ArrayList<>();
+                for (Object item : (List<?>) value) parts.add(write(item));
+                return "[" + String.join(",", parts) + "]";
+            }
+            return String.valueOf(value);   // 整數、布林、Json
+        }
+
+        @Override
+        public String toString() {
+            List<String> parts = new ArrayList<>();
+            fields.forEach((key, value) -> parts.add("\"" + key + "\":" + value));
+            return "{" + String.join(",", parts) + "}";
+        }
+    }
+}

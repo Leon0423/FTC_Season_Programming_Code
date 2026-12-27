@@ -1,0 +1,1256 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swerve 電腦模擬器</title>
+<link rel="icon" href="data:,">
+<!--
+  Swerve 電腦模擬器的畫面：只負責顯示和收按鍵，控制與物理都在 Java（SwerveDesktopSim.java）
+  不連外網、不用任何函式庫
+  ! 四輪角度圖、車速圖、狀態列、滑桿一定要直接看得到，不要收起來：好玩的東西只能疊在上面
+
+  JavaScript 分區：
+    1. 小工具           5. 畫圖：場地、車子
+    2. 狀態與通訊       6. 畫圖：速度、輪角
+    3. 鍵盤與手把       7. 狀態列與面板
+    4. 深色 / 淺色、車色 8. 進階頁
+                        9. 啟動
+-->
+<style>
+/* ===== 1. 顏色 ===== */
+:root {
+  --page:#e6ebf1; --surface:#ffffff; --ink:#18202b; --ink2:#5b6675; --line:#e0e6ed; --axis:#b9c3cf; --soft:#eef2f6;
+  --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23d6dde6' stroke-width='2'%3E%3Cpath d='M60 0V20a13 13 0 1 1 0 20V120M0 60H80a13 13 0 1 0 20 0H120'/%3E%3C/svg%3E");   /* 背景：場地的拼接地墊 */
+  --paint:#257de0;   /* 車子的顏色，按右上角的「車色」會換 */
+  --actual:#257de0; --target:#f47230;
+  --good:#0aac23; --warning:#fbb315; --serious:#f18a59; --critical:#dc3c3d;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {
+  --page:#0c1118; --surface:#161d27; --ink:#eaf0f7; --ink2:#98a5b5; --line:#27313f; --axis:#435063; --soft:#202a37;
+  --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%2317202b' stroke-width='2'%3E%3Cpath d='M60 0V20a13 13 0 1 1 0 20V120M0 60H80a13 13 0 1 0 20 0H120'/%3E%3C/svg%3E");
+  --actual:#338ced; --target:#e76624; color-scheme: dark;
+} }
+:root[data-theme=dark] {
+  --page:#0c1118; --surface:#161d27; --ink:#eaf0f7; --ink2:#98a5b5; --line:#27313f; --axis:#435063; --soft:#202a37;
+  --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%2317202b' stroke-width='2'%3E%3Cpath d='M60 0V20a13 13 0 1 1 0 20V120M0 60H80a13 13 0 1 0 20 0H120'/%3E%3C/svg%3E");
+  --actual:#338ced; --target:#e76624; color-scheme: dark;
+}
+
+/* ===== 2. 基本 ===== */
+* { box-sizing: border-box; }
+body { margin:0; background:var(--page) var(--mat); color:var(--ink);
+  font:14px/1.5 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif; }
+h1 { font-size:16px; margin:0; } h2 { font-size:14px; margin:0; } h3 { font-size:13px; margin:14px 0 6px; }
+canvas { display:block; width:100%; touch-action:none; }
+[hidden] { display:none !important; }
+button, select { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--axis);
+  border-radius:8px; padding:5px 12px; cursor:pointer; }
+button:hover { background:var(--soft); }
+button:active { transform:translateY(1px); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline:2px solid var(--actual); outline-offset:2px; }
+button.primary { background:var(--ink); color:var(--surface); border-color:var(--ink); }
+button.small { padding:2px 9px; font-size:12.5px; }
+.muted { color:var(--ink2); font-size:12.5px; }
+.num { font-variant-numeric:tabular-nums; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px; min-width:0; box-shadow:0 2px 0 var(--line); }
+.card h2::before { content:""; display:inline-block; width:5px; height:14px; margin-right:7px; border-radius:3px; background:var(--paint); vertical-align:-2px; }
+.row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.grow { flex:1; }
+.chip { font-size:12.5px; padding:2px 10px; border-radius:99px; background:var(--soft); white-space:nowrap; }
+.segment { display:inline-flex; border:1px solid var(--axis); border-radius:9px; overflow:hidden; }
+.segment button { border:0; border-radius:0; padding:5px 14px; }
+.segment button + button { border-left:1px solid var(--line); }
+.segment button[aria-pressed=true] { background:var(--ink); color:var(--surface); }
+
+/* ===== 3. 版面 ===== */
+/* 上方列像計分板：兩種主題都是深色，下面一條紅、藍聯盟色 */
+header { position:sticky; top:0; z-index:5; padding:10px 16px 14px; color:#eaf0f7;
+  background:linear-gradient(90deg,#d9363b 0 50%,#2f6fe0 50%) bottom/100% 4px no-repeat,#121923;
+  --surface:#1d2734; --soft:#2a3646; --axis:#435063; --line:#2f3b4b; --ink:#eaf0f7; --ink2:#a9b5c4; }
+header .segment button[aria-pressed=true] { background:#eaf0f7; color:#121923; }
+#logo { width:34px; height:34px; }
+#paint i { display:inline-block; width:12px; height:12px; margin-right:6px; border-radius:50%; background:var(--paint); border:2px solid #fff; vertical-align:-1px; }
+#alert { margin:12px 16px 0; padding:8px 12px; border-radius:8px; border:1px solid var(--axis); background:var(--surface); font-weight:600; }
+#alert.bad { border-color:var(--critical); }
+main { display:grid; gap:12px; padding:12px 16px 24px; max-width:1720px; margin:auto;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr) 340px;
+  grid-template-rows:auto auto 1fr;   /* 右邊面板很高時，多的高度留給最下面一列，上面不會被撐開 */
+  grid-template-areas:"tiles tiles side" "field view side" "wide wide side"; align-items:start; }
+#tiles { grid-area:tiles; } #field { grid-area:field; } #view { grid-area:view; } #side { grid-area:side; } #wide { grid-area:wide; }
+@media (max-width:1240px) { main { grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:none;
+  grid-template-areas:"tiles tiles" "field view" "side side" "wide wide"; } }
+@media (max-width:760px) { main { grid-template-columns:minmax(0,1fr); grid-template-rows:none;
+  grid-template-areas:"tiles" "field" "side" "view" "wide"; } }
+#side, #wide { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); align-items:start; }
+
+/* ===== 4. 狀態列 ===== */
+#tiles { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(158px,1fr)); }
+.tile { padding:8px 12px; position:relative; }
+.tile canvas { position:absolute; right:10px; top:10px; width:46px; height:46px; }
+.tile .big { font-size:24px; font-weight:650; line-height:1.25; }
+.tile .big small { font-size:13px; font-weight:400; color:var(--ink2); }
+.state { display:flex; align-items:center; gap:6px; font-size:12.5px; white-space:nowrap; }
+.state i { font-style:normal; font-size:11px; } .state i:empty { display:none; }
+
+/* ===== 5. 圖 ===== */
+#fieldCanvas { aspect-ratio:1; margin-top:8px; }
+.pair { display:grid; grid-template-columns:170px minmax(0,1fr); gap:12px; }
+#carCanvas { aspect-ratio:1; }
+.angles { display:grid; grid-template-columns:1fr 1fr; gap:10px 12px; margin-top:10px; }
+.chart { height:128px; } #speedChart { height:148px; }
+.legend span { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--ink2); margin-right:10px; }
+.legend i { width:20px; height:0; border-top:2px solid var(--actual); }
+.legend .t i { border-top:2px dashed var(--target); }
+#tip { position:fixed; z-index:9; white-space:nowrap; pointer-events:none; background:var(--surface); border:1px solid var(--axis);
+  border-radius:8px; padding:6px 10px; font-size:12.5px; box-shadow:0 4px 14px #0003; }
+
+/* ===== 6. 面板 ===== */
+.slider { display:grid; grid-template-columns:1fr auto; gap:0 8px; margin-top:9px; }
+.slider input { grid-column:1/-1; width:100%; margin:2px 0; accent-color:var(--actual); }
+.slider small { grid-column:1/-1; color:var(--ink2); font-size:12px; line-height:1.35; }
+.slider output { font-weight:600; }
+.changed output::before { content:"● "; color:var(--target); font-size:10px; }
+.keys { display:grid; grid-template-columns:repeat(3,56px); gap:6px; justify-content:center; margin:8px 0; touch-action:none; }
+/* 像真的鍵盤：有厚度，按下去會沉 */
+.keys button { height:46px; padding:0; line-height:1.15; font-weight:600; user-select:none; border-radius:10px; box-shadow:0 4px 0 var(--axis); transition:transform .06s,box-shadow .06s; }
+.keys button.on, .keys button:active { transform:translateY(3px); box-shadow:0 1px 0 var(--axis); }
+.keys small { display:block; font-weight:400; font-size:11px; color:var(--ink2); }
+.keys .on { background:var(--actual); color:#fff; border-color:var(--actual); } .keys .on small { color:#fff; }
+kbd { font:600 12px ui-monospace,Consolas,monospace; background:var(--soft); border:1px solid var(--axis); border-radius:5px; padding:0 6px; }
+.keyhelp { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; font-size:12.5px; margin:8px 0 0; } .keyhelp dd { margin:0; color:var(--ink2); }
+pre { margin:8px 0 0; padding:8px 10px; background:var(--soft); border-radius:8px; font:12px/1.5 ui-monospace,Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.scroll { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; font-size:12.5px; }
+th { text-align:left; color:var(--ink2); font-weight:500; } th, td { padding:5px 8px 5px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+.progress { height:10px; border-radius:5px; background:var(--soft); overflow:hidden; margin:6px 0; } .progress div { height:100%; background:var(--actual); }
+.checks { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; margin-top:8px; font-size:13px; }
+.checks label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+.flow { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin-top:8px; }
+.flow div { border:1px solid var(--line); border-radius:9px; padding:8px 10px; } .flow b { font-size:13px; } .flow p { margin:3px 0 0; font-size:12.5px; white-space:pre-line; }
+#wide .full { grid-column:1/-1; }
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+/* Driver Hub：顏色跟真的一樣，START 綠、STOP 紅 */
+button:disabled { opacity:.45; cursor:default; }
+button.go:enabled { background:#0b7a20; border-color:#0b7a20; color:#fff; }
+button.halt:enabled { background:#c62d2e; border-color:#c62d2e; color:#fff; font-weight:600; }
+#hubText { min-height:11em; }
+.keys.pad { grid-template-columns:repeat(4,56px); }
+/* 在調參網頁的浮動視窗裡（網址有 ?hub）：一欄，由上到下是選程式、場地、手把；圖表到完整的網頁看 */
+[data-embed] :is(header, #tiles, #view, #wide, #teleButtons, #fieldChip, .plain) { display:none; }
+[data-embed] main { display:flex; flex-direction:column; align-items:stretch; gap:10px; padding:10px; }
+[data-embed] #side { display:contents; } [data-embed] #field { order:1; } [data-embed] #padCard { order:2; }
+[data-embed] { scrollbar-width:thin; } [data-embed] #hubText { height:7.5em; min-height:0; overflow-y:auto; } [data-embed] #hubText:empty { display:none; }
+</style>
+</head>
+<body>
+
+<header class="row">
+  <canvas id="logo" title="四顆輪子現在的方向"></canvas>
+  <h1>Swerve 電腦模擬器</h1>
+  <div class="segment" id="tabs">
+    <button data-tab="tele">手動</button><button data-tab="auto">自動</button><button data-tab="hub">Driver Hub</button><button data-tab="more">進階</button>
+  </div>
+  <span class="chip" id="inputChip">鍵盤操作中</span>
+  <span class="chip plain">只用電腦，不用 Driver Hub</span>
+  <button class="halt" data-send="hubStop" id="headerStop" hidden>■ STOP</button>
+  <button class="small" id="faultChip" hidden>▲ 有故障：恢復正常</button>
+  <span class="grow"></span>
+  <button id="pause">暫停</button>
+  <button id="step" title="只跑一圈控制迴圈，然後停住">下一圈</button>
+  <label class="muted">速度
+    <select id="playSpeed">
+      <option value="0.1">0.1×（慢動作）</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+      <option value="1" selected>1×（真實時間）</option><option value="2">2×</option><option value="4">4×（快轉）</option>
+    </select></label>
+  <button id="paint" title="換車子的顏色"><i></i>車色</button>
+  <button id="theme" title="切換深色 / 淺色">深色</button>
+</header>
+<div id="alert" role="alert" hidden></div>
+
+<main>
+  <section id="tiles" aria-label="狀態列"></section>
+
+  <section id="field" class="card">
+    <div class="row">
+      <h2>場地</h2><span class="chip" id="fieldChip"></span><span class="grow"></span>
+      <span id="teleButtons" class="row">
+        <button class="small" data-send="push" data-value="1" title="從右邊撞一下，車子會往左移大約 20 cm">推左</button>
+        <button class="small" data-send="push" data-value="-1" title="從左邊撞一下，車子會往右移大約 20 cm">推右</button>
+        <button class="small" data-send="block" title="把車子按在原地 1.5 秒">擋住</button>
+      </span>
+      <span id="autoButtons" class="row">
+        <button class="small primary" id="start">開始</button><button class="small" data-send="stop">停止</button>
+      </span>
+      <button class="small" data-send="reset">回起點</button>
+    </div>
+    <canvas id="fieldCanvas"></canvas>
+    <div class="row legend" style="margin-top:6px">
+      <span title="越亮越粗 = 越快；灰色痕跡 = 輪胎打滑"><i></i>走過的路</span><span class="t"><i></i>規劃路徑</span><span class="grow"></span>
+      <span class="num" id="trip" title="這趟從起點開始算，按「回起點」歸零；滑鼠移到場地上會改成顯示座標"></span>
+      <button class="small" id="turnField" title="Pedro：x 往右、y 往上；駕駛：推 W 就是往畫面上方">換成駕駛視角</button>
+    </div>
+  </section>
+
+  <section id="view" class="card">
+    <div class="row legend"><h2>輪子與速度</h2><span class="grow"></span>
+      <span class="t"><i></i>目標 / 要求</span><span><i></i>實際</span></div>
+    <div class="pair" style="margin-top:8px">
+      <div><canvas id="carCanvas"></canvas></div>
+      <div><div class="muted">車速（m/s）</div><canvas id="speedChart" class="chart"></canvas></div>
+    </div>
+    <div class="angles" id="angles"></div>
+  </section>
+
+  <aside id="side">
+    <!-- 手動 -->
+    <section class="card" data-panel="tele">
+      <h2>開車</h2>
+      <div class="keys">
+        <button data-key="KeyQ">Q<small>左轉</small></button><button data-key="KeyW">W<small>前</small></button><button data-key="KeyE">E<small>右轉</small></button>
+        <button data-key="KeyA">A<small>左</small></button><button data-key="KeyS">S<small>後</small></button><button data-key="KeyD">D<small>右</small></button>
+      </div>
+      <dl class="keyhelp">
+        <dt><kbd>Shift</kbd></dt><dd>按住 = 推一半</dd>
+        <dt><kbd>G</kbd></dt><dd>把現在的車頭當成「前」（手把 A）</dd>
+        <dt><kbd>H</kbd></dt><dd>鎖車頭 開 / 關（手把 B）：<span id="holdText"></span></dd>
+        <dt><kbd>F</kbd></dt><dd>場地 / 車頭視角（手把 LB）：<span id="viewText"></span></dd>
+        <dt><kbd>T</kbd></dt><dd>路線修正 開 / 關（開 = Swerve_PathTeleOp）：<span id="pathText"></span></dd>
+        <dt><kbd>P</kbd> <kbd>R</kbd></dt><dd>暫停、回起點</dd>
+      </dl>
+      <p class="muted" style="margin:8px 0 0">接上手把按任何一個鍵就能用：左搖桿平移、右搖桿旋轉、十字鍵調速度。</p>
+    </section>
+    <section class="card" data-panel="tele"><h2>速度</h2><div data-sliders="speed"></div></section>
+    <section class="card" data-panel="tele"><h2>轉向 P / D / F <span class="muted">四顆一起改</span></h2>
+      <div data-sliders="turn"></div><div data-copy="turn"></div></section>
+    <!-- 自動 -->
+    <section class="card" data-panel="auto">
+      <h2>測試路線</h2>
+      <div class="row" style="flex-wrap:nowrap;margin-top:8px"><select id="route" style="flex:1;min-width:0"></select>
+        <button onclick="location.href='/path'" title="用滑鼠畫自己的路線，產生 PathBuilder 程式碼">畫路線</button></div>
+      <p class="muted" id="routeHint" style="margin:6px 0 0">車子已放在起點，按「開始」。</p>
+      <div id="segment" hidden><div class="row num"><span id="segText"></span></div><div class="progress"><div id="segBar"></div></div>
+        <div class="muted num" id="segDetail"></div></div>
+    </section>
+    <section class="card" data-panel="auto"><h2>自動的 5 個參數</h2>
+      <p class="muted" style="margin:2px 0 0">改完再跑一次，才會用新的值。</p><div data-sliders="auto"></div><div data-copy="auto"></div></section>
+    <!-- Driver Hub -->
+    <section class="card" data-panel="hub">
+      <h2>選程式</h2>
+      <select id="opMode" aria-label="選 OpMode" style="width:100%;margin-top:8px"></select>
+      <div class="row" style="margin-top:8px"><button id="hubInit">INIT</button><button class="go" data-send="hubStart" id="hubStart">▶ START</button>
+        <button class="halt" data-send="hubStop" id="hubStop">■ STOP</button><span class="grow"></span><b class="num" id="hubTime"></b></div>
+      <p class="muted" id="hubState" style="margin:8px 0 0"></p>
+      <p class="muted" id="padState" style="margin:2px 0 0"></p>
+      <pre id="hubText" aria-label="OpMode 顯示的文字"></pre>
+      <p class="muted plain" style="margin:8px 0 0">跑的是 TeamCode 裡真正的程式。</p>
+    </section>
+    <section class="card" data-panel="hub" id="padCard">
+      <h2>手把 1</h2>
+      <div class="keys">
+        <button data-key="KeyQ">Q<small>右桿 ←</small></button><button data-key="KeyW">W<small>左桿 ↑</small></button><button data-key="KeyE">E<small>右桿 →</small></button>
+        <button data-key="KeyA">A<small>左桿 ←</small></button><button data-key="KeyS">S<small>左桿 ↓</small></button><button data-key="KeyD">D<small>左桿 →</small></button>
+      </div>
+      <div class="keys pad" id="padKeys"></div>
+      <p class="muted" style="margin:8px 0 0">大字是手把的按鍵，小字是鍵盤。<kbd>Shift</kbd> 按住 = 搖桿推一半，空白鍵 = STOP。接上真的手把可以直接用，第二支就是手把 2。</p>
+    </section>
+    <!-- 進階 -->
+    <section class="card" data-panel="more"><h2>故障注入</h2>
+      <p class="muted" style="margin:2px 0 8px">故意弄壞，看車子會變怎樣。先選一顆輪子：</p>
+      <div class="segment" id="pods"></div>
+      <div class="checks" id="podFaults"></div>
+      <label class="slider"><span>零點歪掉</span><output class="num" id="offsetOut"></output>
+        <input type="range" id="offset" min="-90" max="90" step="5"></label>
+      <h3>整台車</h3><div class="checks" id="carFaults"></div>
+      <div class="row" style="margin-top:10px"><button id="clearFaults">全部恢復正常</button></div>
+    </section>
+    <section class="card" data-panel="more"><h2>物理假設 <span class="chip">假設值</span></h2>
+      <p class="muted" style="margin:2px 0 0">這些是猜的，不是量的，也不是要調的參數。拉拉看，確認「猜錯了程式還能不能用」。</p>
+      <div data-sliders="assume"></div></section>
+  </aside>
+
+  <section id="wide">
+    <section class="card full" data-panel="auto"><h2>這次的成績 <span class="muted">用車子真正的位置算，不是程式自己以為的</span></h2>
+      <div class="scroll"><table id="results"></table></div><p class="muted" id="compare" style="margin:6px 0 0"></p></section>
+    <section class="card full" data-panel="more"><h2>每圈在算什麼 <span class="muted">按「暫停」再按「下一圈」可以一步一步看</span></h2><div class="flow" id="flow"></div></section>
+    <section class="card full" data-panel="more"><h2>各輪數值</h2><div class="scroll"><table id="wheelTable"></table></div></section>
+    <section class="card full" data-panel="more"><h2>症狀對照：車子怪怪的，先看這裡</h2>
+      <p class="muted" style="margin:2px 0 6px">按「試試看」會放進同樣的故障並切回手動，照著按鍵開就會看到一樣的症狀。</p>
+      <div class="scroll"><table id="symptoms"></table></div></section>
+  </section>
+</main>
+<div id="tip" hidden></div>
+
+<script>
+'use strict';
+// =====================================================================
+// 1. 小工具
+// =====================================================================
+const $ = id => document.getElementById(id);
+const all = selector => [...document.querySelectorAll(selector)];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const wrap = deg => ((deg + 180) % 360 + 360) % 360 - 180;
+const rad = deg => deg * Math.PI / 180;
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+/** 固定小數位；沒有值顯示 –；不會出現 -0.0 */
+const fix = (v, digits = 1) => v == null ? '–' : (Math.abs(v) < 0.5 / 10 ** digits ? 0 : v).toFixed(digits).replace('-', '−');
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+/** 重畫表格：head = 標題，rows = 每格文字或元素；「=」開頭的標題是數字欄（靠右） */
+function fillTable(table, head, rows) {
+  const cell = (tag, content, i) => {
+    const node = el(tag, null, head[i].startsWith('=') ? 'n' : '');
+    node.append(content);
+    return node;
+  };
+  const line = (tag, cells) => { const tr = el('tr'); tr.append(...cells.map((c, i) => cell(tag, c, i))); return tr; };
+  table.replaceChildren(line('th', head.map(h => h.replace('=', ''))), ...rows.map(r => line('td', r)));
+}
+function store(key, value) {   // 瀏覽器不給存就算了，不影響使用
+  try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch (e) { return null; }
+}
+
+// =====================================================================
+// 2. 狀態與通訊
+// =====================================================================
+let info = null;            // 滑桿、路線、尺寸（開網頁時抓一次）
+let state = null;           // 最新狀態
+let samples = [];           // 圖表資料：[t, 要求, 實際, 目標0, 實際0, …]
+let trail = [];             // 走過的路 [x, y, 車速 m/s]
+let skids = [];             // 打滑的胎痕 [x0, y0, x1, y1]（in）
+let trip = {meters: 0, best: 0};   // 這趟走多遠、最快多快
+let effects = [];           // 場地上的特效 {kind, x, y, from}：hit 被撞、done 跑完
+let braking = 0, rolled = [0, 0, 0, 0], spin = 0;   // 煞車燈（0 ~ 1）、每顆輪子的胎紋位置（格）、側面輪胎的位置（格）
+let path = [];              // 規劃路徑 [x0, y0, x1, y1, …]
+let pathVersion = -1;
+let tab = 'tele';
+const waiting = {};         // 滑桿拉動中的值，下一次通訊一起送
+const kWindowSec = 8;       // 圖表顯示最近幾秒
+const kEmbed = new URLSearchParams(location.search).has('hub');   // 嵌在調參網頁裡，直接打開 Driver Hub
+
+async function send(key, value = '', index = 0) {
+  const reply = await fetch(`/api/set?k=${key}&v=${value}&i=${index}`, {method: 'POST'}).then(r => r.json());
+  if (!reply.ok) showAlert(reply.error);
+}
+
+let busy = false;
+async function tick() {
+  if (busy) return;
+  busy = true;
+  try {
+    if (!info) await loadInfo();
+    for (const key of Object.keys(waiting)) { const v = waiting[key]; delete waiting[key]; await send(key, v); }
+    const since = samples.length ? samples[samples.length - 1][0] : 0;
+    const next = await fetch('/api/tick?since=' + since, {method: 'POST', body: readInput()}).then(r => r.json());
+    if (state && next.t < state.t) samples = [];            // 模擬器重新啟動過
+    if (next.pathVersion !== pathVersion) await loadPath(next.pathVersion);
+    acceptState(next);
+    $('alert').dataset.lost = '';
+  } catch (e) {
+    $('alert').dataset.lost = '1';
+    await new Promise(done => setTimeout(done, 500));
+  }
+  updateAlert();
+  busy = false;
+}
+
+async function loadInfo() {
+  info = await fetch('/api/info').then(r => r.json());
+  buildSliders();
+  buildOpModes();
+  $('route').replaceChildren(...info.routes.map((r, i) => { const o = el('option', r.label); o.value = i; return o; }));
+}
+
+async function loadPath(version) {
+  path = (await fetch('/api/path').then(r => r.json())).xy;
+  pathVersion = version;
+  newTrip();
+}
+
+function acceptState(next) {
+  const first = !state, before = state;
+  state = next;
+  samples.push(...next.samples);
+  while (samples.length && samples[0][0] < next.t - 2 * kWindowSec) samples.shift();
+  // 走過的路：車子被放回起點（一次跳很遠）就重新畫
+  const last = trail[trail.length - 1], here = [next.robot.x, next.robot.y, next.robot.mps];
+  const moved = last ? Math.hypot(here[0] - last[0], here[1] - last[1]) : 99;
+  if (moved > 20) newTrip();
+  if (moved > 0.3) trail.push(here);
+  if (trail.length > 1500) trail.shift();
+  if (before && before.pathVersion === next.pathVersion) liven(before, next);   // 版本變了 = 剛被放回起點，那一下不算開車
+  if (first && kEmbed) send('hub');
+  if (first) showTab(kEmbed || next.hub.on ? 'hub' : next.auto.on ? 'auto' : 'tele');
+  drawAll();
+  updatePanels();
+}
+
+function newTrip() { trail = []; skids = []; trip = {meters: 0, best: 0}; }
+
+/** 讓畫面活起來的東西：里程、胎痕、輪子滾動、煞車燈、跑完放彩帶。只看資料，不影響模擬 */
+function liven(before, now) {
+  const dt = now.t - before.t, a = before.robot, b = now.robot;
+  if (dt <= 0 || dt > 1) return;
+  const inches = Math.hypot(b.x - a.x, b.y - a.y);
+  if (inches > 20) return;                              // 被放回起點
+  trip.meters += inches * 0.0254;
+  trip.best = Math.max(trip.best, b.mps);
+  braking += ((a.mps - b.mps) / dt > 1.5 ? 1 : 0) * 0.5 - braking * 0.5;
+  now.wheels.forEach((wheel, i) => {
+    // ! 一次最多滾 0.35 格：照真的距離畫，快的時候會看起來停住或倒著滾
+    const step = clamp(wheel.mps / info.maxMps, -1, 1) * 0.35 * Math.min(1, dt / 0.033);
+    rolled[i] += step;
+    spin += Math.abs(step) / 4;
+    if (wheel.slip < 0.15) return;                      // 跟狀態列「打滑中」同一個標準
+    skids.push([...onField(a, wheel), ...onField(b, wheel)]);
+  });
+  if (skids.length > 1200) skids.splice(0, skids.length - 1200);
+  if (now.auto.state === 'DONE' && before.auto.state !== 'DONE' && now.auto.results.every(r => ['ARRIVED', 'PASSED'].includes(r.result))) celebrate('done');
+}
+/** 輪子在場地上的位置（in） */
+function onField(robot, wheel) {
+  const [front, right] = wheelSpot(wheel.pos), c = Math.cos(rad(robot.deg)), s = Math.sin(rad(robot.deg));
+  return [robot.x + c * front + s * right, robot.y + s * front - c * right];
+}
+const kCalm = matchMedia('(prefers-reduced-motion: reduce)');   // 系統設定「減少動畫」時不放特效
+function celebrate(kind) { if (state && !kCalm.matches) effects.push({kind, x: state.robot.x, y: state.robot.y, from: performance.now()}); }
+
+// 提醒：一次只顯示最重要的一件事
+let note = '', noteUntil = 0;
+function showAlert(text) { note = text; noteUntil = Date.now() + 5000; }
+function updateAlert() {
+  let text = '';
+  if ($('alert').dataset.lost) text = '✕ 連不到模擬器：到 Android Studio 上方選「DesktopSim」按 ▶（或點兩下 run.bat）重新打開，這裡會自動接上。';
+  else if (state.crash) text = '✕ 控制程式出錯，已暫停：' + state.crash;
+  else if (state.auto.error) text = '✕ ' + state.auto.error;
+  else if (state.hub.on && state.hub.error) text = '✕ OpMode 出錯：' + state.hub.error;
+  else if (state.robot.poseLost) text = '▲ Pinpoint 斷線：位置不可信。' + (state.hub.on ? '' : state.auto.on ? '自動會停車。' : '手動還能開，但場地視角不會跟著車頭更新。');
+  else if (state.robot.stalled) text = '▲ 轉向卡住：' + state.robot.stalled;
+  $('alert').classList.toggle('bad', text !== '');
+  if (Date.now() < noteUntil) text = text ? note + '　' + text : note;   // 兩句一起顯示，提示才不會被警告蓋掉
+  $('alert').textContent = text;
+  $('alert').hidden = !text;
+}
+
+// =====================================================================
+// 3. 鍵盤與手把
+// =====================================================================
+const pressed = new Set();
+let half = false, padButtons = [], stickName = '';
+const kDriveKeys = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'];
+// * Driver Hub 分頁的手把按鍵：鍵盤 → [第幾個按鍵（瀏覽器手把的順序，Java 的 setPad 也照這個）, 手把上的名稱, 鍵盤上的字]
+const kPadKeys = {
+  KeyJ: [2, 'X', 'J'], KeyI: [3, 'Y', 'I'], KeyK: [0, 'A', 'K'], KeyL: [1, 'B', 'L'],
+  ArrowLeft: [14, '十字 ←', '←'], ArrowUp: [12, '十字 ↑', '↑'], ArrowDown: [13, '十字 ↓', '↓'], ArrowRight: [15, '十字 →', '→'],
+  KeyU: [4, 'LB', 'U'], KeyO: [5, 'RB', 'O'], KeyN: [6, 'LT', 'N'], KeyM: [7, 'RT', 'M'],
+  Digit1: [8, 'Back', '1'], Digit2: [9, 'Start', '2'], Digit3: [10, 'L3', '3'], Digit4: [11, 'R3', '4'],
+};
+const kCommandKeys = {
+  KeyG: () => send('resetView'), KeyH: () => send('headingHold'), KeyF: () => send('fieldRelative'),
+  KeyT: () => send('pathCorrection'),
+  KeyP: () => send('pause', state.paused ? 0 : 1), KeyR: () => send('reset'),
+};
+
+/** 空白鍵、Esc、調參網頁的 STOP：在浮動視窗裡跑 Swerve_Tuner 時，停的是調參網頁的測試，不是整個程式 */
+function stopFromKey() {
+  if (state && state.hub.on && state.hub.phase !== 'IDLE' && !(kEmbed && state.hub.tuner)) send('hubStop');
+}
+/** 放開所有按鍵 */
+function releaseAll() {
+  pressed.clear();
+  half = false;
+  all('.keys button').forEach(b => b.classList.remove('on'));
+}
+function setKey(code, down) {
+  if (down) pressed.add(code); else pressed.delete(code);
+  all(`.keys [data-key=${code}]`).forEach(b => b.classList.toggle('on', down));
+  tick();   // * 馬上送出，不等下一次更新：按鍵才不會慢最多 33 ms
+  if (down && state && state.auto.on) showAlert('現在是自動模式，切到「手動」才能開車。');
+}
+
+// * 用 event.code（鍵盤位置）：開著中文輸入法也能開車
+addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.target.tagName === 'SELECT') return;
+  if (event.target.type === 'range' && event.code.startsWith('Arrow')) return;
+  half = event.shiftKey;
+  const hub = state && state.hub.on;
+  if (kEmbed && !event.repeat && ['Space', 'Escape'].includes(event.code)) parent.postMessage(event.code, '*');   // 調參網頁那邊的車子也要停
+  if (hub && ['Space', 'Escape'].includes(event.code)) { event.preventDefault(); stopFromKey(); return; }
+  if (kDriveKeys.includes(event.code) || (hub && kPadKeys[event.code])) { event.preventDefault(); if (!event.repeat) setKey(event.code, true); }
+  else if (kCommandKeys[event.code] && !event.repeat && state && (!hub || event.code === 'KeyR')) kCommandKeys[event.code]();
+});
+addEventListener('keyup', event => { half = event.shiftKey; if (pressed.has(event.code)) setKey(event.code, false); });
+// ! 切到別的視窗時收不到「放開」，不清掉的話車子會一直跑
+addEventListener('blur', releaseAll);
+document.addEventListener('visibilitychange', releaseAll);
+$('padKeys').append(...Object.entries(kPadKeys).map(([code, [, name, key]]) => {
+  const button = el('button', name);
+  button.dataset.key = code;
+  button.append(el('small', key));
+  return button;
+}));
+all('.keys button').forEach(button => {
+  button.addEventListener('pointerdown', event => { event.preventDefault(); button.setPointerCapture(event.pointerId); setKey(button.dataset.key, true); });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(type, () => setKey(button.dataset.key, false));
+});
+
+/** 兩支手把：leftX,leftY,rightX,rightY,LT,RT,按鍵，中間用「;」隔開；跟 FTC 搖桿一樣，往前推 = 負、往右 = 正。鍵盤算在第一支 */
+function readInput() {
+  // * 手把不用先點網頁，看得到這一頁就能用；有些鍵盤、滑鼠也會自稱是手把，標準的排前面
+  const pads = !document.hidden && navigator.getGamepads ? [...navigator.getGamepads()].filter(p => p && p.connected)
+    .sort((a, b) => (b.mapping === 'standard') - (a.mapping === 'standard')) : [];
+  const padName = p => p.id.replace(/\(.*/, '').trim().slice(0, 24) || '已連接';
+  $('padState').textContent = !pads.length ? '手把：還沒接。插上 USB 後，按手把上任何一個鍵。'
+    : pads.slice(0, 2).map((p, i) => `手把 ${i + 1}：${padName(p)}`).join('、') + (pads[0].mapping === 'standard' ? '' : '。▲ 按鍵可能對不上：背面有 D / X 開關的，切到 X');
+  stickName = pads.length ? padName(pads[0]) : '';
+  if (pads.length > 1) stickName += ' + 另一支';
+  if (pads[0]) readPadButtons(pads[0]);
+  const one = padValues(pads[0]), two = padValues(pads[1]);
+  if (Math.abs(one[0]) + Math.abs(one[1]) + Math.abs(one[2]) <= 0.08) one.splice(0, 3, ...keySticks());
+  for (const code of pressed) {
+    if (!kPadKeys[code]) continue;
+    const i = kPadKeys[code][0];
+    if (i === 6 || i === 7) one[i - 2] = 1; else one[6] |= 1 << i;
+  }
+  const body = one.join(',') + ';' + two.join(','), idle = !/[1-9]/.test(body);
+  // * 同時開著兩個模擬器網頁時，沒在用的那一個不要一直送「沒有按」，會蓋掉正在開車的那一個
+  const skip = idle && lastIdle && (document.hidden || !document.hasFocus());
+  lastIdle = idle;
+  return skip ? '' : body;
+}
+let lastIdle = false;
+function padValues(pad) {
+  if (!pad) return [0, 0, 0, 0, 0, 0, 0];
+  const value = i => pad.buttons[i] ? pad.buttons[i].value : 0;
+  return [0, 1, 2, 3].map(i => pad.axes[i] || 0).concat(value(6), value(7), pad.buttons.reduce((sum, b, i) => b.pressed ? sum | 1 << i : sum, 0));
+}
+/** 鍵盤當搖桿：[leftX, leftY, rightX] */
+function keySticks() {
+  const key = code => pressed.has(code) ? 1 : 0;
+  const x = key('KeyD') - key('KeyA'), y = key('KeyS') - key('KeyW'), turn = key('KeyE') - key('KeyQ');
+  const scale = (half ? 0.5 : 1) / Math.max(1, Math.hypot(x, y));   // 斜推時長度也是 1，跟真的搖桿一樣
+  return [x * scale, y * scale, turn * (half ? 0.5 : 1)];
+}
+function readPadButtons(pad) {
+  const now = pad.buttons.map(b => b.pressed);
+  const click = (i, action) => { if (now[i] && !padButtons[i]) action(); };
+  const add = (key, change) => send(key, clamp(state.values[key] + change, 10, 100));
+  if (state && !state.hub.on) {   // Driver Hub 模式下按鍵是給 OpMode 的
+    click(0, () => send('resetView')); click(1, () => send('headingHold')); click(4, () => send('fieldRelative'));
+    click(12, () => add('drivePercent', 10)); click(13, () => add('drivePercent', -10));
+    click(15, () => add('turnPercent', 10)); click(14, () => add('turnPercent', -10));
+  }
+  padButtons = now;
+}
+
+// =====================================================================
+// 4. 深色 / 淺色、車色
+// =====================================================================
+let color = {};             // 畫布用的顏色，換主題時重讀
+function setTheme(theme) {
+  if (theme) document.documentElement.dataset.theme = theme;
+  for (const name of ['surface', 'ink', 'ink2', 'line', 'axis', 'soft', 'actual', 'target', 'good', 'warning', 'critical', 'paint']) color[name] = css('--' + name);
+  $('theme').textContent = isDark() ? '淺色' : '深色';
+  drawAll();
+}
+const kPaints = {藍: '#257de0', 紅: '#d9363b', 紫: '#8257e6', 綠: '#12905a'};
+function setPaint(name) {
+  if (!kPaints[name]) name = '藍';
+  document.documentElement.style.setProperty('--paint', kPaints[name]);
+  store('paint', name);
+  setTheme();
+}
+function isDark() {
+  return (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+}
+
+// =====================================================================
+// 5. 畫圖：場地、車子
+// =====================================================================
+/** 準備畫布：大小跟著版面，高 DPI 螢幕也不會糊；回傳 {g, w, h}（單位是畫面 px） */
+function begin(canvas) {
+  const w = canvas.clientWidth, h = canvas.clientHeight, ratio = devicePixelRatio || 1;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(h * ratio);
+  }
+  const g = canvas.getContext('2d');
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.font = '11px system-ui,"Microsoft JhengHei",sans-serif';
+  g.lineJoin = g.lineCap = 'round';
+  return {g, w, h};
+}
+function line(g, points, stroke, width = 2, dash = []) {
+  g.beginPath();
+  points.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+  g.strokeStyle = stroke; g.lineWidth = width; g.setLineDash(dash);
+  g.stroke();
+  g.setLineDash([]);
+}
+function arrow(g, x, y, dx, dy, stroke, width = 2) {
+  const length = Math.hypot(dx, dy);
+  if (length < 3) return;
+  const ux = dx / length, uy = dy / length, head = Math.min(6, length * 0.6);
+  line(g, [[x, y], [x + dx, y + dy]], stroke, width);
+  line(g, [[x + dx - head * (ux + uy * 0.7), y + dy - head * (uy - ux * 0.7)], [x + dx, y + dy],
+    [x + dx - head * (ux - uy * 0.7), y + dy - head * (uy + ux * 0.7)]], stroke, width);
+}
+
+const fieldImage = new Image();
+fieldImage.onload = () => drawAll();
+fieldImage.src = '/field.png';
+// * field.png 要順時針轉 90° 才跟場地座標（左下角 = 0, 0）對得上，2026-12-25 使用者確認；圖若換一季要再確認
+const kFieldImageTurnDeg = 90;   // 單位 deg，順時針
+const kFieldImageScale = 1518, kFieldImageCut = 15;   // field.png 少了左、上各約 15 px 的邊
+const kOnField = {actual: '#5aa6f5', target: '#ff8a4c'};   // 場地圖是深色的，兩種主題都用亮色
+let driverView = store('driverView') === '1';
+
+/** 場地 (in) ↔ 畫面 (px)；駕駛視角 = 場地 +x 朝畫面上方 */
+function fieldMap(w) {
+  const left = 26, size = w - left - 8, k = size / 144;
+  return driverView
+    ? {left, size, k, to: (x, y) => [left + size - y * k, 8 + size - x * k], from: (px, py) => [(8 + size - py) / k, (left + size - px) / k], turn: 90}
+    : {left, size, k, to: (x, y) => [left + x * k, 8 + size - y * k], from: (px, py) => [(px - left) / k, (8 + size - py) / k], turn: 0};
+}
+
+function drawField() {
+  const {g, w} = begin($('fieldCanvas'));
+  const map = fieldMap(w), {left, size, k} = map, bottom = 8 + size;
+  // 5-1 場地圖
+  g.save();
+  g.beginPath(); g.rect(left, 8, size, size); g.clip();
+  g.fillStyle = '#2a2a2a'; g.fillRect(left, 8, size, size);
+  if (fieldImage.complete && fieldImage.naturalWidth) {
+    const scale = size / kFieldImageScale;
+    g.save();
+    g.translate(left + size / 2, 8 + size / 2);
+    g.rotate(rad(kFieldImageTurnDeg - map.turn));
+    g.globalAlpha = 0.55;
+    g.drawImage(fieldImage, -size / 2 + kFieldImageCut * scale, -size / 2 + kFieldImageCut * scale,
+      fieldImage.naturalWidth * scale, fieldImage.naturalHeight * scale);
+    g.restore();
+  }
+  // 5-2 規劃路徑、走過的路
+  const planned = [];
+  for (let i = 0; i + 1 < path.length; i += 2) planned.push(map.to(path[i], path[i + 1]));
+  if (planned.length) {
+    line(g, planned, '#000a', 5);
+    line(g, planned, kOnField.target, 2.5, [8, 6]);
+    dot(g, planned[planned.length - 1], kOnField.target);
+  }
+  for (const [x0, y0, x1, y1] of skids) line(g, [map.to(x0, y0), map.to(x1, y1)], '#d8d8d850', 3);
+  drawTrail(g, map);
+  // 5-3 車子；程式以為的位置差超過 2 in 時，另外畫一個虛線框
+  const r = state.robot;
+  drawRobot(g, map, r);
+  if (Math.hypot(r.seenX - r.x, r.seenY - r.y) > 2) drawGhost(g, map, r);
+  drawEffects(g, map);
+  g.restore();
+  // 5-4 座標軸
+  g.fillStyle = color.ink2;
+  for (let v = 0; v <= 144; v += 24) {
+    const [ax, ay] = driverView ? [left + size - v * k, bottom - v * k] : [left + v * k, bottom - v * k];
+    line(g, [[ax, bottom], [ax, bottom + 3]], color.axis, 1); line(g, [[left - 3, ay], [left, ay]], color.axis, 1);
+    g.textAlign = 'center'; g.textBaseline = 'top'; if (v < 144 || driverView) g.fillText(v, clamp(ax, left, w - 10), bottom + 5);
+    g.textAlign = 'right'; g.textBaseline = 'middle'; if (v) g.fillText(v, left - 5, ay);
+  }
+  g.fillStyle = '#fff'; g.textAlign = 'left'; g.textBaseline = 'top';
+  g.fillText(driverView ? '↑ x (in)' : '↑ y (in)', left + 5, 13);
+  if (driverView) { g.fillText('← y (in)', left + 5, bottom - 17); return; }
+  g.fillStyle = color.ink; g.textAlign = 'right';
+  g.fillText('x (in) →', w - 4, bottom + 5);
+}
+function dot(g, [x, y], fill) { g.beginPath(); g.arc(x, y, 5, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = 2; g.strokeStyle = '#000a'; g.stroke(); }
+
+/** 走過的路：分 4 級，越快越亮越粗；同一級的連成一條再畫，才不會太慢 */
+function drawTrail(g, map) {
+  const level = p => clamp(Math.ceil(p[2] / info.maxMps * 4), 1, 4);
+  for (let i = 1, from = 0; i < trail.length; i++) {
+    if (i + 1 < trail.length && level(trail[i + 1]) === level(trail[i])) continue;
+    const part = trail.slice(from, i + 1).map(p => map.to(p[0], p[1])), rank = level(trail[i]);
+    line(g, part, '#0008', 2 + rank);
+    line(g, part, ['', '#3f6f9f', '#4b8fd2', '#5aa6f5', '#a5d2ff'][rank], 1 + rank);
+    from = i;
+  }
+}
+/** 特效：hit = 被撞的衝擊圈，done = 跑完放彩帶 */
+function drawEffects(g, map) {
+  const now = performance.now(), long = {hit: 450, done: 1600};   // 單位 ms
+  effects = effects.filter(e => now - e.from < long[e.kind]);
+  for (const e of effects) {
+    const part = (now - e.from) / long[e.kind], [x, y] = map.to(e.x, e.y);
+    g.globalAlpha = 1 - part;
+    if (e.kind === 'hit') {
+      for (const wide of [40, 60]) { g.beginPath(); g.arc(x, y, 14 + wide * part, 0, 7); g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke(); }
+    } else {
+      for (let i = 0; i < 44; i++) {   // 每一片的方向與速度固定，不用另外記
+        const a = i * 2.4, far = (40 + i * 37 % 90) * Math.sqrt(part), px = x + Math.cos(a) * far, py = y + Math.sin(a) * far + 70 * part * part;
+        g.save(); g.translate(px, py); g.rotate(a + part * 9);
+        g.fillStyle = ['#ffd23f', '#ff6b6b', '#5aa6f5', '#5fd38a', '#fff'][i % 5]; g.fillRect(-4, -2, 8, 4); g.restore();
+      }
+    }
+    g.globalAlpha = 1;
+  }
+}
+
+/** 車子：車頭有燈光，煞車時車尾亮紅燈；四顆輪子畫方向與速度箭頭 */
+function drawRobot(g, map, r) {
+  const [cx, cy] = map.to(r.x, r.y), half = info.robotIn / 2 * map.k;
+  g.save();
+  g.translate(cx, cy);
+  g.rotate(-rad(r.deg + map.turn));
+  const beam = g.createLinearGradient(half, 0, half * 4.2, 0);
+  beam.addColorStop(0, '#fff6c855'); beam.addColorStop(1, '#fff6c800');
+  g.fillStyle = beam;
+  g.beginPath(); g.moveTo(half, -half * 0.7); g.lineTo(half * 4.2, -half * 1.9); g.lineTo(half * 4.2, half * 1.9); g.lineTo(half, half * 0.7); g.fill();
+  g.fillStyle = color.paint; g.strokeStyle = '#000'; g.lineWidth = 1.5;
+  g.beginPath(); g.roundRect(-half, -half, 2 * half, 2 * half, 5); g.fill(); g.stroke();
+  g.fillStyle = '#f4f6f9';
+  g.beginPath(); g.roundRect(-half + 3, -half + 3, 2 * half - 6, 2 * half - 6, 3); g.fill();
+  g.fillStyle = '#ffe58a'; for (const side of [-1, 1]) g.fillRect(half - 2.5, side * half * 0.62 - 2.5, 3, 5);
+  g.fillStyle = braking > 0.3 ? '#ff2d2d' : '#7a2020'; for (const side of [-1, 1]) g.fillRect(-half - 0.5, side * half * 0.62 - 3, 3, 6);
+  g.fillStyle = '#191919';
+  g.beginPath(); g.moveTo(half - 3, 0); g.lineTo(half - 11, -6); g.lineTo(half - 11, 6); g.fill();
+  for (const wheel of state.wheels) {
+    const [x, y] = wheelSpot(wheel.pos).map(v => v * map.k);
+    const a = -rad(wheel.deg), size = 2.2 * map.k;
+    line(g, [[x - Math.cos(a) * size, y + -Math.sin(a) * size], [x + Math.cos(a) * size, y + Math.sin(a) * size]], '#191919', 3.5);
+    const speed = wheel.mps * 9 * map.k / 3;
+    arrow(g, x, y, Math.cos(a) * speed, Math.sin(a) * speed, '#1666c0', 2);
+  }
+  g.restore();
+  // 手動時標出「推 W 會往哪走」
+  if (!state.auto.on && !state.hub.on) {
+    const a = -rad((state.tele.fieldRelative ? r.deg - r.seenDeg : r.deg) + map.turn), from = half * 1.6;
+    const x = cx + Math.cos(a) * from, y = cy + Math.sin(a) * from;
+    arrow(g, x, y, Math.cos(a) * 16, Math.sin(a) * 16, '#fff', 2);
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('W', x + Math.cos(a) * 26, y + Math.sin(a) * 26);
+  }
+}
+/** 第 pos 顆輪子在車上的位置：[往前, 往右]（in，畫布座標 y 往下 = 車子右邊） */
+function wheelSpot(pos) {
+  return [(pos < 2 ? 1 : -1) * info.wheelBaseIn / 2, (pos % 2 ? 1 : -1) * info.trackIn / 2];
+}
+function drawGhost(g, map, r) {
+  const [x, y] = map.to(r.seenX, r.seenY), half = info.robotIn / 2 * map.k;
+  g.save(); g.translate(x, y); g.rotate(-rad(r.seenDeg + map.turn));
+  g.strokeStyle = '#ff6b6b'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(-half, -half, 2 * half, 2 * half);
+  g.setLineDash([]); g.restore();
+  g.fillStyle = '#ff9d9d'; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText('程式以為在這裡', x, y - half * 1.45);
+}
+
+/** 車子近看：車頭朝上；虛線 = 目標方向，輪胎 = 真正的方向（胎紋往哪滾、多快跟著輪速），箭頭 = 往哪推、多快；輪胎外圈實線 = 對準了，虛線 = 還在轉 */
+function drawCar() {
+  const {g, w} = begin($('carCanvas'));
+  const k = w / 21, half = info.robotIn / 2 * k;
+  g.translate(w / 2, w / 2 + 4);
+  g.fillStyle = color.soft; g.strokeStyle = color.paint; g.lineWidth = 3;
+  g.beginPath(); g.roundRect(-half, -half, 2 * half, 2 * half, 10); g.fill(); g.stroke();
+  for (const side of [-1, 1]) line(g, [[-half * 0.6, -half * 0.6 * side], [half * 0.6, half * 0.6 * side]], color.axis, 4);
+  g.fillStyle = color.ink2; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText('▲ 車頭', 0, -half - 2);
+  for (const [i, wheel] of state.wheels.entries()) {
+    const [front, right] = wheelSpot(wheel.pos), x = right * k, y = -front * k, size = 3.1 * k;
+    const ready = wheel.targetDeg == null || Math.abs(wrap(wheel.targetDeg - wheel.deg)) < 3;
+    g.beginPath(); g.arc(x, y, size, 0, 7); g.fillStyle = color.surface; g.fill();
+    g.strokeStyle = ready ? color.good : color.axis; g.lineWidth = 1.5; g.setLineDash(ready ? [] : [3, 3]); g.stroke(); g.setLineDash([]);
+    const along = deg => [-Math.sin(rad(deg)), -Math.cos(rad(deg))];
+    const [dx, dy] = along(wheel.deg);
+    if (wheel.targetDeg != null) {
+      const [tx, ty] = along(wheel.targetDeg);
+      line(g, [[x - tx * size * 1.25, y - ty * size * 1.25], [x + tx * size * 1.25, y + ty * size * 1.25]], color.target, 2, [5, 4]);
+    }
+    drawTire(g, x, y, Math.atan2(dy, dx), size * 0.75, size * 0.3, rolled[i]);
+    const speed = wheel.mps / info.maxMps * size * 1.5;
+    arrow(g, x, y, dx * speed, dy * speed, color.actual, 2.5);
+    g.fillStyle = color.ink2; g.textBaseline = 'middle';
+    g.fillText(wheel.name, x + Math.sign(right) * size * 1.05, y - Math.sign(front) * size * 1.05);
+  }
+}
+
+/** 俯視的輪胎，胎紋跟著滾；angle 是畫布角度，phase = 滾了幾格 */
+function drawTire(g, x, y, angle, long, wide, phase) {
+  g.save(); g.translate(x, y); g.rotate(angle);
+  g.beginPath(); g.roundRect(-long, -wide, 2 * long, 2 * wide, 3); g.fillStyle = color.ink; g.fill(); g.clip();
+  const gap = long / 2, shift = (phase % 1 + 1) % 1 * gap;
+  for (let at = -long + shift; at < long; at += gap) line(g, [[at, -wide], [at, wide]], color.surface, 1.5);
+  g.restore();
+}
+/** 左上角的小標誌：四顆輪子真的跟著車子轉 */
+function drawLogo() {
+  const {g, w} = begin($('logo')), c = w / 2;
+  g.beginPath(); g.roundRect(1, 1, w - 2, w - 2, 8); g.fillStyle = color.paint; g.fill();
+  for (const wheel of state.wheels) {
+    const [front, right] = wheelSpot(wheel.pos), a = -Math.PI / 2 - rad(wheel.deg), x = c + Math.sign(right) * w * 0.22, y = c - Math.sign(front) * w * 0.22;
+    line(g, [[x - Math.cos(a) * 4.5, y - Math.sin(a) * 4.5], [x + Math.cos(a) * 4.5, y + Math.sin(a) * 4.5]], '#fff', 4);
+  }
+}
+
+// =====================================================================
+// 6. 畫圖：速度、輪角
+// =====================================================================
+const charts = [];          // {canvas, title, min, max, ticks, target, actual, unit, wraps}
+let hover = null;           // 滑鼠停在圖上：{chart, fraction, x, y}
+
+function addChart(canvas, options) {
+  charts.push({canvas, ...options});
+  canvas.addEventListener('pointermove', event => {
+    const box = canvas.getBoundingClientRect(), left = 34;
+    hover = {chart: charts.find(c => c.canvas === canvas), fraction: clamp((event.clientX - box.left - left) / (box.width - left - 6), 0, 1), x: event.clientX, y: event.clientY};
+    drawCharts();
+  });
+  canvas.addEventListener('pointerleave', () => { hover = null; $('tip').hidden = true; drawCharts(); });
+}
+
+function drawCharts() {
+  if (!state) return;
+  charts.forEach(drawChart);
+  if (hover) showTip();
+}
+
+function drawChart(chart) {
+  const {g, w, h} = begin(chart.canvas);
+  const left = 34, right = w - 6, top = 6, bottom = h - 18, end = state.t;
+  const px = t => right + (t - end) / kWindowSec * (right - left);
+  const py = v => bottom - (v - chart.min) / (chart.max - chart.min) * (bottom - top);
+  // 6-1 格線與刻度
+  g.fillStyle = color.ink2; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (const tick of chart.ticks) { line(g, [[left, py(tick)], [right, py(tick)]], tick ? color.line : color.axis, 1); g.fillText(fix(tick, chart.digits), left - 5, py(tick)); }
+  g.textBaseline = 'top'; g.textAlign = 'left'; g.fillText(`${kWindowSec} 秒前`, left, bottom + 4);
+  g.textAlign = 'right'; g.fillText('現在', right, bottom + 4);
+  // 6-2 兩條線：先畫實際，目標（虛線）疊在上面
+  g.save(); g.beginPath(); g.rect(left, 0, right - left, h); g.clip();
+  drawSeries(g, chart, chart.actual, color.actual, [], px, py);
+  drawSeries(g, chart, chart.target, color.target, [5, 4], px, py);
+  const newest = samples[samples.length - 1];
+  if (newest && newest[chart.actual] != null) { g.beginPath(); g.arc(right - 4, py(newest[chart.actual]), 4, 0, 7); g.fillStyle = color.actual; g.fill(); g.strokeStyle = color.surface; g.lineWidth = 2; g.stroke(); }
+  if (hover) { const x = left + hover.fraction * (right - left); line(g, [[x, top], [x, bottom]], color.ink2, 1); }
+  g.restore();
+}
+
+function drawSeries(g, chart, column, stroke, dash, px, py) {
+  g.beginPath();
+  let last = null;
+  for (const row of samples) {
+    let v = row[column];
+    // 目標畫在實際線旁邊：實際 179°、目標 −179° 只差 2°，不要畫成上下兩端
+    if (chart.wraps && column === chart.target && v != null) v = row[chart.actual] + wrap(v - row[chart.actual]);
+    if (row[0] < state.t - kWindowSec - 0.1 || v == null) { last = null; continue; }
+    const jump = last == null || (chart.wraps && Math.abs(v - last) > 180);   // 跨過 ±180° 時斷開，不要拉一條直線
+    jump ? g.moveTo(px(row[0]), py(v)) : g.lineTo(px(row[0]), py(v));
+    last = v;
+  }
+  g.strokeStyle = stroke; g.lineWidth = 2; g.setLineDash(dash); g.stroke(); g.setLineDash([]);
+}
+
+function showTip() {
+  const t = state.t - (1 - hover.fraction) * kWindowSec, chart = hover.chart;
+  const row = samples.reduce((best, r) => Math.abs(r[0] - t) < Math.abs(best[0] - t) ? r : best, samples[0] || [0]);
+  const tip = $('tip'), value = column => fix(row[column], chart.wraps ? 1 : 2) + chart.unit;
+  tip.replaceChildren(el('div', `${chart.title}，${fix(state.t - t, 1)} 秒前`, 'muted'), el('div', chart.wraps ? '目標 ' + value(chart.target) : '要求 ' + value(chart.target)), el('div', '實際 ' + value(chart.actual)));
+  tip.hidden = false;
+  tip.style.left = clamp(hover.x + 14, 0, innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = clamp(hover.y + 14, 0, innerHeight - tip.offsetHeight - 8) + 'px';
+}
+
+function drawAll() {
+  if (!state || !info) return;
+  drawLogo();
+  drawField();
+  if (kEmbed) return;   // 浮動視窗裡沒有圖表
+  drawCar();
+  drawCharts();
+}
+
+// =====================================================================
+// 7. 狀態列與面板
+// =====================================================================
+const kStates = {good: ['●', '--good'], warning: ['▲', '--warning'], critical: ['✕', '--critical'], none: ['', '--ink2']};
+const worstUntil = {};      // 一閃而過的狀況（打滑、快翹起）多留 0.6 秒才看得到
+const kLevels = ['none', 'good', 'warning', 'critical'];
+
+/** 狀態列的一格：大字、狀態（圖示 + 文字） */
+function tile(id, title, big, unit, level, text) {
+  let box = $('tile-' + id);
+  if (!box) {
+    box = el('div', null, 'card tile num');
+    box.id = 'tile-' + id;
+    box.append(el('div', title, 'muted'), el('div', null, 'big'), el('div', null, 'state'), el('canvas'));
+    $('tiles').append(box);
+  }
+  const held = worstUntil[id];
+  if (held && Date.now() < held.until && kLevels.indexOf(held.level) > kLevels.indexOf(level)) ({level, text} = held);
+  else if (level === 'warning' || level === 'critical') worstUntil[id] = {level, text, until: Date.now() + 600};
+  const icon = el('i', kStates[level][0]);
+  icon.style.color = css(kStates[level][1]);
+  box.children[1].replaceChildren(big + ' ', el('small', unit));
+  box.children[2].replaceChildren(icon, text);
+  drawGauge[id]({...begin(box.children[3]), c: 23, level: kStates[level][1].slice(2)});
+}
+/** 弧形錶：part = 指到哪裡（0 ~ 1），mark = 另外標一條線 */
+function arc({g, c}, part, stroke, mark) {
+  const from = Math.PI * 0.75, sweep = Math.PI * 1.5, ring = (a, b, s, w) => { g.beginPath(); g.arc(c, c, 18, a, b); g.strokeStyle = s; g.lineWidth = w; g.stroke(); };
+  ring(from, from + sweep, color.soft, 6);
+  if (part > 0.01) ring(from, from + sweep * clamp(part, 0, 1), stroke, 6);
+  if (mark > 0.01) { const a = from + sweep * clamp(mark, 0, 1); line(g, [[c + Math.cos(a) * 13, c + Math.sin(a) * 13], [c + Math.cos(a) * 22, c + Math.sin(a) * 22]], color.ink, 2); }
+}
+/** 狀態列右邊的小圖；數字與文字都還在旁邊，這裡只是一眼看懂 */
+const drawGauge = {
+  speed: pen => {   // 時速錶；黑線 = 這趟最快
+    const part = state.robot.mps / info.maxMps, a = Math.PI * (0.75 + 1.5 * clamp(part, 0, 1));
+    arc(pen, part, color.actual, trip.best / info.maxMps);
+    line(pen.g, [[pen.c, pen.c], [pen.c + Math.cos(a) * 11, pen.c + Math.sin(a) * 11]], color.ink, 2.5);
+  },
+  heading: ({g, c}) => {   // 羅盤：箭頭方向跟場地圖上的車頭一樣
+    g.beginPath(); g.arc(c, c, 19, 0, 7); g.fillStyle = color.soft; g.fill();
+    for (let i = 0; i < 4; i++) line(g, [[c + Math.cos(i * Math.PI / 2) * 16, c + Math.sin(i * Math.PI / 2) * 16], [c + Math.cos(i * Math.PI / 2) * 19, c + Math.sin(i * Math.PI / 2) * 19]], color.axis, 2);
+    g.translate(c, c); g.rotate(-rad(state.robot.deg + (driverView ? 90 : 0)));
+    g.beginPath(); g.moveTo(13, 0); g.lineTo(-9, -8); g.lineTo(-5, 0); g.lineTo(-9, 8); g.closePath(); g.fillStyle = color.paint; g.fill();
+  },
+  battery: ({g, c, level}) => {   // 8 V 空、13 V 滿
+    const cells = clamp(Math.ceil((state.robot.volts - 8) / 5 * 4), 0, 4);
+    g.beginPath(); g.roundRect(c - 10, 6, 20, 36, 4); g.strokeStyle = color.axis; g.lineWidth = 2; g.stroke();
+    g.fillStyle = color.axis; g.fillRect(c - 4, 2, 8, 4);
+    for (let i = 0; i < 4; i++) { g.fillStyle = i < cells ? color[level] : color.soft; g.fillRect(c - 7, 33.5 - i * 8, 14, 6); }
+  },
+  accel: pen => arc(pen, state.robot.accel / state.robot.tipLimit, color[pen.level]),   // 滿 = 會翹起來
+  grip: ({g, c, level}) => {   // 側面的輪胎，跟著車速滾；打滑時後面有煙
+    const a = spin * Math.PI / 3;
+    g.beginPath(); g.arc(c + 5, c, 16, 0, 7); g.fillStyle = color.ink; g.fill();
+    g.beginPath(); g.arc(c + 5, c, 9, 0, 7); g.fillStyle = color.surface; g.fill();
+    for (let i = 0; i < 3; i++) { const b = a + i * Math.PI / 3; line(g, [[c + 5 - Math.cos(b) * 9, c - Math.sin(b) * 9], [c + 5 + Math.cos(b) * 9, c + Math.sin(b) * 9]], color.axis, 2); }
+    if (level !== 'good') for (const [x, y] of [[2, 40], [8, 43], [0, 33]]) { g.beginPath(); g.arc(x + 3, y - 2, 4, 0, 7); g.fillStyle = color[level]; g.fill(); }
+  },
+};
+
+function updateTiles() {
+  const r = state.robot, tip = r.accel / r.tipLimit;
+  tile('speed', '車速', fix(r.mps, 2), 'm/s', 'none', `旋轉 ${fix(r.degPerSec, 0)} °/s`);
+  tile('heading', '朝向', fix(r.deg, 1), '°', 'none', `x ${fix(r.x)}、y ${fix(r.y)} in`);
+  tile('battery', '電池', fix(r.volts, 1), 'V', r.volts < 8.5 ? 'critical' : r.volts < 10 ? 'warning' : 'good',
+    r.volts < 8.5 ? 'Hub 可能重開機' : r.volts < 10 ? `偏低，${fix(r.amps, 0)} A` : `正常，${fix(r.amps, 0)} A`);
+  tile('accel', '加速度', fix(r.accel, 1), 'm/s²', tip > 1 ? 'critical' : tip > 0.75 ? 'warning' : 'good',
+    tip > 1 ? '可能翹起來！' : tip > 0.75 ? '快要翹起來' : `平穩（${fix(r.tipLimit, 1)} 會翹）`);
+  tile('grip', '輪胎打滑', fix(r.slip, 2), 'm/s', r.slip > 0.6 ? 'critical' : r.slip > 0.15 ? 'warning' : 'good',
+    r.slip > 0.15 ? '打滑中' : '抓得住');
+}
+
+function showTab(name) {
+  tab = name;
+  all('#tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === name));
+  all('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== name; });
+}
+all('#tabs button').forEach(button => button.onclick = () => {
+  const name = button.dataset.tab;
+  if (['tele', 'auto'].includes(name) && hubBusy()) return;
+  showTab(name);
+  if (name === 'hub') send('hub'); else if (name !== 'more') send('auto', name === 'auto' ? 1 : 0);
+  releaseAll();
+});
+
+// 7-1 滑桿：照 Java 給的表產生
+const sliderBoxes = {};
+function buildSliders() {
+  all('[data-sliders]').forEach(box => box.replaceChildren());
+  for (const s of info.sliders) {
+    const box = el('label', null, 'slider'), input = el('input'), output = el('output', null, 'num');
+    Object.assign(input, {type: 'range', min: s.min, max: s.max, step: s.step});
+    box.append(el('span', s.label), output, input);
+    if (s.hint) box.append(el('small', s.hint));
+    input.oninput = () => { waiting[s.key] = input.value; input.dataset.touched = Date.now(); showSlider(s, +input.value); };
+    document.querySelector(`[data-sliders=${s.group}]`).append(box);
+    sliderBoxes[s.key] = {box, input, output};
+  }
+}
+function showSlider(s, value) {
+  const digits = s.step < 0.001 ? 4 : s.step < 0.01 ? 3 : s.step < 0.1 ? 2 : s.step < 1 ? 1 : 0, {box, output} = sliderBoxes[s.key];
+  const changed = Math.abs(value - s.def) > s.step / 10;
+  output.textContent = `${value.toFixed(digits)} ${s.unit}` + (changed ? `（原本 ${s.def.toFixed(digits)}）` : '');
+  box.classList.toggle('changed', changed);
+  return changed ? digits : -1;
+}
+function updateSliders() {
+  const lines = {turn: [], auto: []};
+  for (const s of info.sliders) {
+    const {input} = sliderBoxes[s.key], value = state.values[s.key];
+    if (Date.now() - (input.dataset.touched || 0) < 400) continue;   // 正在拉，不要搶
+    input.value = value;
+    const digits = showSlider(s, value);
+    if (digits >= 0 && s.group === 'auto') lines.auto.push(`${s.constant} = ${value.toFixed(digits)};`);
+    if (digits >= 0 && s.group === 'turn') lines.turn = [`四顆輪子：new PidfGains(${['turnP', 'turnD', 'turnF'].map(k => +state.values[k].toFixed(4)).join(', ')})`];
+  }
+  for (const group of ['turn', 'auto']) showCopy(document.querySelector(`[data-copy=${group}]`), lines[group], group);
+}
+/** 改過的值：確定要用就按一下，直接寫進 Constants.java */
+function showCopy(box, lines, group) {
+  const text = lines.join('\n');
+  if (box.dataset.text === text) return;
+  box.dataset.text = text;
+  box.replaceChildren();
+  if (!text) return;
+  const button = el('button', '確定，寫進 Constants.java'), told = el('p', '模擬調好的只是起點，上車還要再試。', 'muted');
+  button.type = 'button';
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      for (const key of Object.keys(waiting)) { const v = waiting[key]; delete waiting[key]; await send(key, v); }   // 剛拉的那一下也要算
+      const reply = await fetch('/api/constants?group=' + group, {method: 'POST'}).then(r => r.json());
+      if (!reply.ok) throw new Error(reply.error);
+      const fresh = await fetch('/api/info').then(r => r.json());
+      fresh.sliders.forEach((s, i) => { info.sliders[i].def = s.def; });   // 「原本」換成剛寫進去的值
+      box.dataset.text = '';
+      box.replaceChildren(el('p', '● 已寫進 Constants.java。重新安裝到機器人才會生效。', 'muted'));
+    } catch (error) {
+      told.textContent = '✕ ' + error.message;
+      button.disabled = false;
+    }
+  };
+  box.append(el('h3', '要保留這組數字'), el('pre', text), button, told);
+}
+
+// 7-2 手動
+function updateTele() {
+  const tele = state.tele;
+  $('inputChip').textContent = stickName ? '手把：' + stickName : kEmbed && !document.hasFocus() ? '點這裡才能用鍵盤開車' : '鍵盤操作中';
+  $('holdText').textContent = {off: '關', waiting: '開（轉動中，放開旋轉就鎖）', locked: `開，鎖在 ${fix(tele.holdDeg, 0)}°`}[tele.hold];
+  $('viewText').textContent = tele.fieldRelative ? '場地' : '車頭';
+  $('pathText').textContent = !tele.pathCorrection ? '關' : tele.fieldRelative ? '開' : '車頭視角不能用';
+  $('trip').textContent = mouseText || `這趟 ${fix(trip.meters)} m，最快 ${fix(trip.best, 2)} m/s`;
+}
+
+// 7-3 自動
+const kResults = {RUNNING: '行駛中', ARRIVED: '● 到點', PASSED: '● 通過', END_TIMEOUT: '▲ 尾端逾時', SEGMENT_TIMEOUT: '✕ 段逾時'};
+const kAutoStates = {IDLE: '等待開始', RUN: '行駛中', WAIT: '等待中', DONE: '跑完了', FAULT: '斷線停車', STOPPED: '已停止'};
+let previousRun = null, thisRun = null;
+function updateAuto() {
+  const auto = state.auto, results = auto.results || [];
+  if (document.activeElement !== $('route')) $('route').value = auto.route;
+  $('start').textContent = auto.state === 'IDLE' ? '開始' : '重來';
+  $('routeHint').hidden = auto.state !== 'IDLE';
+  $('segment').hidden = !auto.label;
+  if (auto.label) {
+    $('segText').textContent = `${kAutoStates[auto.state]}：第 ${auto.index + 1} / ${auto.count} 段，${auto.label}`;
+    $('segBar').style.width = auto.state === 'DONE' ? '100%' : clamp(100 * auto.progress / Math.max(0.01, auto.length), 0, 100) + '%';
+    $('segDetail').textContent = `離終點 ${fix(auto.toEndCm)} cm，偏離路徑 ${fix(auto.lateralCm)} cm，朝向差 ${fix(auto.headingErrDeg)}°，共 ${fix(auto.elapsed)} s`;
+  }
+  fillTable($('results'), ['段', '結果', '=時間 s', '=過頭 cm', '=終點差 cm', '=朝向差 °', '=偏離路徑 cm', '=最快 m/s', '=最大減速 m/s²'],
+    results.map((r, i) => [`${i + 1}. ${r.label}`, kResults[r.result], fix(r.sec, 2), fix(r.overshootCm), fix(r.errorCm),
+      fix(r.errorDeg), fix(r.lateralCm), fix(r.maxMps, 2), fix(r.maxDecel)]));
+  if (!results.length) $('results').replaceChildren(el('tr', '跑完會顯示每一段的時間與誤差。', 'muted'));
+  // 跟上一次比：同一條路線才比
+  if (auto.state === 'DONE' && !(thisRun && thisRun.t === auto.elapsed && thisRun.version === state.pathVersion)) {
+    previousRun = thisRun;
+    thisRun = {version: state.pathVersion, route: auto.route, t: auto.elapsed, over: Math.max(...results.map(r => r.overshootCm)),
+      error: Math.max(...results.map(r => r.errorCm)), deg: Math.max(...results.map(r => Math.abs(r.errorDeg)))};
+  }
+  const describe = run => `${fix(run.t, 2)} s、過頭 ${fix(run.over)} cm、終點差 ${fix(run.error)} cm、朝向差 ${fix(run.deg)}°`;
+  $('compare').textContent = auto.state === 'DONE' && previousRun && previousRun.route === thisRun.route
+    ? `這次：${describe(thisRun)}。上一次：${describe(previousRun)}。` : '';
+}
+$('route').onchange = event => { send('route', event.target.value); event.target.blur(); };
+$('start').onclick = () => { newTrip(); send('start'); };
+
+// 7-4 Driver Hub
+const kPhases = {IDLE: '沒有在跑', INIT: 'INIT 中', RUNNING: '執行中', STOPPING: '停止中'};
+/** 選單：自動、手動分兩組；上次選的會記住 */
+function buildOpModes() {
+  const group = (label, auto) => {
+    const box = el('optgroup');
+    box.label = label;
+    info.opModes.forEach((o, i) => { if (o.auto === auto) { const item = el('option', o.name); item.value = i; box.append(item); } });
+    return box;
+  };
+  $('opMode').replaceChildren(...[group('自動', true), group('手動', false)].filter(box => box.children.length));
+  if (!info.opModes.length) $('opMode').append(el('option', '沒有 OpMode：看執行視窗的編譯訊息'));
+  const last = info.opModes.findIndex(o => o.name === store('opMode'));
+  if (last >= 0) $('opMode').value = last;
+}
+/** true = OpMode 還在跑，不能切走（順便提醒） */
+function hubBusy() {
+  const busy = state && state.hub.on && state.hub.phase !== 'IDLE';
+  if (busy) showAlert('OpMode 還在跑，先按 STOP。');
+  return busy;
+}
+function updateHub() {
+  const {hub} = state, idle = hub.phase === 'IDLE', mode = info.opModes[hub.opMode];
+  $('headerStop').hidden = !hub.on || idle;
+  $('step').disabled = $('playSpeed').disabled = hub.on;   // OpMode 只能用真實時間跑
+  $('pause').disabled = hub.on && !state.paused;
+  $('opMode').disabled = !idle;
+  if (!idle) $('opMode').value = hub.opMode;
+  $('hubInit').disabled = !idle || !info.opModes.length;
+  $('hubStart').disabled = !hub.ready;
+  $('hubStop').disabled = idle || hub.phase === 'STOPPING';
+  $('hubTime').textContent = hub.phase !== 'RUNNING' ? '' : mode.auto ? `剩 ${fix(Math.max(0, 30 - hub.sec), 0)} s` : `${fix(hub.sec, 0)} s`;
+  $('hubState').textContent = idle ? hub.notice || '選好按 INIT，準備好再按 START。' : hub.ready ? `${mode.name}：準備好了，按 START 開始` : `${mode.name}：${kPhases[hub.phase]}`;
+  if (hub.tuner) $('hubState').textContent += '，「模擬練習」正接著這台車';
+  $('hubText').textContent = [hub.warning && '▲ ' + hub.warning, hub.error && '✕ ' + hub.error, hub.text].filter(Boolean).join('\n');
+}
+$('opMode').onchange = event => { store('opMode', info.opModes[event.target.value].name); event.target.blur(); };
+// 調參網頁上方的 STOP（只收停止，別的指令不收）
+addEventListener('message', event => { if (event.source === parent && event.data === 'hubStop') stopFromKey(); });
+// ! 嵌著的時候被關掉就看不到了：OpMode 要跟著停
+if (kEmbed) addEventListener('pagehide', () => navigator.sendBeacon('/api/set?k=hubStop&v=&i=0'));
+$('hubInit').onclick = () => send('hubInit', $('opMode').value);
+
+// 7-5 其他按鈕
+all('[data-send]').forEach(button => button.onclick = () => {
+  send(button.dataset.send, button.dataset.value || '');
+  if (['push', 'block'].includes(button.dataset.send)) celebrate('hit');
+});
+$('paint').onclick = () => { const names = Object.keys(kPaints); setPaint(names[(names.indexOf(store('paint') || '藍') + 1) % names.length]); };
+$('pause').onclick = () => send('pause', state.paused ? 0 : 1);
+$('step').onclick = () => send('step');
+$('playSpeed').onchange = event => { send('playSpeed', event.target.value); event.target.blur(); };
+$('theme').onclick = () => { setTheme(isDark() ? 'light' : 'dark'); store('theme', isDark() ? 'dark' : 'light'); };
+$('turnField').onclick = () => { driverView = !driverView; store('driverView', driverView ? '1' : '0'); drawAll(); };
+let mouseText = '';         // 滑鼠在場地上的座標；空 = 不在場地上，那一格改顯示里程
+$('fieldCanvas').onpointerleave = () => { mouseText = ''; };
+$('fieldCanvas').onpointermove = event => {
+  if (!state) return;
+  const box = $('fieldCanvas').getBoundingClientRect(), [x, y] = fieldMap(box.width).from(event.clientX - box.left, event.clientY - box.top);
+  mouseText = x >= 0 && x <= 144 && y >= 0 && y <= 144 ? `滑鼠 x ${fix(x)}、y ${fix(y)} in` : '';
+};
+
+function updatePanels() {
+  updateTiles();
+  updateSliders();
+  updateTele();
+  updateAuto();
+  updateHub();
+  if (tab === 'more') updateMore();
+  const auto = state.auto;
+  $('teleButtons').hidden = false;
+  $('autoButtons').hidden = !auto.on;
+  $('fieldChip').textContent = state.hub.on ? 'Driver Hub：' + kPhases[state.hub.phase] : auto.on ? '自動：' + kAutoStates[auto.state] : `手動，${state.tele.fieldRelative ? '場地' : '車頭'}視角`;
+  $('turnField').textContent = driverView ? '換成 Pedro 視角' : '換成駕駛視角';
+  $('faultChip').hidden = turnFBefore == null && !Object.values(state.faults).some(list => list.some(v => v !== 0));
+  $('pause').textContent = state.paused ? '繼續' : '暫停';
+  if (document.activeElement !== $('playSpeed')) $('playSpeed').value = String(state.playSpeed);
+}
+
+// =====================================================================
+// 8. 進階頁
+// =====================================================================
+const kPods = ['FL 左前', 'FR 右前', 'BL 左後', 'BR 右後'];
+const kPodFaults = {driveReversed: '驅動馬達裝反', servoReversed: '轉向伺服裝反', encoderDead: '編碼器沒訊號', jammed: '轉向卡死', weak: '驅動力只剩 40%'};
+const kCarFaults = {swapped: 'FL、FR 名稱填反', pinpointDead: 'Pinpoint 斷線', podsUnplugged: '里程輪線掉了', xPodReversed: 'X 測距輪裝反', yPodReversed: 'Y 測距輪裝反'};
+let pod = 0;
+
+function buildFaults() {
+  $('pods').append(...kPods.map((name, i) => { const b = el('button', name.slice(0, 2)); b.title = name; b.onclick = () => { pod = i; updateMore(); }; return b; }));
+  const check = (box, key, name, index) => {
+    const label = el('label'), input = el('input');
+    input.type = 'checkbox'; input.dataset.fault = key;
+    input.onchange = () => send('fault.' + key, input.checked ? 1 : 0, index());
+    label.append(input, name); box.append(label);
+  };
+  for (const [key, name] of Object.entries(kPodFaults)) check($('podFaults'), key, name, () => pod);
+  for (const [key, name] of Object.entries(kCarFaults)) check($('carFaults'), key, name, () => 0);
+  $('offset').oninput = () => { send('fault.offsetDeg', $('offset').value, pod); };
+}
+
+// 8-1 症狀對照：症狀都是在這個模擬裡真的看到的
+//     [症狀, 可能原因, 怎麼確認, 試試看要放的故障 [[名稱, 值, 第幾顆輪子], …], 要按的鍵]
+const kSymptoms = [
+  ['直推就很慢，車頭一直偏', '一顆驅動馬達方向反了', '把車架高，輕推前進，看哪顆往後滾；改那顆 PodConfig 的「驅動反轉」', [['driveReversed', 1, 0]], '按住 W'],
+  ['直推正常，一換方向就有一顆輪子狂轉不停', '那顆轉向伺服方向反了', '架高後用手轉輪子，讀到的角度逆時針要變大；改 PodConfig 的「轉向反轉」', [['servoReversed', 1, 0]], '先 W 再按 A'],
+  ['一顆輪子狂轉，而且畫面顯示「轉向卡住」', '編碼器線鬆了，讀數不會變', '用手轉那顆輪子，看電壓有沒有跟著變', [['encoderDead', 1, 0]], '先 W 再按 A'],
+  ['直推正常，橫移幾乎推不動、車頭被帶偏', '一顆轉向卡死', '關電用手轉那顆輪子，看是不是卡住', [['jammed', 1, 0]], '先 W 再按 A'],
+  ['直推時車頭慢慢轉', '一顆輪子的零點歪了', '把四顆輪子扳正，重跑 Test_2_AutoSetOffset', [['offsetDeg', 30, 0]], '按住 W'],
+  ['推前進卻往旁邊斜著走、走不快，車頭不轉；原地旋轉特別慢', '四顆零點都歪一樣多（校正時沒扳正）', '重跑 Test_2_AutoSetOffset，扳正時用直尺靠著', [['offsetDeg', 30, 0], ['offsetDeg', 30, 1], ['offsetDeg', 30, 2], ['offsetDeg', 30, 3]], '按住 W'],
+  ['推前進幾乎不動，電流卻很大', '左前、右前的名稱填反，前後輪互相頂', '一次只給一顆馬達出力，看動的是不是那顆', [['swapped', 1, 0]], '按住 W'],
+  ['推前進會歪著走，程式以為的位置往後退', 'X 測距輪（前後）方向反了', '用手把車往前推，Pinpoint 的 x 要變大', [['xPodReversed', 1, 0]], '按住 W'],
+  ['往左推會歪著走，程式以為的位置往右跑', 'Y 測距輪（左右）方向反了', '用手把車往左推，Pinpoint 的 y 要變大', [['yPodReversed', 1, 0]], '按住 A'],
+  ['車頭轉過之後，推 W 不再往前', 'Pinpoint 斷線，程式不知道車頭轉了', '檢查 I2C 線；自動會自己停車', [['pinpointDead', 1, 0]], '先按 E 轉一下，再按 W'],
+  ['手動正常，但程式的位置停住不動', '里程輪的線掉了', '檢查里程輪插到 Pinpoint 的線；自動會自己停車', [['podsUnplugged', 1, 0]], '按住 W'],
+  ['輪子到位前拖很久，旋轉變慢', '轉向 F 太小', '用調參網頁的「量 F 與轉速前饋」量好，填進 F', [['turnF', 0]], '先 W 再按 A'],
+  ['車子在走，輪子一直小幅抖', '轉向 F 太大（或 P 太大）', 'F 減 0.02 再試，直到不抖', [['turnF', 0.7]], '先 W 再按 A'],
+];
+function buildSymptoms() {
+  fillTable($('symptoms'), ['看到什麼', '可能原因', '實車上怎麼確認', '模擬'], kSymptoms.map(([see, cause, how, faults, keys]) => {
+    const button = el('button', '試試看', 'small');
+    button.onclick = () => trySymptom(faults, keys, cause);
+    return [see, cause, how, button];
+  }));
+}
+let turnFBefore = null;     // 試「F 太大 / 太小」之前的值，恢復正常時放回去
+async function clearFaults() {
+  await send('clearFaults');
+  if (turnFBefore != null) await send('turnF', turnFBefore);
+  turnFBefore = null;
+  noteUntil = 0;
+}
+$('clearFaults').onclick = $('faultChip').onclick = clearFaults;
+async function trySymptom(faults, keys, cause) {
+  if (hubBusy()) return;
+  const oldTurnF = turnFBefore ?? state.values.turnF;   // 要在恢復之前先記，畫面上的值會慢一拍
+  await clearFaults();
+  if (faults[0][0] === 'turnF') turnFBefore = oldTurnF;
+  await send('auto', 0);
+  await send('reset');
+  for (const [key, value, index] of faults) await send(key === 'turnF' ? key : 'fault.' + key, value, index);
+  showTab('tele');
+  scrollTo({top: 0, behavior: 'smooth'});
+  showAlert(`已放進故障：${cause}。${keys} 看看；看完按最上面的「有故障：恢復正常」。`);
+}
+
+function updateMore() {
+  if (!state) return;
+  // 8-2 故障開關
+  all('#pods button').forEach((b, i) => b.setAttribute('aria-pressed', i === pod));
+  all('[data-fault]').forEach(input => { const v = state.faults[input.dataset.fault]; input.checked = (v.length > 1 ? v[pod] : v[0]) !== 0; });
+  const offset = state.faults.offsetDeg[pod];
+  if (document.activeElement !== $('offset')) $('offset').value = offset;
+  $('offsetOut').textContent = fix(offset, 0) + '°';
+  // 8-3 每圈在算什麼
+  const {tele, auto, robot, wheels} = state, four = (key, digits) => wheels.map(w => `${w.name} ${fix(w[key], digits)}`).join('　');
+  const steps = state.hub.on
+    ? [['1. 正在跑的 OpMode', `${state.hub.opMode < 0 ? '還沒選' : info.opModes[state.hub.opMode].name}\n${kPhases[state.hub.phase]}`],
+      ['2. 程式要求的車速', `${fix(samples.length ? samples[samples.length - 1][1] : null, 2)} m/s（– = 這個程式沒有）`]]
+    : auto.on
+    ? [['1. 走到哪裡了', auto.label ? `進度 ${fix(auto.progress * 100)} / ${fix(auto.length * 100)} cm\n離終點 ${fix(auto.toEndCm)} cm` : '還沒開始'],
+      ['2. 計畫速度', auto.label ? `計畫 ${fix(auto.planned, 2)}，實際 ${fix(robot.mps, 2)} m/s\n偏離 ${fix(auto.lateralCm)} cm、朝向差 ${fix(auto.headingErrDeg)}°` : '–']]
+    : [['1. 搖桿（扣掉死區）', `前 ${fix(tele.stick[0], 2)}　左 ${fix(tele.stick[1], 2)}　轉 ${fix(tele.stick[2], 2)}`],
+      ['2. 速度命令（限制加速度後）', `前 ${fix(tele.command[0], 2)}　左 ${fix(tele.command[1], 2)} m/s\n轉 ${fix(tele.command[2], 2)} rad/s`]];
+  steps.push(['3. 換算成四顆輪子的角度 (°)', four('targetDeg', 0)], ['4. 轉向 P / D / F → 轉向功率', four('turn', 2)],
+    ['5. 驅動功率（輪子沒對準會先降）', `對準程度 ${fix(robot.driveScale * 100, 0)}%\n${four('drive', 2)}`],
+    ['6. 物理結果', `車速 ${fix(robot.mps, 2)} m/s\n旋轉 ${fix(robot.degPerSec, 0)} °/s、${fix(robot.amps, 0)} A`]);
+  $('flow').replaceChildren(...steps.map(([title, text]) => { const box = el('div'); box.append(el('b', title), el('p', text, 'num')); return box; }));
+  // 8-4 各輪數值
+  fillTable($('wheelTable'), ['輪子', '=目標 °', '=程式讀到 °', '=真正 °', '=還差 °', '=轉向功率', '=驅動功率', '=輪速 m/s', '=打滑 m/s', '狀態'],
+    wheels.map(w => [w.name, fix(w.targetDeg), fix(w.readDeg), fix(w.deg), w.targetDeg == null ? '–' : fix(wrap(w.targetDeg - w.readDeg)),
+      fix(w.turn, 2), fix(w.drive, 2), fix(w.mps, 2), fix(w.slip, 2), w.stalled ? '▲ 轉向卡住' : w.slip > 0.15 ? '▲ 打滑' : '正常']));
+}
+
+// =====================================================================
+// 9. 啟動
+// =====================================================================
+addChart($('speedChart'), {title: '車速', min: 0, max: 2.4, ticks: [0, 1, 2], digits: 0, target: 1, actual: 2, unit: ' m/s'});
+kPods.forEach((name, i) => {
+  const box = el('div'), canvas = el('canvas', null, 'chart');
+  box.append(el('div', name + '：輪子角度（°）', 'muted'), canvas);
+  $('angles').append(box);
+  addChart(canvas, {title: name, min: -200, max: 200, ticks: [-180, -90, 0, 90, 180], digits: 0, target: 3 + 2 * i, actual: 4 + 2 * i, unit: '°', wraps: true});
+});
+buildFaults();
+buildSymptoms();
+showTab('tele');
+document.body.toggleAttribute('data-embed', kEmbed);
+if (kEmbed) $('opMode').previousElementSibling.append(' ', $('inputChip'), ' ', $('faultChip'));   // 上方列收起來了，這兩個還是要看得到
+setTheme(new URLSearchParams(location.search).get('theme') || store('theme'));
+setPaint(store('paint') || '藍');
+new ResizeObserver(drawAll).observe(document.querySelector('main'));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTheme());
+setInterval(tick, 33);
+</script>
+</body>
+</html>
