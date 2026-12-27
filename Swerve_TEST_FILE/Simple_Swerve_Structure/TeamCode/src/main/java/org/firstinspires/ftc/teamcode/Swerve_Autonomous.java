@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode;
 
 import static com.pedropathing.api.Paths.curve;
 import static com.pedropathing.api.Paths.line;
+import static com.pedropathing.api.Paths.through;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
@@ -28,7 +29,11 @@ import java.util.List;
  *
  * 座標：場地座標，in / rad，逆時針為正；startPose 是車子一開始在場地的哪裡
  *
- * 流程：走路徑 → 到點做動作 → 停留 → 下一段；最後一段正常到點，會自己守住位置（逾時就不會）
+ * 動作有兩種，都寫成 2-2 的 function：
+ *   定點動作      addStep(..., 停留秒數, this::arrive1)       到點後做，車子停在原地等「停留秒數」
+ *   邊走邊做      addStep(...).whileDriving(0.5, this::drive2)  這段走到 50% 時做，車子不會停
+ *
+ * 流程：走路徑（途中做邊走邊做的動作）→ 到點做動作 → 停留 → 下一段；最後一段正常到點，會自己守住位置（逾時就不會）
  *   - 逾時：每段給 2 s + 路徑長 / 10，走不到就停車、跳下一段（避免被擋住後整場不動）
  *   - 讀不到 Pinpoint 超過 0.2 s：直接結束自動，不再移動
  *
@@ -73,8 +78,9 @@ public class Swerve_Autonomous extends OpObject {
     // =====================================================================
 
     /**
-     * 所有路徑都寫在這裡
+     * 2-1 所有路徑都寫在這裡
      *   直線：line(起點, 終點)；曲線：curve(起點, 控制點, 終點)
+     *   經過這些點的曲線：through(起點, 中間點, 終點)
      *   朝向：.constant(角度) 固定不轉；.linear(起點, 終點) 邊走邊轉
      *   限速：最後加 .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.4))，數字越小越慢（0.4 大約是最高速的 6 成，0.7 以上等於沒限）
      *
@@ -83,17 +89,48 @@ public class Swerve_Autonomous extends OpObject {
      * ! 走不到 6 in 又要轉很多時，到點那一刻車頭還沒轉完，動作不要放在這一段
      */
     private void buildSteps() {
-        // TODO: 換成實際場地位置
-        Pose score = new Pose(24, 0, 0);                         // 往前 24 in
-        Pose pickup = new Pose(24, 24, Math.toRadians(90));      // 往左 24 in 並轉 90°
-        Pose curveControl = new Pose(0, 24);                     // 回程曲線的控制點
-        startPose = new Pose(0, 0, 0);
+        startPose = new Pose(133.5, 54, Math.toRadians(-90));
 
-        // TODO: () -> { } 裡放得分 / 拿取動作，並把停留時間改成動作需要的時間
-        addStep("去得分點", line(startPose, score).constant(0), 1.0, () -> { });
-        addStep("去拿取點", line(score, pickup).linear(score, pickup), 1.0, () -> { });
-        addStep("曲線回起點", curve(pickup, curveControl, startPose).linear(pickup, startPose), 0.0, () -> { });
+        // TODO: 有定點動作的那一段，把停留秒數 0 改成動作需要的時間；0 = 不等，動作一開始車子就走下一段
+        // * 其他段也想邊走邊做：同樣在最後加 .whileDriving(走到幾成, 動作)，一段可以加很多個
+        addStep("第 1 段", line(new Pose(133.5, 54), new Pose(134, 10))
+                .linear(Math.toRadians(270), Math.toRadians(-90)), 0, this::arrive1);
+        addStep("第 2 段", through(new Pose(134, 10), new Pose(42, 30), new Pose(22.5, 63.5))
+                .linear(Math.toRadians(270), Math.toRadians(180)), 0, this::arrive2)
+                .whileDriving(0.5, this::drive2);
+        addStep("第 3 段", through(new Pose(22.5, 63.5), new Pose(43, 58), new Pose(10.5, 47.5))
+                .constant(Math.toRadians(180)), 0, this::arrive3)
+                .whileDriving(0.5, this::drive3);
+        addStep("第 4 段", curve(new Pose(10.5, 47.5), new Pose(49.5, 25.5), new Pose(96, 26.5))
+                .linear(Math.toRadians(180), Math.toRadians(-90)), 0, () -> { })
+                .whileDriving(0.5, this::drive4);
+        addStep("第 5 段", line(new Pose(96, 26.5), new Pose(96, 12.5))
+                .constant(Math.toRadians(270)), 0, this::arrive5);
+        addStep("第 6 段", curve(new Pose(96, 12.5), new Pose(38.5, 32), new Pose(22.5, 63.5))
+                .constant(Math.toRadians(270)), 0, this::arrive6)
+                .whileDriving(0.5, this::drive6);
+        addStep("第 7 段", line(new Pose(22.5, 63.5), new Pose(22.5, 10))
+                .constant(Math.toRadians(270)), 0, this::arrive7);
     }
+
+    // 2-2 動作：每個 function 只會被呼叫一次
+    // ! 裡面只能「下命令」就結束，例如 intake.setMode(Intake.Mode.INTAKE)
+    // ! 不可以寫 sleep() 或 while 等待：整個迴圈會卡住，底盤也跟著失控
+    // TODO: 這裡還沒有掛機構；要用時照 Swerve_TeleOp 的 2-2 在 Init() 建立並 RegisterBehavior()
+
+    // ───────────── 定點動作：到點後做 ─────────────
+    private void arrive1() { }   // TODO: 定點｜右下角 (134, 10)，車頭 270°
+    private void arrive2() { }   // TODO: 定點｜左側 (22.5, 63.5)，車頭 180°
+    private void arrive3() { }   // TODO: 定點｜最左邊 (10.5, 47.5)，車頭 180°
+    private void arrive5() { }   // TODO: 定點｜下方 (96, 12.5)，車頭 270°
+    private void arrive6() { }   // TODO: 定點｜回到左側 (22.5, 63.5)，車頭 270°
+    private void arrive7() { }   // TODO: 定點｜終點 (22.5, 10)，車頭 270°
+
+    // ───────────── 邊走邊做：走到一半時做，車子不會停 ─────────────
+    private void drive2() { }    // TODO: 邊走邊做｜右下 → 左側的長路
+    private void drive3() { }    // TODO: 邊走邊做｜繞過 (43, 58) 轉彎的地方
+    private void drive4() { }    // TODO: 邊走邊做｜最左邊 → 下方
+    private void drive6() { }    // TODO: 邊走邊做｜下方 → 左側
 
     /**
      * 加一段
@@ -177,15 +214,17 @@ public class Swerve_Autonomous extends OpObject {
             setState(State.LOST);
         }
 
-        // 4-2 走路徑中：到點或逾時 → 做動作、開始停留
+        // 4-2 走路徑中：先做邊走邊做的動作；到點或逾時 → 做動作、開始停留
         if (state == State.DRIVING) {
             Step step = steps.get(stepIndex);
             boolean arrived = !follower.isBusy();
+            step.runDrivingActions(follower.completion());
             if (arrived || stateTimer.seconds() > step.timeoutSec) {
                 if (!arrived) {
                     timeoutCount++;
                     stopDriving();   // 被擋住時不要一直推；正常到點則保持守住位置
                 }
+                step.runDrivingActions(1.0);   // 還沒做的補做，免得「關掉滾輪」這種動作被漏掉
                 if (arrived || !step.onlyWhenArrived) step.onArrive.run();
                 setState(State.PAUSING);
             }
@@ -272,7 +311,7 @@ public class Swerve_Autonomous extends OpObject {
     // 7. 內部類別
     // =====================================================================
 
-    /** 一段路徑 + 到點後要做的事 */
+    /** 一段路徑 + 途中與到點後要做的事 */
     private static final class Step {
         final String name;
         final Path path;
@@ -280,6 +319,8 @@ public class Swerve_Autonomous extends OpObject {
         final Runnable onArrive;
         final double timeoutSec;    // 單位 s：走超過這麼久就放棄
         boolean onlyWhenArrived;    // true = 逾時就不做動作
+        private final List<Double> drivingAt = new ArrayList<>();         // 走到幾成（0 ~ 1）時做
+        private final List<Runnable> drivingActions = new ArrayList<>();  // 跟 drivingAt 一一對應；做完就移除
 
         Step(String name, Path path, double pauseSec, Runnable onArrive) {
             this.name = name;
@@ -294,6 +335,28 @@ public class Swerve_Autonomous extends OpObject {
         Step onlyWhenArrived() {
             onlyWhenArrived = true;
             return this;
+        }
+
+        /**
+         * 邊走邊做：這段走到 progress（0 = 起點、0.5 = 一半、1 = 終點）時做一次，車子不會停
+         * ! 被擋住、逾時也會在這段結束時補做
+         */
+        Step whileDriving(double progress, Runnable action) {
+            drivingAt.add(progress);
+            drivingActions.add(action);
+            return this;
+        }
+
+        /** 做掉所有已經走到的動作 */
+        void runDrivingActions(double progress) {
+            for (int i = 0; i < drivingAt.size(); ) {
+                if (progress < drivingAt.get(i)) {
+                    i++;
+                } else {
+                    drivingAt.remove(i);
+                    drivingActions.remove(i).run();
+                }
+            }
         }
     }
 }

@@ -24,6 +24,8 @@ import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathSegment;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
 import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
 import org.firstinspires.ftc.teamcode.Swerve.core.tuning.SwerveTuner;
+import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
+import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -102,6 +104,8 @@ final class DriverHub implements OpModeServices {
     final SwerveModule[] modules = new SwerveModule[4];
     SwerveSubsystem swerve;
     private JoystickDrive joystick;
+    private Turret turret;
+    private AimTarget aim;
     private final List<SegmentCommand> commands = new ArrayList<>();
     double[] pathXY = new double[0];                       // 單位 m，場地座標
     int pathVersion = 0;
@@ -157,6 +161,9 @@ final class DriverHub implements OpModeServices {
         text = error = notice = "";
         RobotLog.clearGlobalWarningMsg();
         aligned = parked = stopWanted = false;
+        hardware.turretUsed = false;
+        turret = null;
+        aim = null;
         arrived = new Semaphore(0);
         go = new Semaphore(0);
         try {
@@ -367,6 +374,8 @@ final class DriverHub implements OpModeServices {
     private void findParts() {
         swerve = null;
         joystick = null;
+        turret = null;
+        aim = null;
         commands.clear();
         Arrays.fill(modules, null);
         List<double[]> pedroPoints = new ArrayList<>();
@@ -412,6 +421,8 @@ final class DriverHub implements OpModeServices {
         }
         if (object instanceof SwerveSubsystem) swerve = (SwerveSubsystem) object;
         if (object instanceof JoystickDrive) joystick = (JoystickDrive) object;
+        if (object instanceof Turret) turret = (Turret) object;
+        if (object instanceof AimTarget) aim = (AimTarget) object;
         if (object instanceof SegmentCommand) commands.add((SegmentCommand) object);
         // 6-3 繼續往欄位裡找；只看 TeamCode 與 Pedro 的類別
         for (Class<?> type = object.getClass(); type != null; type = type.getSuperclass()) {
@@ -427,6 +438,25 @@ final class DriverHub implements OpModeServices {
                 }
             }
         }
+    }
+
+    /** OpMode 的砲台要轉到哪裡 (deg)；不知道是 NaN，圖上不畫。調參時常常是直接給功率，沒有目標 */
+    double getTurretTargetDeg() {
+        if (turret == null || isTuner() || phase != Phase.RUNNING) return Double.NaN;
+        // ! 沒有目標時 getTargetDeg() 還是上一次的角度，要看 Turret 現在的模式才知道有沒有在瞄準
+        String mode;
+        try {
+            Field field = Turret.class.getDeclaredField("mode");
+            field.setAccessible(true);
+            mode = String.valueOf(field.get(turret));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        // shortcut: FIELD_ANGLE 只看 Pinpoint 有沒有連線；目前沒有 OpMode 用到，要用時改看 AimTarget.hasHeading()
+        boolean aiming = mode.equals("ROBOT_ANGLE")
+                || mode.equals("FIELD_ANGLE") && hardware.getPinpointStatus().equals("READY")
+                || mode.equals("AUTO_AIM") && aim != null && aim.hasSolution();
+        return aiming ? turret.getTargetDeg() : Double.NaN;
     }
 
     /** 這一圈程式要求的車速 (m/s)；不知道（Pedro、測試 OpMode）是 NaN，圖上不畫 */

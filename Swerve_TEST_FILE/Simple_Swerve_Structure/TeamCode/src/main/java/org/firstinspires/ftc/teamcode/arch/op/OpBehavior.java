@@ -27,7 +27,7 @@ package org.firstinspires.ftc.teamcode.arch.op;
  *   2. ! 不要再 new 一個 SwerveSubsystem：兩個會搶同樣的馬達。要用底盤就從 OpMode 傳進來
  *   3. ! 不要自己呼叫 clearBulkCache() 或改 bulk 模式：OpObject 已經每圈清一次
  *   4. ! aWasPressed() 這類方法「讀一次就清掉」：同一顆鍵被兩個地方讀，只有先讀的會收到
- *        gamepad1 的按鍵幾乎都用掉了（對照表在 Swerve_TeleOp 最上面），新機構請用 gamepad2
+ *        gamepad1 的按鍵幾乎都用掉了（對照表在 Swerve_TeleOp 最上面），新機構請用 gamepad2（十字鍵除外，已用來微調瞄準點）
  *   5. ! 畫面文字用 Debug.Log(...)，不要直接 telemetry.addLine()：每圈都加會越疊越多
  *   6. ! Stop() 裡要檢查 null：INIT 找不到硬體而中斷時，Stop() 仍可能被呼叫
  *   7. ! 硬體名稱不能跟底盤的重複（lf、rf、lb、rb、*Turn、*TurnEncoder、pinpoint）

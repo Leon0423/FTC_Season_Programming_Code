@@ -32,7 +32,7 @@ public final class RobotPhysics {
     // =====================================================================
 
     // 1-1 物理參數（假設值）
-    // TODO: 實車量到之後換掉：總重、重心高度、驅動摩擦（網頁量到的 kS）、伺服起動與全速功率（斜坡測試）
+    // TODO: 實車量到之後換掉：總重、重心高度、驅動摩擦（網頁量到的 kS）；換伺服要重量起動與全速功率
     public double massKg = 12.0;
     public double inertiaKgM2 = 0.30;
     public double tireMu = 0.9;
@@ -45,11 +45,10 @@ public final class RobotPhysics {
     public double batteryOpenVolts = 12.8;
     public double batteryOhms = 0.10;
     public boolean hubCoasts = true;                 // true = 同方向小功率只滑行（REV Hub）；false = 會煞車
-    // * 伺服這幾個是照實車手感反推的：P 0.125 ~ 0.15 又快又穩、P 0.2 左右會衝過頭，要同時符合這兩點
-    // * 重點是「小功率就轉很快」：P 0.125 轉 90° 也只給得出約 0.3 的功率，0.5 才全速的話，輪子到位時間會變成約兩倍
-    // * 網路上別隊實測 Axon MINI+：地墊上 0.05 起動、0.3 就到九成轉速，跟這裡的推測接近
-    public final double[] servoBreakaway = {0.04, 0.04, 0.04, 0.04};   // 各顆伺服起動功率
-    public double servoFullPower = 0.20;             // 伺服達到全速的功率
+    // * 伺服起動與全速功率是 2026-12-27 實車量的（調參網頁「量 F 與轉速前饋」）：四顆起動 0.069 ~ 0.074，
+    // * 轉到 250°/s 要約 0.205；拿同一天的實車轉向曲線比對，角度預測誤差從舊假設（0.04、0.20）的 12.9° 降到約 7.7°
+    public final double[] servoBreakaway = {0.07, 0.07, 0.07, 0.07};   // 各顆伺服起動功率
+    public double servoFullPower = 0.34;             // 伺服達到全速的功率
     public double servoMaxRadPerSec = ModuleConstants.kServoMaxRadPerSec;   // 最高轉速用官方規格
     public double servoTauSec = 0.060;               // 單位 s：伺服跟上新轉速的時間
     public double servoFrameSec = 0.020;             // PWM 更新週期

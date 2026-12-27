@@ -40,7 +40,8 @@ import java.util.stream.Stream;
  *   網頁先問要「模擬練習」還是「接真的機器」，之後的要求都由這裡轉送：
  *     /practice/…  → 練習模式（TunerSim，這裡幫你開）；Driver Hub 在跑 Swerve_Tuner 時改送到那台車
  *     /hub/push    → 練習模式的「替我推」，送到同一台車
- *     /robot/…     → 真的機器：先找 USB 線（adb），沒有再找 Control Hub 的 Wi-Fi
+ *     /robot/…     → 真的機器上的 Swerve_Tuner：先找 USB 線（adb），沒有再找 Control Hub 的 Wi-Fi
+ *     /station     → 真的機器用的 Driver Hub 畫面；/station/… → 機器上的 DriverStation，App 開著就連得到
  *     /hub/constants → 把調好的數字寫進 TeamCode 的常數檔（見 ConstantsWriter）
  *     /hub/…       → 問 AI：在這台電腦上執行 Claude Code 或 Codex，用你電腦裡已經設定好的帳號或金鑰
  *   遙控模擬器（SwerveDesktopSim）也一起開，在 http://localhost:8780
@@ -63,14 +64,13 @@ public final class Hub {
     // =====================================================================
 
     // 1-1 port
-    private static final int kPort = 8099;                 // 跟以前同一個網址，瀏覽器裡的調參進度才會還在
-    private static final int kPracticePort = 8097;
-    private static final int kHandPort = 8098;
-    private static final int kDrivePort = 8780;
-    private static final int kHubTunerPort = 8095;         // 遙控模擬器的 Driver Hub 跑 Swerve_Tuner 時用的
-    private static final int kUsbPort = 8096;              // adb 把這個 port 接到機器的 kRobotPort
-    private static final int kRobotPort = 8099;
-    private static final String kWifiBase = "http://192.168.43.1:" + kRobotPort;
+    private static final int kShift = Integer.getInteger("hub.shift", 0);   // 檢查程式時全部往後移，才不會撞到正在用的那一份
+    private static final int kPort = 8099 + kShift;                 // 跟以前同一個網址，瀏覽器裡的調參進度才會還在
+    private static final int kPracticePort = 8097 + kShift;
+    private static final int kHandPort = 8098 + kShift;
+    private static final int kDrivePort = 8780 + kShift;
+    private static final int kHubTunerPort = 8095 + kShift;         // 遙控模擬器的 Driver Hub 跑 Swerve_Tuner 時用的
+    private static final String kWifiHost = "http://192.168.43.1:";
 
     // 1-2 等多久
     private static final int kConnectMillis = 800;         // 單位 ms
@@ -79,22 +79,49 @@ public final class Hub {
     private static final int kAskSec = 180;                // 單位 s：AI 最多想多久
 
     // 1-3 AI：要換模型改這裡；Codex 用你自己的 ~/.codex/config.toml 設定的模型
-    private static final String kClaudeModel = "claude-sonnet-5-6";
+    private static final String kClaudeModel = "claude-opus-5-6";
     private static final String kEffort = "medium";
+    // * 自動調參每一輪都要問一次「下一輪用哪組數字」：想少一點，約 4 秒就有答案，輪子不用等
+    private static final String kDecideEffort = "low";
+    private static final int kDecideSec = 60;              // 單位 s
 
     private static Path page;                              // 調參網頁的檔案
+    private static Path drivePage;                         // 遙控模擬器的網頁；真的機器的 Driver Hub 也用這一份
     private static Path teamcode;                          // TeamCode 的程式資料夾，「寫進程式」改的是這裡
     private static final List<Process> children = new ArrayList<>();
     private static final AtomicReference<Process> asking = new AtomicReference<>();   // 正在回答的 AI
+    private static final AtomicReference<Process> deciding = new AtomicReference<>(); // 正在決定下一輪數字的 AI；分開放，邊調邊聊天才不會互相中斷
 
     private static volatile boolean hubTunerOn;            // true = Driver Hub 正在跑 Swerve_Tuner
 
-    // 1-4 機器在哪裡；null = 還沒找到過
-    // ! 斷線時不清掉：重新找的時候，STOP 還是要繼續往原本的地方送
-    private static volatile String robotBase;
-    private static volatile int robotFails = kFailsToSearch;   // 連續失敗幾次；0 = 連得好好的
-    private static volatile long robotWantedNanos = System.nanoTime() - TimeUnit.MINUTES.toNanos(1);
-    private static final AtomicBoolean searching = new AtomicBoolean();
+    // 1-4 真的機器：Swerve_Tuner 與 Driver Hub 是兩個服務，各找各的
+    private static final RobotLink tuner = new RobotLink(8099, 8096 + kShift, "/api/state");
+    private static final RobotLink station = new RobotLink(8100, 8094 + kShift, "/api/info");
+
+    /** 機器上的一個服務在哪裡 */
+    private static final class RobotLink {
+        final int robotPort, usbPort;              // adb 把電腦的 usbPort 接到機器的 robotPort
+        final String probe;                        // 問這個網址，有回答就是它
+        // ! 斷線時不清掉：重新找的時候，STOP 還是要繼續往原本的地方送
+        volatile String base;                      // null = 還沒找到過
+        volatile int fails = kFailsToSearch;       // 連續失敗幾次；0 = 連得好好的
+        volatile long wantedNanos = System.nanoTime() - TimeUnit.MINUTES.toNanos(1);
+        final AtomicBoolean searching = new AtomicBoolean();
+
+        RobotLink(int robotPort, int usbPort, String probe) {
+            this.robotPort = robotPort;
+            this.usbPort = usbPort;
+            this.probe = probe;
+        }
+
+        boolean isLost() {
+            return base == null || fails >= kFailsToSearch;
+        }
+
+        String wifiBase() {
+            return kWifiHost + robotPort;
+        }
+    }
 
     private Hub() {
     }
@@ -108,6 +135,7 @@ public final class Hub {
         String assets = args[0], driveWeb = args[1];
         boolean quiet = Arrays.asList(args).contains("--quiet");
         page = Path.of(assets, "swerve_tuner", "index.html");
+        drivePage = Path.of(driveWeb, "index.html");
         teamcode = Path.of(assets, "..", "java", "org", "firstinspires", "ftc", "teamcode").normalize();
         System.setProperty("sun.net.http.retryPost", "false");   // ! 自動重送 POST 會讓「開始」執行兩次
         System.setProperty("sun.net.httpserver.nodelay", "true");   // 不要等封包湊滿才送，搖桿才不會慢 40 ms
@@ -125,7 +153,7 @@ public final class Hub {
 
         // ! 關掉視窗時要一起關，不然 port 會被占住，下次開不起來
         Runtime.getRuntime().addShutdownHook(new Thread(() -> children.forEach(Hub::kill)));
-        startChild("-Dsim.port=" + kPracticePort, "-Dsim.speed=" + System.getProperty("sim.speed", "1"),
+        startChild("-Dsim.port=" + kPracticePort, "-Dsim.handPort=" + kHandPort, "-Dsim.speed=" + System.getProperty("sim.speed", "1"),
                 "-Dsim.assets=" + assets, "desktopsim.TunerSim");
         startChild("-Dsim.hubTunerPort=" + kHubTunerPort, "desktopsim.SwerveDesktopSim", driveWeb, String.valueOf(kDrivePort));
         watchHubTuner();
@@ -161,14 +189,16 @@ public final class Hub {
             String path = exchange.getRequestURI().getRawPath();
             if (path.startsWith("/practice/")) forward(exchange, "http://127.0.0.1:" + (hubTunerOn ? kHubTunerPort : kPracticePort), "/practice");
             else if (path.equals("/hub/push")) forward(exchange, "http://127.0.0.1:" + (hubTunerOn ? kDrivePort : kHandPort), "/hub");
-            else if (path.startsWith("/robot/")) forwardToRobot(exchange);
+            else if (path.startsWith("/robot/")) forwardToRobot(exchange, tuner, "/robot");
+            else if (path.startsWith("/station/")) forwardToRobot(exchange, station, "/station");
+            else if (path.equals("/station")) sendPage(exchange, drivePage, "SAMEORIGIN");   // 放在調參網頁的浮動視窗裡
             else if (path.equals("/hub/info")) reply(exchange, 200, info());
             else if (path.equals("/hub/ai")) reply(exchange, 200, account("engine=codex".equals(exchange.getRequestURI().getQuery())).toJson());
             else if (path.equals("/hub/ask")) ask(exchange);
             else if (path.equals("/hub/cancel")) cancel(exchange);
             else if (path.equals("/hub/login")) login(exchange);
             else if (path.equals("/hub/constants")) writeConstants(exchange);
-            else if (path.equals("/") || path.equals("/index.html")) sendPage(exchange);
+            else if (path.equals("/") || path.equals("/index.html")) sendPage(exchange, page, "DENY");
             else reply(exchange, 404, error("沒有這個網址"));
         } catch (JSONException e) {
             reply(exchange, 400, error("格式不對：" + e.getMessage()));
@@ -188,11 +218,12 @@ public final class Hub {
         return site == null || site.equals("same-origin") || site.equals("none") || exchange.getRequestURI().getPath().equals("/");
     }
 
-    private static void sendPage(HttpExchange exchange) throws IOException {
-        byte[] html = Files.readAllBytes(page);   // 每次重讀，改網頁不用重開
+    /** frames：DENY、SAMEORIGIN = 別的網站不能把這一頁藏在它的畫面裡騙人按 */
+    private static void sendPage(HttpExchange exchange, Path file, String frames) throws IOException {
+        byte[] html = Files.readAllBytes(file);   // 每次重讀，改網頁不用重開
         exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
-        exchange.getResponseHeaders().set("X-Frame-Options", "DENY");   // 別的網站不能把這一頁藏在它的畫面裡騙人按
+        exchange.getResponseHeaders().set("X-Frame-Options", frames);
         exchange.sendResponseHeaders(200, html.length);
         exchange.getResponseBody().write(html);
     }
@@ -215,11 +246,10 @@ public final class Hub {
     }
 
     private static JSONObject info() throws JSONException {
-        String base = robotBase;
         return new JSONObject().put("ok", true).put("hub", true).put("constants", true).put("driveUrl", "http://localhost:" + kDrivePort)
                 .put("claude", findClaude() != null).put("codex", findCodex() != null).put("adb", findAdb() != null)
-                .put("model", kClaudeModel)
-                .put("robot", base == null || robotFails >= kFailsToSearch ? JSONObject.NULL : base.equals(kWifiBase) ? "wifi" : "usb");
+                .put("model", kClaudeModel).put("tuneModel", kClaudeModel)   // tuneModel：網頁看這個知道可以請它決定每一輪
+                .put("robot", tuner.isLost() ? JSONObject.NULL : tuner.base.equals(tuner.wifiBase()) ? "wifi" : "usb");
     }
 
     // =====================================================================
@@ -249,18 +279,18 @@ public final class Hub {
         thread.start();
     }
 
-    private static void forwardToRobot(HttpExchange exchange) throws IOException {
-        robotWantedNanos = System.nanoTime();
-        String base = robotBase;
+    private static void forwardToRobot(HttpExchange exchange, RobotLink link, String prefix) throws IOException {
+        link.wantedNanos = System.nanoTime();
+        String base = link.base;
         if (base == null) {
-            searchRobot();
+            searchRobot(link);
             reply(exchange, 502, error("還沒找到機器"));
             return;
         }
-        if (forward(exchange, base, "/robot")) {
-            robotFails = 0;
-        } else if (++robotFails >= kFailsToSearch) {
-            searchRobot();   // 拔線、換成 Wi-Fi、機器重開
+        if (forward(exchange, base, prefix)) {
+            link.fails = 0;
+        } else if (++link.fails >= kFailsToSearch) {
+            searchRobot(link);   // 拔線、換成 Wi-Fi、機器重開
         }
     }
 
@@ -303,49 +333,49 @@ public final class Hub {
     // =====================================================================
 
     /** 在背景找，找到（或自己恢復）為止；最近 10 秒沒有網頁要連機器就先停，不會一直跑 adb */
-    private static void searchRobot() {
-        if (!searching.compareAndSet(false, true)) return;
+    private static void searchRobot(RobotLink link) {
+        if (!link.searching.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             try {
-                while ((robotBase == null || robotFails >= kFailsToSearch) && System.nanoTime() - robotWantedNanos < TimeUnit.SECONDS.toNanos(10)) {
+                while (link.isLost() && System.nanoTime() - link.wantedNanos < TimeUnit.SECONDS.toNanos(10)) {
                     // * 先試 USB：比 Wi-Fi 穩，也不會占用電腦上網的 Wi-Fi
-                    String found = findByUsb();
-                    if (found == null && isTuner(kWifiBase)) found = kWifiBase;
+                    String found = findByUsb(link);
+                    if (found == null && answers(link, link.wifiBase())) found = link.wifiBase();
                     if (found == null) {
                         Thread.sleep(1000);
                         continue;
                     }
-                    robotBase = found;
-                    robotFails = 0;
+                    link.base = found;
+                    link.fails = 0;
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
-                searching.set(false);
+                link.searching.set(false);
             }
         });
         thread.setDaemon(true);
         thread.start();
     }
 
-    /** 插著 USB 的每一台都試：手機也會出現在 adb 裡，要真的回答調參狀態才算 */
-    private static String findByUsb() {
+    /** 插著 USB 的每一台都試：手機也會出現在 adb 裡，要真的有回答才算 */
+    private static String findByUsb(RobotLink link) {
         String adb = findAdb();
         if (adb == null) return null;
         for (String line : run(8, adb, "devices").split("\\R")) {
             String[] parts = line.trim().split("\\s+");
             // 名稱有冒號的是用 Wi-Fi 連的 adb，不是 USB 線
             if (parts.length != 2 || !parts[1].equals("device") || parts[0].contains(":")) continue;
-            run(5, adb, "-s", parts[0], "forward", "tcp:" + kUsbPort, "tcp:" + kRobotPort);
-            String base = "http://127.0.0.1:" + kUsbPort;
-            if (isTuner(base)) return base;
+            run(5, adb, "-s", parts[0], "forward", "tcp:" + link.usbPort, "tcp:" + link.robotPort);
+            String base = "http://127.0.0.1:" + link.usbPort;
+            if (answers(link, base)) return base;
         }
         return null;
     }
 
-    private static boolean isTuner(String base) {
+    private static boolean answers(RobotLink link, String base) {
         try {
-            HttpURLConnection connection = (HttpURLConnection) new URL(base + "/api/state").openConnection();
+            HttpURLConnection connection = (HttpURLConnection) new URL(base + link.probe).openConnection();
             connection.setConnectTimeout(kConnectMillis);
             connection.setReadTimeout(kReadMillis);
             connection.setRequestProperty("Connection", "close");
@@ -368,7 +398,7 @@ public final class Hub {
     // =====================================================================
 
     /**
-     * POST {"engine":"claude"|"codex","system":"…","prompt":"…"}
+     * POST {"engine":"claude"|"codex","system":"…","prompt":"…","quick":true}；quick = 自動調參在問下一輪的數字（可以不寫）
      * 回答是一行一個 JSON：
      *   {"by":"codex","model":"…","service":"…"}   第一行：真正在回答的是誰（網頁照這個標，不是照按鈕）
      *   {"text":"…"} 接在後面、{"done":true} 結束
@@ -377,7 +407,10 @@ public final class Hub {
      */
     private static void ask(HttpExchange exchange) throws IOException, JSONException {
         JSONObject json = new JSONObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-        boolean codex = json.getString("engine").equals("codex");
+        boolean codex = json.getString("engine").equals("codex"), quick = json.optBoolean("quick");
+        AtomicReference<Process> slot = quick ? deciding : asking;
+        String effort = quick ? kDecideEffort : kEffort;
+        int limitSec = quick ? kDecideSec : kAskSec;
         String program = codex ? findCodex() : findClaude();
         Account account = new Account(codex);
         exchange.getResponseHeaders().set("Content-Type", "application/x-ndjson; charset=utf-8");
@@ -398,10 +431,10 @@ public final class Hub {
             prompt = json.getString("system") + "\n\n不要執行任何指令，直接用下面的資料回答。\n\n" + prompt;
             command.addAll(List.of("exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
                     "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "plugins",
-                    "-c", "model_reasoning_effort=" + kEffort, "--json", "-"));
+                    "-c", "model_reasoning_effort=" + effort, "--json", "-"));
         } else {
             Files.writeString(system, json.getString("system"));
-            command.addAll(List.of("-p", "--model", kClaudeModel, "--effort", kEffort, "--system-prompt-file", system.toString(),
+            command.addAll(List.of("-p", "--model", kClaudeModel, "--effort", effort, "--system-prompt-file", system.toString(),
                     "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
                     "--output-format", "stream-json", "--include-partial-messages", "--verbose"));
         }
@@ -410,12 +443,12 @@ public final class Hub {
         builder.environment().remove("CLAUDECODE");   // 從 Claude Code 裡開的時候，它會不肯再開一個自己
 
         // 6-2 一次只問一題：新的問題進來，舊的就不用想了
-        Process process = builder.start(), previous = asking.getAndSet(process);
+        Process process = builder.start(), previous = slot.getAndSet(process);
         if (previous != null) kill(previous);
         AtomicBoolean timedOut = new AtomicBoolean();
         Thread timer = new Thread(() -> {
             try {
-                if (process.waitFor(kAskSec, TimeUnit.SECONDS)) return;
+                if (process.waitFor(limitSec, TimeUnit.SECONDS)) return;
                 timedOut.set(true);
                 kill(process);
             } catch (InterruptedException e) {
@@ -430,18 +463,18 @@ public final class Hub {
             } catch (IOException e) {
                 // 程式一開就結束（例如沒登入）：原因在它的輸出裡，下面會讀到
             }
-            relay(process, out, account, timedOut);
+            relay(process, out, account, timedOut, slot);
         } finally {
             kill(process);   // 網頁關掉、按取消時也會走到這裡
             timer.interrupt();
-            asking.compareAndSet(process, null);
+            slot.compareAndSet(process, null);
             Files.deleteIfExists(system);
             Files.deleteIfExists(folder);
         }
     }
 
     /** 把兩種程式的輸出整理成同一種格式，邊想邊送給網頁 */
-    private static void relay(Process process, OutputStream out, Account account, AtomicBoolean timedOut) throws IOException, JSONException {
+    private static void relay(Process process, OutputStream out, Account account, AtomicBoolean timedOut, AtomicReference<Process> slot) throws IOException, JSONException {
         String failure = "", other = "";
         boolean answered = false, complete = false;   // complete = AI 自己說講完了，不是中途被關掉
         BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
@@ -475,7 +508,7 @@ public final class Hub {
             answered = true;
             line(out, new JSONObject().put("text", delta));
         }
-        String stopped = complete ? "" : timedOut.get() ? "想超過 " + kAskSec / 60 + " 分鐘，先停下來了" : asking.get() != process ? "被另一個問題中斷了" : "";
+        String stopped = complete ? "" : timedOut.get() ? "想超過 " + (slot == deciding ? kDecideSec : kAskSec) / 60 + " 分鐘，先停下來了" : slot.get() != process ? "被另一個問題中斷了" : "";
         if (failure.isEmpty() && !answered) failure = other.isEmpty() ? "沒有回答，再問一次" : other;
         if (failure.isEmpty() && !complete) failure = "回答到一半斷掉了";
         if (!stopped.isEmpty()) {

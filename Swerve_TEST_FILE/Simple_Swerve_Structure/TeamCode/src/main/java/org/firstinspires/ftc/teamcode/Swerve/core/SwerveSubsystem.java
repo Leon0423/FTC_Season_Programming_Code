@@ -363,6 +363,12 @@ public class SwerveSubsystem {
      * @param dtSec          這一圈的時間 (s)，用來估計這圈中間的朝向；0 = 不補償
      */
     public void drive(double vxMps, double vyMps, double omegaRadPerSec, boolean fieldRelative, double dtSec) {
+        drive(vxMps, vyMps, omegaRadPerSec, fieldRelative, dtSec, false);
+    }
+
+    /** 同上；steerOnly = true 時只把輪子轉到這個速度要的方向，驅動馬達不出力（自寫自動起步先對輪用） */
+    public void drive(double vxMps, double vyMps, double omegaRadPerSec, boolean fieldRelative, double dtSec,
+                      boolean steerOnly) {
         // 4-1 場地速度 → 車身速度
         // * 用「這圈中間的朝向」heading + ω × dt / 2，邊轉邊走時路線才不會偏
         // ! ω 用 Pinpoint 實測的，不是搖桿要求的：4-3 縮小輪速後車子轉得比要求慢，用要求值會補過頭
@@ -398,7 +404,7 @@ public class SwerveSubsystem {
         // * 功率乘的是開根號後的值：輪子一開始轉就早一點出力（差 60° 時 0.50 → 0.71）
         // ! lastDriveScale 留著沒開根號的：自寫自動用它判斷輪子有沒有對準
         lastDriveScale = alignmentScale();
-        double alignedPowerScale = Math.sqrt(lastDriveScale);
+        double alignedPowerScale = steerOnly ? 0.0 : Math.sqrt(lastDriveScale);
 
         // 4-5 各輪實際速度（給收油煞車用）與「還要轉幾度」
         // * 沒開電壓補償時，滿電的車本來就跑得比目標快一點，要先除掉，否則定速時會一直誤判成要煞車

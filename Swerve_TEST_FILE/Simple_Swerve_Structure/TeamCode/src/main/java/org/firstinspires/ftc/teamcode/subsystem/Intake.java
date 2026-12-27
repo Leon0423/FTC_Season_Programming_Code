@@ -31,9 +31,9 @@ public class Intake extends OpBehavior {
         //     滾輪, 送球輪
         OFF(0.0, 0.0),
         IDLE(0.4, 0.0),       // 慢轉，讓球不會掉出來
-        INTAKE(1.0, 0.5),     // 兩顆都正轉：吸球，送球輪同時把球擋在飛輪外面
+        INTAKE(1.0, -0.5),     // 兩顆都正轉：吸球，送球輪同時把球擋在飛輪外面
         // ! 送球輪要跟吸球時相反，球才會進飛輪；寫成正的，射球時反而會把球擋住
-        SHOOT(1.0, -1.0),
+        SHOOT(1.0, 1.0),
         OUT(-1.0, -0.5);      // 兩顆都跟吸球相反，把球退出去
 
         public final double rollerPower;

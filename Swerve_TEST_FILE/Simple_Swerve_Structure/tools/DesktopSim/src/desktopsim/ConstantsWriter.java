@@ -30,7 +30,7 @@ final class ConstantsWriter {
     private ConstantsWriter() {
     }
 
-    /** 2. 一個要改的值。where = 在哪個 class 裡（不同機構都有 kP）；name = 常數名稱，四顆輪子填 kFrontLeftPod 這種，改的是它的 PidfGains */
+    /** 2. 一個要改的值。where = 在哪個 class 裡（不同機構都有 kP）；name = 常數名稱，四顆輪子填 kFrontLeftPod 這種：值是 PidfGains 就改轉向增益，是 true / false 就改驅動反轉 */
     static final class Edit {
         final String file, where, name, value;
 
@@ -73,6 +73,8 @@ final class ConstantsWriter {
         }
         Pattern pattern = Pattern.compile(edit.value.startsWith("new PidfGains")
                 ? "PodConfig " + edit.name + " = new PodConfig\\([^;]*?(new PidfGains\\([^)]*\\))\\);"
+                // * PodConfig 前四個是名稱字串，第五個就是驅動反轉
+                : edit.name.endsWith("Pod") ? "PodConfig " + edit.name + " = new PodConfig\\((?:\\s*\"[^\"]*\",){4}\\s*(?:/\\*.*?\\*/\\s*)?(true|false)"
                 : "(?m)^[ \\t]*public static (?:final )?[\\w.\\[\\]]+ " + edit.name + "\\s*=\\s*([^;]*);");
         Matcher found = pattern.matcher(text).region(start, end);
         if (!found.find()) throw new IllegalArgumentException(edit.file + " 的 " + edit.where + " 裡找不到 " + edit.name);

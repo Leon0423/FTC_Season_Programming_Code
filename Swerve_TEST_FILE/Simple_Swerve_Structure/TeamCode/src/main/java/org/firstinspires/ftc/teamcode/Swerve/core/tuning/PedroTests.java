@@ -17,6 +17,7 @@ import com.pedropathing.utils.Angle;
 import org.json.JSONObject;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.Swerve.pedro.PedroConstants;
@@ -30,7 +31,8 @@ import java.util.Locale;
  *   Hold   目標突然移開 6 in、轉開 40°，看車子回得來嗎（代替用手推歪）
  *   Run    直線或曲線來回跑，記下每一趟的時間、誤差、離路線最遠多少；
  *          recover = 每一趟都故意從偏掉、歪掉的地方出發，比較 Foresight 選項用
- *   Dash   全速往前衝再滑行，量最高速與自然減速度
+ *   Dash   全速衝再滑行，量最高速與自然減速度；reverse = 倒著衝回來
+ *   Brake  幾種速度各煞一次，量前進與旋轉的煞車距離
  *
  * 座標：以「開始那一刻的車子」為原點，x 往前、y 往左，單位 in / deg（跟 Pedro 一樣）
  *
@@ -39,6 +41,7 @@ import java.util.Locale;
  *   2. Hold
  *   3. Run
  *   4. Dash
+ *   5. Brake
  */
 final class PedroTests {
 
@@ -57,13 +60,23 @@ final class PedroTests {
     }
 
     private static Follower createFollower(SwerveTuner host) {
+        host.pedro.ksPower = host.getKsPower();
         return new Follower(new SubsystemLocalizer(host.swerve), createDrivetrain(host),
-                PedroConstants.createAlgorithm(host.pedroTranslationP, host.pedroHeadingP, host.getKsPower()));
+                PedroConstants.createAlgorithm(host.pedro));
     }
 
     /** 這一次用的修正力道 */
     private static String pedroGainsJson(double translationP, double headingP) {
         return String.format(Locale.US, "{\"kTranslationP\":%.3f,\"kHeadingP\":%.3f}", translationP, headingP);
+    }
+
+    /**
+     * 直直衝的時候把車頭拉回 0° 的功率（鎖死，不調）
+     * ! 不能用 3-1 的朝向 P：全速時輪子轉向跟不上，車頭會越擺越大，煞車後整台車歪出去 70°
+     */
+    private static double holdStraight(Localizer localizer) {
+        double errorRad = Angle.normalizeSigned(localizer.pose().heading());
+        return SwerveMath.clamp(-1.2 * errorRad - 0.12 * localizer.velocity().omega, -0.3, 0.3);
     }
 
     private static double degrees(double rad) {
@@ -135,8 +148,8 @@ final class PedroTests {
 
         @Override
         void begin() {
-            translationP = host.pedroTranslationP;
-            headingP = host.pedroHeadingP;
+            translationP = host.pedro.translationP;
+            headingP = host.pedro.headingP;
             follower = createFollower(host);
         }
 
@@ -245,8 +258,8 @@ final class PedroTests {
 
         @Override
         void begin() {
-            translationP = host.pedroTranslationP;
-            headingP = host.pedroHeadingP;
+            translationP = host.pedro.translationP;
+            headingP = host.pedro.headingP;
             follower = createFollower(host);
             // * createFollower() 剛設回 3-1-1 的值，這裡才換成這次要比較的
             ForesightConfig config = PedroConstants.foresightConfig;
@@ -372,10 +385,10 @@ final class PedroTests {
     }
 
     // =====================================================================
-    // 4. Dash：全速往前衝，再放掉油門滑行（跟 Pedro 官方的 Foresight 調參同一套量法）
+    // 4. Dash：全速衝，再放掉油門滑行（跟 Pedro 官方的 Foresight 調參同一套量法）
     // =====================================================================
 
-    /** {"distanceIn":48} */
+    /** {"distanceIn":48, "reverse":false}；reverse = 倒著衝，接在往前的後面，車子就會自己回到起點 */
     static final class Dash extends TunerTest {
         // 4-1 鎖死的小參數（不調）
         private static final double kCoastStartInPerSec = 30.0;  // 先煞到這麼慢才開始量滑行，避免滑太遠
@@ -383,6 +396,7 @@ final class PedroTests {
         private static final double kMaxSec = 8.0;               // 單位 s：超過就放棄
 
         private final double distanceIn;
+        private final double direction;                          // +1 = 往前、-1 = 倒著
         private Localizer localizer;
         private Drivetrain drivetrain;
         private int phase = 0;                                   // 0 = 全速、1 = 煞車、2 = 滑行、3 = 結束
@@ -392,6 +406,7 @@ final class PedroTests {
         Dash(SwerveTuner host, JSONObject json) {
             super(host, "pedroDash", true, json, "tSec,phase,speedInPerSec,xIn");
             distanceIn = readRange(json, "distanceIn", 36.0, 60.0, 48.0);
+            direction = json.optBoolean("reverse", false) ? -1.0 : 1.0;
             totalSec = kMaxSec;
         }
 
@@ -404,34 +419,35 @@ final class PedroTests {
         @Override
         String step(double tSec) {
             Pose pose = localizer.pose();
-            double speed = localizer.twist().toVector2D().x();   // 往前的速度 (in/s)
-            if (pose.x() < -3.0) return "車子往後走：檢查驅動馬達方向與里程計方向";
-            if (Math.abs(pose.y()) > 12.0) return "車子往旁邊走：檢查輪子零點與里程計方向";
-            if (tSec > 1.5 && pose.x() < 6.0) return "車子沒有前進：檢查驅動馬達與里程計";
+            double speed = direction * localizer.twist().toVector2D().x();   // 往要去的方向的速度 (in/s)
+            double goneIn = direction * pose.x();
+            if (goneIn < -3.0) return "車子走的方向反了：檢查驅動馬達方向與里程計方向";
+            if (Math.abs(pose.y()) > 18.0) return "車子往旁邊走：檢查輪子零點與里程計方向";
+            if (tSec > 1.5 && goneIn < 6.0) return "車子沒有前進：檢查驅動馬達與里程計";
 
             if (phase == 0) {
-                // * 歪掉時輕輕轉回來；最高速取最後幾圈的平均（低通）
-                drivetrain.drive(new DrivePowers(1, 0, -Angle.normalizeSigned(pose.heading())), false);
+                // * 歪掉時轉回來；最高速取最後幾圈的平均（低通）
+                drivetrain.drive(new DrivePowers(direction, 0, holdStraight(localizer)), false);
                 maxSpeed += 0.2 * (speed - maxSpeed);
-                if (pose.x() >= distanceIn) phase = 1;
+                if (goneIn >= distanceIn) phase = 1;
             } else if (phase == 1) {
                 drivetrain.stop(true);
                 if (speed < kCoastStartInPerSec) {
                     phase = 2;
                     coastSpeed = speed;
-                    coastStartIn = pose.x();
+                    coastStartIn = goneIn;
                 }
             } else {
                 drivetrain.stop(false);
                 if (speed < kCoastEndInPerSec) {
                     // 減速度 = (v0² − v1²) / (2 × 距離)
-                    double coastIn = pose.x() - coastStartIn;
+                    double coastIn = goneIn - coastStartIn;
                     if (coastIn < 0.5) return "沒有量到滑行：檢查里程計的速度";
                     decel = (coastSpeed * coastSpeed - speed * speed) / (2.0 * coastIn);
                     phase = 3;
                 }
             }
-            addRow(tSec, phase, speed, pose.x());
+            addRow(tSec, phase, speed, goneIn);
             return null;
         }
 
@@ -443,6 +459,106 @@ final class PedroTests {
         @Override
         String extraJson() {
             return String.format(Locale.US, ",\"maxSpeedInPerSec\":%.1f,\"coastDecelInPerSec2\":%.1f", maxSpeed, decel);
+        }
+    }
+
+    // =====================================================================
+    // 5. Brake：幾種速度各煞一次，量煞車要多遠（跟 Pedro 官方的 Forward / Heading Braking 同一套量法）
+    // =====================================================================
+
+    /** {}：先前後來回跑 6 趟，再左右轉 6 次；網頁用「速度、距離」算出 PedroConstants 3-1-0 的煞車數字 */
+    static final class Brake extends TunerTest {
+        // 5-1 鎖死的小參數（不調）
+        private static final double[] kDrivePowers = {0.7, 0.7, 0.5, 0.5, 0.35, 0.35};   // 一正一反，車子會自己回來
+        private static final double[] kTurnPowers = {0.6, 0.6, 0.4, 0.4, 0.25, 0.25};
+        private static final double kDriveIn = 30.0;             // 單位 in：每一趟跑多遠才煞車
+        private static final double kTurnSec = 1.2;              // 單位 s：每次轉多久才煞車
+        private static final double kRestSec = 0.35;             // 單位 s：停住之後再等多久
+        private static final double kStillInPerSec = 2.0;        // 單位 in/s：比這慢就算停住（里程計的速度本來就會跳一點）
+        private static final double kStillRadPerSec = 0.1;       // 單位 rad/s
+        private static final double kStuckSec = 4.0;             // 單位 s：一趟最多這麼久
+
+        private Localizer localizer;
+        private Drivetrain drivetrain;
+        private int trial = 0;
+        private boolean braking = false, facing = false;         // facing = 車頭已經轉回來
+        private double phaseStartSec = 0.0, stillSec = 0.0, lastSec = 0.0;
+        private double turnedRad = 0.0, lastHeadingRad = 0.0;    // 連續角度：轉超過半圈也不會跳
+        private Pose from;                                       // 這一趟從哪裡開始
+        private double brakeSpeed, brakeTurnedRad;               // 開始煞車那一刻
+        private Pose brakePose;
+        private final StringBuilder drives = new StringBuilder(), turns = new StringBuilder();
+
+        Brake(SwerveTuner host, JSONObject json) {
+            super(host, "pedroBrake", true, json, "tSec,trial,braking,speedInPerSec,turnRadPerSec");
+            totalSec = 45.0;
+        }
+
+        @Override
+        void begin() {
+            localizer = new SubsystemLocalizer(host.swerve);
+            drivetrain = createDrivetrain(host);
+            from = localizer.pose();
+        }
+
+        @Override
+        String step(double tSec) {
+            Pose pose = localizer.pose();
+            boolean turning = trial >= kDrivePowers.length;
+            double direction = trial % 2 == 0 ? 1.0 : -1.0;
+            double speed = direction * localizer.twist().toVector2D().x(), omega = direction * localizer.velocity().omega;
+            turnedRad += Angle.normalizeSigned(pose.heading() - lastHeadingRad);
+            lastHeadingRad = pose.heading();
+            double phaseSec = tSec - phaseStartSec;
+            if (trial == kDrivePowers.length + kTurnPowers.length) {
+                // 5-4 都量完了：車頭轉回一開始的方向，下一步的「前面」才不會跑掉
+                drivetrain.drive(new DrivePowers(0, 0, holdStraight(localizer)), false);
+                facing = phaseSec > 2.0 || Math.abs(pose.heading()) < Math.toRadians(4.0) && Math.abs(omega) < 0.3;
+                addRow(tSec, trial, 1, speed, omega);
+                return null;
+            }
+            if (pose.x() < -24.0 || pose.x() > kDriveIn + 36.0 || Math.abs(pose.y()) > 24.0) return "車子跑太遠：檢查輪子零點與里程計方向";
+            if (phaseSec > kStuckSec) return braking ? "車子一直停不下來：檢查里程計的速度" : "車子沒有動：檢查驅動馬達與里程計";
+
+            if (!braking) {
+                // 5-2 加速
+                double power = direction * (turning ? kTurnPowers[trial - kDrivePowers.length] : kDrivePowers[trial]);
+                drivetrain.drive(turning ? new DrivePowers(0, 0, power) : new DrivePowers(power, 0, holdStraight(localizer)), false);
+                if (turning ? phaseSec >= kTurnSec : direction * (pose.x() - from.x()) >= kDriveIn) {
+                    braking = true;
+                    phaseStartSec = tSec;
+                    stillSec = 0.0;
+                    brakeSpeed = turning ? omega : speed;
+                    brakePose = pose;
+                    brakeTurnedRad = turnedRad;
+                }
+            } else {
+                // 5-3 煞車，停穩之後記一筆 [速度, 距離]
+                drivetrain.stop(true);
+                stillSec = Math.abs(speed) < kStillInPerSec && Math.abs(omega) < kStillRadPerSec ? stillSec + tSec - lastSec : 0.0;
+                if (stillSec >= kRestSec) {
+                    StringBuilder out = turning ? turns : drives;
+                    out.append(out.length() == 0 ? "" : ",").append(String.format(Locale.US, "[%.3f,%.3f]", brakeSpeed,
+                            turning ? direction * (turnedRad - brakeTurnedRad) : direction * (pose.x() - brakePose.x())));
+                    trial++;
+                    braking = false;
+                    phaseStartSec = tSec;
+                    from = pose;
+                }
+            }
+            lastSec = tSec;
+            addRow(tSec, trial, braking ? 1 : 0, speed, omega);
+            return null;
+        }
+
+        @Override
+        boolean isDone() {
+            return facing;
+        }
+
+        @Override
+        String extraJson() {
+            return ",\"drives\":[" + drives + "],\"turns\":[" + turns + "]";
         }
     }
 }

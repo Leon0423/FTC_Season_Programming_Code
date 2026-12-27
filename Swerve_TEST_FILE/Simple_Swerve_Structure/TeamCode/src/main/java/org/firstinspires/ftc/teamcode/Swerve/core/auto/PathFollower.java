@@ -1,12 +1,15 @@
 package org.firstinspires.ftc.teamcode.Swerve.core.auto;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
 
 /**
  * 路徑跟隨：直線、曲線、折線、原地轉都用這一套
+ *
+ * 每段出發：先只轉輪子，轉到出發方向後驅動馬達才開始出力（isAligning()）
  *
  * 每圈做的事：
  *   1. 找出車子走到路徑的哪裡（進度）
@@ -49,9 +52,10 @@ public final class PathFollower {
     // ! 旋轉只補一半：實際延遲約 0.2 s，全補的話車子重或地板滑時會轉過頭，剩下的交給 kSpeedFeedback 與 kPTheta
     private static final double kTurnLagSec = 0.10;           // 單位 s
     private static final double kBlockedMps = 0.6;            // 單位 m/s：實際比計畫慢這麼多 = 被擋住
-    private static final double kWheelsAlignedScale = 0.80;   // 無單位：輪子對準程度（1 = 全對準）到這裡才加速
-    private static final double kMaxAlignWaitSec = 0.6;       // 單位 s：輪子最多等這麼久，伺服壞一顆也能走
-    private static final double kCrawlMps = 0.02;             // 單位 m/s：等輪子時只給方向，車子不會動
+    // * 起步要對得很準（ModuleConstants 1-2-2）；途中只要不差太多就繼續加速，不然過彎會一直頓
+    private static final double kStartScale = Math.cos(ModuleConstants.kStartAlignedRad);   // 無單位：對準程度（1 = 全對準）到這裡才出發
+    private static final double kWheelsAlignedScale = 0.80;   // 無單位：途中對準程度低於這裡就先不加速
+    private static final double kCrawlMps = 0.02;             // 單位 m/s：途中等輪子時只給方向，車子不會動
     private static final double kFinalMeters = 0.03;          // 單位 m：最後這段鎖住輪子方向
     private static final double kFinalMaxMps = 0.30;          // 單位 m/s：最後 3 cm 的速度上限
     private static final double kRestartMeters = 0.015;       // 單位 m：停好後被推開超過這麼多才再動
@@ -70,6 +74,7 @@ public final class PathFollower {
 
     // 1-3 行駛狀態
     private boolean firstCycle;
+    private boolean aligning;             // true = 還沒出發，只轉輪子、不出力
     private double progressMeters;        // 沿路徑走了多遠
     private double remainingMeters;       // 沿路徑還剩多遠
     private double plannedMps;            // 計畫速度
@@ -112,7 +117,7 @@ public final class PathFollower {
     public void setSegment(PathSegment segment) {
         this.segment = segment;
         path = segment.path;
-        firstCycle = true;
+        firstCycle = aligning = true;
         progressMeters = plannedMps = correctionXMps = correctionYMps = 0.0;
         finalApproach = resting = false;
         elapsedSec = alignSec = settleSec = stuckSec = 0.0;
@@ -166,16 +171,20 @@ public final class PathFollower {
         yMeters = pose.getY();
         this.velXMps = velXMps;
         this.velYMps = velYMps;
-        boolean wheelsReady = !firstCycle && wheelScale >= kWheelsAlignedScale;   // 第一圈的對準程度還是上一段的
+        boolean startReady = !firstCycle && wheelScale >= kStartScale;   // 第一圈的對準程度還是上一段的
+        boolean wheelsReady = !firstCycle && wheelScale >= kWheelsAlignedScale;
         if (firstCycle) begin(pose.getHeading(), omegaRadPerSec);
         elapsedSec += dtSec;
         progressMeters = path.findProgress(xMeters, yMeters, progressMeters);
         remainingMeters = path.lengthMeters - progressMeters;
         distanceToEndMeters = Math.hypot(targetX - xMeters, targetY - yMeters);
 
-        // 4-2 起步先等輪子轉到要走的方向
-        if (!wheelsReady && plannedMps < kStuckMps) alignSec += dtSec;
-        wheelsReady |= alignSec > kMaxAlignWaitSec;
+        // 4-2 起步：輪子轉到出發方向才出力；途中又歪掉（例如被撞）則是先不加速
+        if (aligning || (!wheelsReady && plannedMps < kStuckMps)) alignSec += dtSec;
+        boolean waitedTooLong = alignSec > ModuleConstants.kStartAlignMaxSec;
+        if (aligning && startReady) alignSec = 0.0;
+        aligning &= !startReady && !waitedTooLong;
+        wheelsReady = !aligning && (wheelsReady || waitedTooLong);
 
         // 4-3 平移
         if (!finalApproach && remainingMeters < kFinalMeters && plannedMps < kFinalMaxMps) startFinalApproach();
@@ -187,7 +196,7 @@ public final class PathFollower {
 
         // 4-4 朝向
         double omega = headingController.calculate(pose.getHeading(), omegaRadPerSec,
-                goalRad, goalRadPerSec, wheelsReady, dtSec);
+                goalRad, goalRadPerSec, wheelsReady, aligning, dtSec);
 
         // 4-5 到點了沒
         updateResult(omegaRadPerSec, dtSec);
@@ -202,6 +211,18 @@ public final class PathFollower {
         double tangentRad = path.getTangentRad(progressMeters);
         double forwardX = Math.cos(tangentRad), forwardY = Math.sin(tangentRad);
         double actualMps = velXMps * forwardX + velYMps * forwardY;
+
+        goalRad = path.getHeadingRad(progressMeters) + headingOffsetRad;
+
+        // 5-0 還沒出發：只給「一出發馬上會用到的方向」，也就是平移、旋轉兩個加速提前量的合成
+        if (aligning) {
+            double accel = path.getAccelLimitMps2(gains.maxAccelMps2, progressMeters);
+            plannedMps = 0.0;
+            commandXMps = accel * OIConstants.kDriveLagSec * forwardX;
+            commandYMps = accel * OIConstants.kDriveLagSec * forwardY;
+            goalRadPerSec = path.getHeadingRate(progressMeters) * accel * kTurnLagSec;
+            return;
+        }
 
         // 5-1 計畫速度：速度表與停車速度取小的；加速有上限，輪子沒對準就先不加速
         double wantedMps = Math.min(path.getMaxSpeedMps(progressMeters), SwerveMath.approachSpeed(remainingMeters,
@@ -235,7 +256,6 @@ public final class PathFollower {
         commandYMps = forwardMps * forwardY + correctionYMps;
 
         // 5-4 車頭跟著「進度」轉：車子慢，車頭也慢；車子停，車頭也停
-        goalRad = path.getHeadingRad(progressMeters) + headingOffsetRad;
         goalRadPerSec = path.getHeadingRate(progressMeters) * Math.max(plannedMps, kCrawlMps);
     }
 
@@ -302,8 +322,8 @@ public final class PathFollower {
         settleSec = settled ? settleSec + dtSec : 0.0;
 
         // 7-2 尾端逾時：在終點旁邊推不動了，差一點點也接受
-        // * 車頭還在往目標轉就不算，否則被抓住再放開時會提早結束
-        boolean stuck = speedMps < kStuckMps && Math.abs(omegaRadPerSec) < kStuckRadPerSec
+        // * 車頭還在往目標轉就不算，否則被抓住再放開時會提早結束；起步對輪本來就不會動，也不算
+        boolean stuck = !aligning && speedMps < kStuckMps && Math.abs(omegaRadPerSec) < kStuckRadPerSec
                 && remainingMeters < kStuckMeters && distanceToEndMeters < kStuckMeters
                 && headingController.isPlanDone();
         if (stuck) stuckSec += dtSec;
@@ -330,6 +350,11 @@ public final class PathFollower {
 
     public Result getResult() {
         return result;
+    }
+
+    /** true = 還沒出發：輪子正在轉到出發方向，速度命令只拿來決定輪向，驅動馬達不可以出力 */
+    public boolean isAligning() {
+        return aligning;
     }
 
     /** 離終點的直線距離 (m) */
@@ -447,10 +472,11 @@ public final class PathFollower {
          * @param goalRad         目標朝向（連續值）
          * @param goalRadPerSec   目標朝向自己的轉速（跟著路徑進度轉）
          * @param wheelsReady     輪子是否已經轉到要走的方向
+         * @param aligning        true = 還沒出發，輸出只拿來決定輪向
          * @return 角速度命令 (rad/s，逆時針為正)
          */
         double calculate(double headingRad, double omegaRadPerSec, double goalRad, double goalRadPerSec,
-                         boolean wheelsReady, double dtSec) {
+                         boolean wheelsReady, boolean aligning, double dtSec) {
             // 9-4 連續朝向
             continuousRad += SwerveMath.angleWrapRad(headingRad - lastHeadingRad);
             lastHeadingRad = headingRad;
@@ -463,8 +489,15 @@ public final class PathFollower {
             double toGoRad = goalRad - plannedRad;
 
             // 9-5 輪子還沒轉好：先不動，只給一點點輸出讓輪子知道要轉到哪個方向
+            boolean needTurn = Math.abs(toGoRad) > AutoConstants.kHeadingToleranceRad;
+            if (aligning) {   // 還沒出發：從現在的朝向重新規劃，輪向照一出發的旋轉提前量
+                plannedRad = continuousRad;
+                plannedRadPerSec = 0.0;
+                double mostRadPerSec = AutoConstants.kMaxAngularAccelerationRadiansPerSecondSquared * kTurnLagSec;
+                return needTurn ? Math.signum(toGoRad) * mostRadPerSec
+                        : SwerveMath.clamp(goalRadPerSec, -mostRadPerSec, mostRadPerSec);
+            }
             if (!wheelsReady && Math.abs(plannedRadPerSec) < 0.05) {
-                boolean needTurn = Math.abs(toGoRad) > AutoConstants.kHeadingToleranceRad;
                 return goalRadPerSec + (needTurn ? Math.signum(toGoRad) * kAimRadPerSec : 0.0);
             }
 

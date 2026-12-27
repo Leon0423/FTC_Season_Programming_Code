@@ -73,6 +73,17 @@ public class Constants {
         // 輪子實際速度比目標快超過此值 → 該圈功率給 0（BRAKE），不然車子只會滑行
         public static final double kBrakeAssistMps = 0.10;         // 單位 m/s
 
+        // 1-2-2 自動起步先對輪（自寫與 Pedro 共用，要調只改 kStartAngleErrorPercent）
+        // * 每一段出發時先只轉輪子、驅動馬達不出力；輪向誤差進到這個百分比就直接出發，不等完全對準
+        // * 100% = 差 90°（輪子可以反轉，最多就差 90°），所以 5% = 4.5°、10% = 9°、20% = 18°
+        // * 調大 = 早一點出發，但一開始會偏多一點；偏掉的由路徑修正（kPTranslation、Pedro 的 kTranslationP）拉回來
+        // ! 不要小於 3%：輪子誤差 2° 以內就會停著不動（1-3-1 死區），門檻太小會每次都等到 kStartAlignMaxSec
+        public static final double kStartAngleErrorPercent = 5.0;  // 單位 %，範圍 3 ~ 100
+        public static final double kStartAlignedRad =
+                Math.toRadians(90.0 * kStartAngleErrorPercent / 100.0);      // % → rad 只在這裡換算
+        // ! 鎖死，不調：伺服壞掉永遠轉不到位，所以最多等這麼久就照樣出發（輪子沒對準的降速仍然有效）
+        public static final double kStartAlignMaxSec = 0.6;        // 單位 s
+
         // 1-3 轉向（要調的 P / D / F 每顆 pod 各一組，見 2-6；公式見 TurnController）
         // 1-3-1 死區遲滯（鎖死，不調）：誤差小於 1° 停下來，之後超過 2° 才重新動
         public static final double kTurningDeadbandRad = Math.toRadians(1.0);   // 單位 rad（= 1°）
@@ -84,9 +95,9 @@ public class Constants {
         public static final double kFlipHysteresisRad = Math.toRadians(15.0);   // 單位 rad（= 15°）
         // 1-3-3 轉向伺服規格（Axon 6 V：0.12 s / 60°）
         // * 轉速前饋用：目標輪向自己在轉時（邊走邊轉），要多給多少功率輪子才跟得上
-        // * 0.15 是照實車手感反推的：P 0.125 就轉得很快，代表伺服大約 0.2 的功率就到全速
-        // ! 太大輪子會超前目標，太小會落後，邊走邊轉時整台車都會偏掉（填 0.4 會偏將近 40°）
-        // ! F 加多少，這裡就要減多少（F 0.09 → 0.15、F 0.10 → 0.14）
+        // * 0.318 是 2026-12-27 用網頁在實車量的（四顆起動功率 0.07、F 0.09）
+        // ! 太大輪子會超前目標，太小會落後，邊走邊轉時整台車都會偏掉
+        // ! F 加多少，這裡就要減多少（F 0.09 → 0.318、F 0.10 → 0.308）
         // * 網頁「量 F 與轉速前饋」會算：四顆的「2 × 轉到半速（250°/s）的功率 − F」取平均，再用「邊走邊轉」確認
         // TODO: 換伺服或電壓要改；用網頁重新量 kServoFullSpeedPower
         public static final double kServoMaxRadPerSec = Math.toRadians(60.0) / 0.12;   // 單位 rad/s（≈ 8.7）
@@ -174,7 +185,8 @@ public class Constants {
                 /* 驅動反轉 */ true, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.004, 3.197,
                 /* fallbackOffsetDeg */ 134.7, "front_left_offset_rad",
-                new PidfGains(0.171, 0.0016, 0.15));
+                // ! F 不要比起動功率（實測 0.07）大太多：之前填 0.15，快到位時煞不住，會衝過頭
+                new PidfGains(0.171, 0.0016, 0.09));
 
         public static final PodConfig kFrontRightPod = new PodConfig("FR",
                 "rf", "rfTurn", "rfTurnEncoder",
@@ -231,9 +243,10 @@ public class Constants {
                 GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD;
 
         // 3-2-1 pod offset：單位 mm，相對機器人中心；X pod 左正右負，Y pod 前正後負
-        // * 用網頁「里程計裝在哪裡」量（車子原地正轉、反轉各一次），結果已經是 mm，直接抄
-        public static final double kPinpointXPodOffsetMm = 62.6;
-        public static final double kPinpointYPodOffsetMm = -46.0;
+        // * 2026-12-28 照 CAD 填：前後滾的 X 輪在中心右邊 150.04 mm；左右滾的 Y 輪在中心左邊 146 mm、前後剛好對齊中心
+        // ! Y 輪往左的 146 mm 不用填：Pinpoint 只需要 X 輪的左右距離、Y 輪的前後距離
+        public static final double kPinpointXPodOffsetMm = -150.04;
+        public static final double kPinpointYPodOffsetMm = 0.0;
 
         // 3-2-2 方向：用 OpMode「Test_3_Pinpoint」確認（推前 / 推左的位移是負的就改 REVERSED）
         public static final GoBildaPinpointDriver.EncoderDirection kPinpointXPodDirection =
@@ -333,8 +346,8 @@ public class Constants {
         //   只調 kP（網頁「鎖車頭」）；最大角速度、容許誤差、鎖定條件鎖死
         //   ! 跟 4-2 的 kPThetaController、Pedro 的 kHeadingP 是三個不同的值，不要互抄
         //   車頭左右擺 → 降 kP；被撞歪拉不回來 → 升 kP。通常 2 ~ 5，網頁自動調會試 1.5 ~ 8
-        public static final boolean kHeadingHoldEnabledDefault = false;   // 開場預設關閉，按 B 開啟
-        public static final double kHeadingHoldP = 3.0;                   // 單位 (rad/s) / rad
+        public static final boolean kHeadingHoldEnabledDefault = true;   // 開場預設開啟，按 B 關閉
+        public static final double kHeadingHoldP = 5.0;                   // 單位 (rad/s) / rad
         public static final double kHeadingHoldMaxAngularSpeedRadiansPerSecond = Math.PI;   // 單位 rad/s
         public static final double kHeadingHoldToleranceDeg = 1.5;        // 單位 deg，誤差小於此值不修正
         public static final double kHeadingHoldToleranceRad =

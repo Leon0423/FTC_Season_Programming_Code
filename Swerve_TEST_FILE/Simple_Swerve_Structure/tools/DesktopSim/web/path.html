@@ -6,8 +6,11 @@
 <title>自動路徑</title>
 <link rel="icon" href="data:,">
 <!--
-  自動路徑：用滑鼠畫，產生整個 buildPath() 方法，貼進 Swerve_PoseAuto 取代原本的
-  * 路線、車頭、速度、時間都是伺服器用車上同一份 PathBuilder 算的，這裡只負責畫和改，不另外算一次
+  自動路徑：用滑鼠畫、調參數，產生可以直接貼的 Java
+    自寫  整個 buildPath()，貼進 Swerve_PoseAuto
+    Pedro 整個 buildSteps()，貼進 Swerve_Autonomous
+  * 路線、車頭、速度、時間、動畫都是伺服器用車上同一份程式算的，這裡只負責畫和改，不另外算一次
+  * 版面參考官方 Pedro Visualizer：左邊路線清單、中間場地與時間軸、右邊參數與選到的那一段
   不連外網、不用任何函式庫
 
   /path        自己一頁
@@ -17,102 +20,119 @@
     1. 小工具             5. 畫圖
     2. 路線資料           6. 滑鼠與鍵盤
     3. 路線 → 程式碼      7. 右邊的面板
-    4. 程式碼 → 路線      8. 動畫
-                          9. 啟動
+    4. 程式碼 → 路線      8. 模擬與動畫
+                          9. 演算法與參數
+                          10. 啟動
 -->
 <style>
 /* 顏色跟調參網頁（TeamCode/src/main/assets/swerve_tuner/index.html）同一套，那邊改了這裡也要改 */
 :root { --bg:#ffd12e; --bg-2:#ffb51c; --panel:#fffdf5; --raised:#fbf1cd; --line:rgba(64,46,0,.14); --strong-line:rgba(64,46,0,.34);
-  --ink:#1d1808; --ink-2:#51472a; --ink-3:#685a33; --accent:#ffc400; --button:#1d1808; --button-ink:#ffdb57; --bad:#b3201f; --bad-soft:#fde0da;
+  --ink:#1d1808; --ink-2:#51472a; --ink-3:#685a33; --accent:#ffc400; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%236e4a00' stroke-opacity='.13' stroke-width='2'%3E%3Cpath d='M60 0V20a13 13 0 1 1 0 20V120M0 60H80a13 13 0 1 0 20 0H120'/%3E%3C/svg%3E"); --button:#1d1808; --button-ink:#ffdb57; --bad:#b3201f; --bad-soft:#fde0da;
   --shadow:0 1px 0 rgba(255,255,255,.8) inset,0 3px 0 rgba(96,64,0,.16);
   --font:"Noto Sans TC","PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei",system-ui,sans-serif; color-scheme:light; }
 :root[data-theme=dark] { --bg:#1b160a; --bg-2:#100d06; --panel:#221d10; --raised:#30291a; --line:rgba(255,236,170,.12); --strong-line:rgba(255,236,170,.3);
-  --ink:#fbf5e3; --ink-2:#cfc4a3; --ink-3:#a89d78; --accent:#ffce1f; --button:#ffce1f; --button-ink:#1d1808; --bad:#ff9b8f; --bad-soft:#452019;
+  --ink:#fbf5e3; --ink-2:#cfc4a3; --ink-3:#a89d78; --accent:#ffce1f; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23ffd650' stroke-opacity='.07' stroke-width='2'%3E%3Cpath d='M60 0V20a13 13 0 1 1 0 20V120M0 60H80a13 13 0 1 0 20 0H120'/%3E%3C/svg%3E"); --button:#ffce1f; --button-ink:#1d1808; --bad:#ff9b8f; --bad-soft:#452019;
   --shadow:0 1px 0 rgba(255,240,190,.05) inset,0 3px 0 rgba(0,0,0,.35); color-scheme:dark; }
 * { box-sizing:border-box; scrollbar-color:var(--strong-line) transparent; }
 [hidden] { display:none !important; }
-body { display:flex; flex-direction:column; height:100vh; margin:0; background:linear-gradient(160deg,var(--bg),var(--bg-2)) fixed; color:var(--ink);
-  font:15px/1.55 var(--font); font-variant-numeric:tabular-nums; }
+body { display:flex; flex-direction:column; height:100vh; margin:0; background:var(--mat),linear-gradient(160deg,var(--bg),var(--bg-2)) fixed; color:var(--ink);
+  font:12.5px/1.45 var(--font); font-variant-numeric:tabular-nums; }
 [data-embed] { background:none; } [data-embed] header { display:none; }
-h1, h2, p { margin:0; } h2 { font-size:16px; }
+h1, h2, p { margin:0; } h2 { font-size:13px; }
 button, select, input, textarea { font:inherit; color:inherit; }
 button { cursor:pointer; } button:disabled { opacity:.45; cursor:not-allowed; }
 :focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
-svg { flex:none; width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
-.row { display:flex; align-items:center; gap:8px; } .grow { flex:1; }
-.muted { color:var(--ink-2); font-size:13px; }
-header { display:flex; align-items:center; gap:16px; flex:none; height:60px; padding:0 24px 6px; color:#fbf5e3;
-  background:repeating-linear-gradient(-45deg,#ffc400 0 14px,#1d1808 14px 28px) bottom/39.6px 6px repeat-x,#1d1808; }
-header h1 { font-size:18px; } header a { color:#ffdb57; }
+svg { flex:none; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.row { display:flex; align-items:center; gap:6px; } .grow { flex:1; }
+.muted { color:var(--ink-2); font-size:11px; }
+header { display:flex; align-items:center; gap:12px; flex:none; height:40px; padding:0 14px 5px; color:#fbf5e3;
+  background:repeating-linear-gradient(-45deg,#ffc400 0 14px,#1d1808 14px 28px) bottom/39.6px 5px repeat-x,#1d1808; }
+header h1 { font-size:14px; } header a { color:#ffdb57; }
 
-/* 左邊場地、右邊面板：場地自動縮放到剛好放得下，面板自己捲 */
-/* --stage = 場地那一塊的寬度：照視窗高度算，剛好包住正方形的場地；剩下的寬度都給面板 */
-main { --stage:calc(100vh - 270px); display:grid; grid-template-columns:minmax(0,var(--stage)) minmax(330px,1fr); gap:16px; flex:1; min-height:0; padding:16px 24px 24px; }
-[data-embed] main { --stage:calc(100vh - 174px); padding:0 0 4px; } [data-embed] aside { padding-bottom:76px; }   /* 右下角留給「問 AI」 */
-.card { min-width:0; padding:16px; border:1px solid var(--line); border-radius:22px; background:var(--panel); box-shadow:var(--shadow); }
-.stage { display:flex; flex-direction:column; gap:10px; min-height:0; padding:12px; }
-aside { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; align-content:start; align-items:start; min-height:0; overflow-y:auto; scrollbar-width:thin; border-radius:22px; }
-.col { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+/* 左邊路線清單、中間場地、右邊參數與選到的那一段；左右兩邊各自捲 */
+/* --stage = 場地那一塊的寬度：照視窗高度算，剛好包住正方形的場地；剩下的寬度都給右邊 */
+main { --stage:calc(100vh - 166px); display:grid; grid-template-columns:200px minmax(0,var(--stage)) minmax(250px,1fr); gap:10px; flex:1; min-height:0; padding:10px 12px 12px; }
+[data-embed] main { --stage:calc(100vh - 118px); padding:0 0 4px; } [data-embed] aside:last-child { padding-bottom:76px; }   /* 右下角留給「問 AI」 */
+.card { min-width:0; padding:10px 11px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--shadow); }
+.stage { display:flex; flex-direction:column; gap:6px; min-height:0; padding:8px; }
+aside { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; align-content:start; align-items:start; min-height:0; overflow-y:auto; scrollbar-width:thin; border-radius:14px; }
+aside:last-child { grid-template-columns:repeat(auto-fit,minmax(max(236px,34%),1fr)); } .full { grid-column:1/-1; }
 
 /* 工具列 */
-.tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
-.shapes { display:flex; flex-wrap:wrap; gap:4px; padding:4px; border-radius:16px; background:var(--raised); }
-.tool { display:inline-flex; align-items:center; gap:5px; min-height:38px; padding:4px 8px 4px 5px; border:0; border-radius:12px; background:none; font-weight:600; white-space:nowrap; transition:background .15s; }
-.tool:hover { background:var(--line); }
+.tools { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+.shapes { display:flex; flex-wrap:wrap; gap:2px; padding:3px; border-radius:11px; background:var(--raised); }
+.tool { display:inline-flex; align-items:center; gap:4px; min-height:28px; padding:2px 8px 2px 5px; border:0; border-radius:8px; background:none; font-weight:600; white-space:nowrap; transition:background .15s; }
+.tool:not(:disabled):hover { background:var(--line); }
 .tool[aria-pressed=true] { background:var(--accent); color:#1d1808; font-weight:700; }
-.icon { display:grid; place-items:center; width:42px; height:42px; padding:0; border:1.5px solid var(--strong-line); border-radius:50%; background:none; }
+.icon { display:grid; place-items:center; width:30px; height:30px; padding:0; border:1.5px solid var(--strong-line); border-radius:50%; background:none; }
 .icon:not(:disabled):hover { background:var(--raised); }
 
 /* 場地 */
 .fit { position:relative; container-type:size; display:grid; place-items:center; flex:1; min-height:0; }
 #field { display:block; width:min(100cqw,100cqh); aspect-ratio:1; touch-action:none; cursor:crosshair; }
-#hint { position:absolute; padding:14px 22px; border-radius:99px; background:#1d1808e8; color:#fbf5e3; font-size:17px; font-weight:700; pointer-events:none; }
-.legend { display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; padding:0 4px; } #mouse { min-width:110px; text-align:right; }
-#speedKey { width:80px; height:8px; border-radius:4px; background:linear-gradient(90deg,#5aa6f5,#ff8a4c); }
+#hint { position:absolute; padding:10px 16px; border-radius:99px; background:#1d1808e8; color:#fbf5e3; font-size:14px; font-weight:700; pointer-events:none; }
+.legend { display:flex; flex-wrap:wrap; align-items:center; gap:1px 10px; padding:0 2px; } #mouse { min-width:112px; text-align:right; }
+#speedKey { width:60px; height:6px; border-radius:4px; background:linear-gradient(90deg,#5aa6f5,#ff8a4c); }
 
 /* 動畫的播放列 */
-.film { display:flex; align-items:center; gap:12px; } .film .go { width:auto; min-width:116px; min-height:42px; padding:4px 18px 4px 12px; font-size:15px; }
-.film input[type=range] { flex:1; min-width:0; background:linear-gradient(var(--strong-line),var(--strong-line)) center/100% 5px no-repeat; } .film input:disabled { opacity:.45; cursor:not-allowed; }
-#filmText { min-width:150px; text-align:right; }
+.film { display:flex; flex-wrap:wrap; align-items:center; gap:8px; } .film .go { width:auto; min-width:88px; min-height:30px; padding:2px 12px 2px 8px; font-size:12.5px; }
+.film input[type=range] { flex:1 1 130px; min-width:0; background:linear-gradient(var(--strong-line),var(--strong-line)) center/100% 5px no-repeat; } .film input:disabled { opacity:.45; cursor:not-allowed; }
+#filmText { min-width:205px; text-align:right; }
 
-/* 時間與兩個主要按鈕 */
-.summary { display:grid; gap:12px; }
-#total { font-size:15px; color:var(--ink-2); } #total b { margin-right:6px; font-size:34px; line-height:1.1; color:var(--ink); }
-#error { padding:10px 14px; border-radius:14px; background:var(--bad-soft); color:var(--bad); font-size:14px; font-weight:700; white-space:pre-line; } #error:empty { display:none; }
-.go { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:48px; padding:8px 14px; border:0; border-radius:99px; background:var(--button); color:var(--button-ink); font-size:16px; font-weight:800; transition:transform .15s; }
-.go:not(:disabled):hover { transform:translateY(-2px); }
-.ghost { min-height:44px; border:1.5px solid var(--strong-line); background:none; color:inherit; font-weight:700; }
-.small { min-height:36px; padding:2px 14px; border:1.5px solid var(--strong-line); border-radius:99px; background:none; font-size:14px; font-weight:600; } .small:not(:disabled):hover, .ghost:not(:disabled):hover { background:var(--raised); }
+/* 時間、模擬結果與兩個主要按鈕 */
+.summary { display:grid; gap:7px; }
+#total { color:var(--ink-2); } #total b { margin-right:4px; font-size:22px; line-height:1.1; color:var(--ink); }
+#result { display:grid; grid-template-columns:1fr auto auto; gap:1px 8px; font-size:11.5px; } #result b { text-align:right; } #result small { min-width:44px; text-align:right; font-size:11px; color:var(--ink-3); }
+:is(#total,#result)[data-old] { opacity:.45; }
+#error { padding:6px 9px; border-radius:9px; background:var(--bad-soft); color:var(--bad); font-size:12px; font-weight:700; white-space:pre-line; } #error:empty { display:none; }
+.go { display:flex; align-items:center; justify-content:center; gap:5px; width:100%; min-height:32px; padding:4px 10px; border:0; border-radius:99px; background:var(--button); color:var(--button-ink); font-size:12.5px; font-weight:800; transition:transform .15s; }
+.go:not(:disabled):hover { transform:translateY(-1px); }
+.ghost { border:1.5px solid var(--strong-line); background:none; color:inherit; font-weight:700; }
+.small { min-height:26px; padding:1px 10px; border:1.5px solid var(--strong-line); border-radius:99px; background:none; font-size:11.5px; font-weight:600; } .small:not(:disabled):hover, .ghost:not(:disabled):hover { background:var(--raised); }
 
 /* 每一段：用一條線串起來 */
-#list { display:grid; margin-top:8px; }
+#list { display:grid; margin-top:4px; }
 .leg { position:relative; display:flex; align-items:center; }
-.leg:not(:last-child)::before { content:""; position:absolute; left:20px; top:50%; height:100%; width:4px; background:repeating-linear-gradient(var(--accent) 0 8px,transparent 8px 14px); }
-.pick { position:relative; display:flex; flex:1; align-items:center; gap:12px; min-width:0; min-height:52px; padding:6px 8px; border:0; border-radius:14px; background:none; text-align:left; }
+.leg:not(:last-child)::before { content:""; position:absolute; left:14px; top:50%; height:100%; width:3px; background:repeating-linear-gradient(var(--accent) 0 8px,transparent 8px 14px); }
+.pick { position:relative; display:flex; flex:1; align-items:center; gap:8px; min-width:0; min-height:36px; padding:3px 5px; border:0; border-radius:9px; background:none; text-align:left; }
 .pick:hover { background:var(--raised); } .pick[aria-pressed=true] { background:var(--accent); color:#1d1808; }
-.pick .no { display:grid; place-items:center; flex:none; width:28px; height:28px; border:3px solid #1d1808; border-radius:50%; background:#fff; color:#1d1808; font-size:13px; font-weight:800; line-height:1; }
-.pick b, .pick small { display:block; line-height:1.35; } .pick small { font-size:13px; color:var(--ink-2); } .pick[aria-pressed=true] small { color:#4a3a08; }
-.drop { width:36px; height:36px; border:0; border-radius:50%; background:none; color:var(--ink-3); } .drop:hover { background:var(--bad-soft); color:var(--bad); }
+.pick .no { display:grid; place-items:center; flex:none; width:21px; height:21px; border:2px solid #1d1808; border-radius:50%; background:#fff; color:#1d1808; font-size:11px; font-weight:800; line-height:1; }
+.pick b, .pick small { display:block; line-height:1.35; } .pick small { font-size:11px; color:var(--ink-2); } .pick[aria-pressed=true] small { color:#4a3a08; }
+.drop { width:26px; height:26px; border:0; border-radius:50%; background:none; color:var(--ink-3); } .drop:hover { background:var(--bad-soft); color:var(--bad); }
 
 /* 選到的那一段 */
-#form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:10px; }
-.f { display:grid; gap:3px; align-content:start; } .f > span { font-size:13px; color:var(--ink-2); } .wide { grid-column:1/-1; }
-.f :is(input[type=number],input[type=text],select,textarea) { width:100%; min-height:42px; padding:6px 12px; border:1.5px solid var(--strong-line); border-radius:12px; background:var(--raised); }
-.speed { display:flex; align-items:center; gap:10px; } .speed input { flex:1; min-width:0; } .speed b { min-width:52px; text-align:right; font-size:19px; }
-input[type=range] { appearance:none; height:30px; margin:0; background:linear-gradient(90deg,#5aa6f5,#ff8a4c) center/100% 7px no-repeat; cursor:pointer; }
-input[type=range]::-webkit-slider-thumb { appearance:none; width:24px; height:24px; border:3px solid #1d1808; border-radius:50%; background:#ffce1f; }
-input[type=range]::-moz-range-thumb { width:18px; height:18px; border:3px solid #1d1808; border-radius:50%; background:#ffce1f; }
+#form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-top:6px; }
+.f { display:grid; gap:1px; align-content:start; } .f > span { font-size:11px; color:var(--ink-2); } .wide { grid-column:1/-1; }
+.f :is(input[type=number],input[type=text],select,textarea) { width:100%; min-height:28px; padding:2px 8px; border:1.5px solid var(--strong-line); border-radius:8px; background:var(--raised); }
+.speed { display:flex; align-items:center; gap:7px; } .speed input { flex:1; min-width:0; } .speed b { min-width:36px; text-align:right; font-size:13px; }
+input[type=range] { appearance:none; height:20px; margin:0; background:linear-gradient(90deg,#5aa6f5,#ff8a4c) center/100% 5px no-repeat; cursor:pointer; }
+input[type=range]::-webkit-slider-thumb { appearance:none; width:16px; height:16px; border:2.5px solid #1d1808; border-radius:50%; background:#ffce1f; }
+input[type=range]::-moz-range-thumb { width:12px; height:12px; border:2.5px solid #1d1808; border-radius:50%; background:#ffce1f; }
 .f option { background:var(--panel); }
-.check { display:flex; align-items:center; justify-content:space-between; min-height:42px; } .check > span { font-size:15px; color:inherit; }
-.check input { position:relative; appearance:none; flex:none; width:48px; height:28px; margin:0; border:2px solid var(--strong-line); border-radius:99px; background:var(--raised); cursor:pointer; }
-.check input::after { content:""; position:absolute; left:3px; top:3px; width:18px; height:18px; border-radius:50%; background:var(--ink-3); transition:transform .15s; }
-.check input:checked { background:var(--accent); border-color:var(--accent); } .check input:checked::after { background:#1d1808; transform:translateX(20px); }
+.check { display:flex; align-items:center; justify-content:space-between; min-height:26px; } .check > span { font-size:12.5px; color:inherit; }
+input[type=checkbox] { position:relative; appearance:none; flex:none; width:34px; height:20px; margin:0; border:2px solid var(--strong-line); border-radius:99px; background:var(--raised); cursor:pointer; }
+input[type=checkbox]::after { content:""; position:absolute; left:2px; top:2px; width:12px; height:12px; border-radius:50%; background:var(--ink-3); transition:transform .15s; }
+input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); } input[type=checkbox]:checked::after { background:#1d1808; transform:translateX(14px); }
+
+#knobs { container-type:inline-size; }
+/* 演算法參數：一行 = 名稱、滑桿、數字、改回程式裡的值 */
+.engine { display:grid; grid-template-columns:1fr 1fr; gap:2px; margin:6px 0; padding:3px; border-radius:11px; background:var(--raised); } .engine .tool { justify-content:center; }
+.knob { display:grid; grid-template-columns:minmax(0,1fr) auto 24px; align-items:center; gap:0 6px; padding:4px 0; border-top:1px solid var(--line); }
+.knob > span { font-weight:600; } .knob small { font-size:11px; font-weight:400; color:var(--ink-3); } .knob .muted { grid-column:1/-1; }
+.knob input[type=range] { grid-column:1/-1; width:100%; background:linear-gradient(var(--strong-line),var(--strong-line)) center/100% 4px no-repeat; }
+.knob input[type=number] { width:62px; min-height:24px; padding:0 5px; border:1.5px solid var(--strong-line); border-radius:7px; background:var(--raised); text-align:right; }
+.knob input[type=checkbox] { justify-self:end; }
+.knob button { width:24px; height:24px; padding:0; border:0; border-radius:50%; background:none; font-size:14px; line-height:1; } .knob button:disabled { visibility:hidden; } .knob button:hover { background:var(--raised); }
+.knob[data-changed] > span:first-child { text-decoration:underline 2px var(--accent); text-underline-offset:3px; } .knob[data-changed] input[type=number] { border-color:var(--accent); font-weight:700; }
+@container (min-width:290px) {   /* 夠寬時滑桿放在名稱旁邊，少佔一行 */
+  .knob { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto 24px; } .knob input[type=range] { grid-area:1/2; } .knob input:not([type=range]) { grid-area:1/3; } .knob button { grid-area:1/4; }
+}
 
 /* 程式碼 */
-#code { display:block; width:100%; margin:10px 0 8px; padding:12px 14px; border:0; border-radius:14px; background:#100d06; color:#fbf0cf; font:12.5px/1.6 ui-monospace,"Cascadia Mono",Consolas,monospace; white-space:pre; resize:vertical; }
+#code { display:block; width:100%; margin:6px 0; padding:8px 10px; border:0; border-radius:9px; background:#100d06; color:#fbf0cf; font:11px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace; white-space:pre; resize:vertical; }
 
 @media (max-width:860px) {   /* 窄視窗：上下排，整頁一起捲 */
-  body { height:auto; } main { grid-template-columns:minmax(0,1fr); } aside { overflow:visible; }
+  body { height:auto; } main { grid-template-columns:minmax(0,1fr); } aside { overflow:visible; } .stage { order:-1; }
   .fit { container-type:inline-size; } #field { width:100cqw; }
 }
 @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
@@ -121,6 +141,11 @@ input[type=range]::-moz-range-thumb { width:18px; height:18px; border:3px solid 
 <body>
 <header><h1>自動路徑</h1><span class="grow"></span><a href="/">回模擬器</a></header>
 <main>
+  <aside aria-label="路線清單">
+    <section class="card summary"><div id="total"></div><div id="result"></div><p id="error" role="alert"></p>
+      <button class="go" id="copy"></button><button class="go ghost" id="run"></button></section>
+    <section class="card"><h2>路線</h2><div id="list"></div></section>
+  </aside>
   <section class="card stage" aria-label="場地">
     <div class="tools"><div class="shapes" id="shapes" role="group" aria-label="點場地時加哪一種"></div>
       <button class="tool" id="addTurn"></button><span class="grow"></span>
@@ -128,17 +153,16 @@ input[type=range]::-moz-range-thumb { width:18px; height:18px; border:3px solid 
       <button class="icon" id="clear" title="全部清掉" aria-label="全部清掉"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>
     <div class="fit"><canvas id="field"></canvas><div id="hint">點一下場地，加第一段路線</div></div>
     <div class="film"><button class="go" id="play"></button><input type="range" id="seek" min="0" max="0" step="any" value="0" aria-label="動畫時間"><span class="muted" id="filmText"></span></div>
-    <div class="legend muted"><span><b>拖線</b>拉彎</span><span><b>拖圓點</b>移動</span><span><b>拖箭頭</b>轉車頭</span><span><b>點空白處</b>加一段</span><span><b>Delete</b> 刪掉</span></div>
-    <div class="legend muted"><span class="row">慢<span id="speedKey"></span><span id="speedText"></span></span><span class="grow"></span><span id="mouse"></span></div>
+    <div class="legend muted"><span><b>拖線</b>拉彎</span><span><b>拖圓點</b>移動</span><span><b>拖箭頭</b>轉車頭</span><span><b>點空白處</b>加一段</span><span><b>Delete</b> 刪掉</span><span class="grow"></span><span id="mouse"></span><span class="row">慢<span id="speedKey"></span><span id="speedText"></span></span></div>
   </section>
-  <aside>
-    <div class="col"><section class="card summary"><div id="total"></div><p id="error" role="alert"></p>
-      <button class="go" id="copy"></button><button class="go ghost" id="run"></button></section>
-    <section class="card"><h2>路線</h2><div id="list"></div></section></div>
-    <div class="col"><section class="card"><h2 id="formTitle"></h2><div id="form"></div></section>
-    <section class="card"><h2>程式碼</h2>
-      <textarea id="code" rows="9" spellcheck="false" aria-label="程式碼"></textarea>
-      <p class="muted">「複製 Java」後貼進 Swerve_PoseAuto，取代整個 buildPath() 方法（起點也在裡面）。要改舊的路線：把整個 Swerve_PoseAuto 檔案貼進上面這格。動作會原樣保留，段與段之間的註解不會。</p></section></div>
+  <aside aria-label="參數與選到的那一段">
+    <section class="card"><h2>演算法參數</h2><div class="engine" id="engine" role="group" aria-label="演算法"></div>
+      <div id="knobs"></div>
+      <button class="go" id="save"></button><p class="muted" id="saveText" role="status"></p></section>
+    <section class="card"><h2 id="formTitle"></h2><div id="form"></div></section>
+    <section class="card full"><h2>程式碼</h2>
+      <textarea id="code" rows="11" spellcheck="false" aria-label="程式碼"></textarea>
+      <p class="muted" id="codeHelp"></p></section>
   </aside>
 </main>
 
@@ -188,6 +212,8 @@ let past = [];              // 復原用
 let preview = null;         // 伺服器算好的路線；null = 還沒算好或寫錯了
 let shapes = [];            // 每一段各自的點 [[x, y], …]，判斷滑鼠按到哪一段；算不出來時是空的
 let heads = [];             // 每一段走完時車頭朝哪 (deg)；從寫錯的那一段開始沒有
+let steps = [];             // 只有 Pedro：每個 addStep() 的 {code, piece}
+let engine = 'own';         // 'own' 自寫、'pedro'；網頁上選的，會記住
 let info = {robotIn: 15, achievableMps: 2, defaultMps: 1.4};
 
 /** 第 i 段的終點；原地轉 = 上一段的終點 */
@@ -232,35 +258,40 @@ async function refresh() {
   const mine = ++asked;
   clearFilm();   // 路線改了，舊的動畫就不對了
   store('drawnRoute', JSON.stringify(model));
-  $('code').value = toCode(model);
+  if (engine === 'own') showCode(); else $('copy').disabled = true;   // Pedro 的寫法要等伺服器算好，先不給複製舊的
   showPanels();
   draw();
-  let error = '', found = [], foundHeads = [];
+  let error = '', found = [], foundHeads = [], foundSteps = [];
   try {
     // ! 產生的程式碼要能原樣讀回來：動作的括號沒關好時，在這裡就會發現
     if (toCode(parse(toCode(model)).model) !== toCode(model)) throw new Error('動作的寫法有問題，請檢查括號');
     if (model.pieces.length) {
-      const reply = await fetch('/api/preview', {method: 'POST', body: toWire(model)}).then(r => r.json());
+      if (!info.tune) throw new Error('連不到模擬器，或它還是舊的：請把 DesktopSim 重開一次');
+      const reply = await fetch(`/api/preview?engine=${engine}`, {method: 'POST', body: toWire(model)}).then(r => r.json());
       if (mine !== asked) return;   // 已經又改了，這個結果過期
       found = reply.shapes || [];   // 車頭或速度寫錯時還是有形狀，才能繼續拖著改
       foundHeads = reply.heads || [];
       if (!reply.ok) throw new Error(reply.error);
       preview = reply.segments;
+      foundSteps = reply.steps || [];
+      if (engine === 'pedro') pedroCode(foundSteps);   // 動作看不懂時在這裡報錯
     } else preview = [];
   } catch (e) {
     if (mine !== asked) return;
     preview = null;
     error = e instanceof TypeError ? '連不到模擬器：它的視窗是不是關掉了？' : e.message;
   }
-  shapes = found; heads = foundHeads;
+  shapes = found; heads = foundHeads; steps = foundSteps;
   showList();
+  showCode();
   if (preview && preview.some(s => s.points.some(isOutside))) error = '▲ 車身會超出場地（紅色的地方）';
   $('error').textContent = routeError = error;
-  $('run').disabled = $('play').disabled = !preview || !preview.length;
-  const waits = model.pieces.reduce((sum, p) => sum + waitSec(p.then), 0);
-  const seconds = preview && preview.length ? (preview.reduce((sum, s) => sum + s.sec, 0) + waits).toFixed(1) : '–';
-  $('total').replaceChildren(...model.pieces.length ? [el('b', {textContent: seconds}), `秒，${model.pieces.length} 段（不含停穩）`] : ['還沒有路線']);
+  $('play').disabled = !preview || !preview.length;
+  $('run').disabled = $('play').disabled || engine === 'pedro';
+  $('run').title = engine === 'pedro' ? '模擬器的自動分頁只跑自寫的；Pedro 在這一頁按「看動畫」，或貼進 Swerve_Autonomous 後用 Driver Hub 跑' : '';
+  showResult();
   draw();
+  if (!$('play').disabled) simulate(mine);
 }
 
 // =====================================================================
@@ -298,6 +329,24 @@ function toCode({start, pieces}) {
   return `    private static PathBuilder buildPath(AutoGains gains) {
         return new PathBuilder(${start.x}, ${start.y}, ${start.deg}, gains)`
     + pieces.map(p => indent + calls(p).map(write).join('') + (p.then ? `${indent}.then(${p.then})` : '')).join('') + ';\n    }';
+}
+/** 整個 buildSteps()；路徑的寫法是伺服器給的（跟它模擬時跑的是同一條），這裡只補上名稱、停留時間與動作 */
+function pedroCode(steps) {
+  const {x, y, deg} = model.start;
+  return `    private void buildSteps() {\n        startPose = new Pose(${x}, ${y}, Math.toRadians(${deg}));\n\n`
+    + steps.map(({code, piece}) => {
+      const then = model.pieces[piece].then;
+      const [, inside, only = ''] = /^(?:action|new\s+(?:PathSegment\.)?Action)\s*\(([\s\S]*)\)\s*(\.onlyWhenArrived\(\))?$/.exec(then) || [];
+      const [, name, sec, body] = /^\s*("(?:\\.|[^"\\])*")\s*,\s*([^,]+?)\s*,\s*([\s\S]+)$/.exec(inside || '') || [];
+      if (then && !body) throw new Error(`第 ${piece + 1} 段的動作看不懂，要像這樣：action("放置", 0.5, () -> claw.open())`);
+      return `        addStep(${name || `"第 ${piece + 1} 段"`}, ${code}, ${sec || 0}, ${body || '() -> { }'})${only};\n`;
+    }).join('') + '    }';
+}
+/** 現在這條路線的 Java；Pedro 還沒算好或畫不出來時是空的 */
+const currentCode = () => engine === 'pedro' ? preview && steps.length ? pedroCode(steps) : '' : toCode(model);
+function showCode() {
+  $('code').value = currentCode();
+  $('copy').disabled = !model.pieces.length || !$('code').value;
 }
 
 // =====================================================================
@@ -375,7 +424,7 @@ function load(text) {
     $('formTitle').scrollIntoView({block: 'nearest'});
     if (found.count > 1) alert(`貼上的程式碼有 ${found.count} 條路線，載入的是第一條。`);
   } catch (e) {
-    $('code').value = toCode(model);
+    showCode();
     $('error').textContent = '沒有載入，路線沒變：' + e.message;
   }
 }
@@ -465,15 +514,16 @@ function draw() {
   if (shapes[selected]) line(shapes[selected], '#ffce1f66', 16);
   if (preview) {
     const mix = t => `rgb(${[[90, 255], [166, 138], [245, 76]].map(([a, b]) => Math.round(a + (b - a) * t))})`;
-    for (const {points} of preview) line(points.map(p => [p[0], p[1]]), '#000c', 8);
+    for (const {points} of preview) line(points.map(p => [p[0], p[1]]), '#000c', 7);
     for (const {points} of preview) points.slice(1).forEach((p, i) =>
-      line([points[i].slice(0, 2), p.slice(0, 2)], mix(clamp(p[3] / info.achievableMps * 100 / kMaxPercent, 0, 1)), 4.5));
+      line([points[i].slice(0, 2), p.slice(0, 2)], mix(clamp(p[3] / info.achievableMps * 100 / kMaxPercent, 0, 1)), 4));
   } else for (const points of shapes.length ? shapes : [[-1, ...model.pieces.keys()].map(endOf)]) line(points, '#ff8a4c', 3, [7, 7]);
   // 5-5 起點與每段終點的車身
   robot([model.start.x, model.start.y, model.start.deg], '#fffdf5', '#fffdf526');
   for (const {points} of preview || []) robot(points[points.length - 1], '#fffdf5', '#fffdf526');
-  // 5-5-1 動畫：走過的地方（白線）與車子現在的位置
+  // 5-5-1 模擬：整條真的走過的地方（細白線），播放時加粗已經走過的部分，加上車子現在的位置
   if (film) {
+    line(film.points.map(p => p.slice(0, 2)), '#fffdf5b0', 1.2);
     const now = filmAt(filmSec);
     line([...film.points.slice(0, Math.floor(filmSec / film.stepSec) + 1), now].map(p => p.slice(0, 2)), '#fffdf5', 2.5);
     robot(now, '#ffce1f', '#1d1808e0');
@@ -493,26 +543,26 @@ function draw() {
       g.rotate(-Math.atan2(h.at[1] - h.from[1], h.at[0] - h.from[0]));
       g.beginPath(); g.moveTo(11, 0); g.lineTo(-7, -9); g.lineTo(-3, 0); g.lineTo(-7, 9); g.closePath();
     } else if (h.small) { g.rotate(Math.PI / 4); g.rect(-6, -6, 12, 12);
-    } else g.arc(0, 0, mine ? 13 : 11, 0, 7);
+    } else g.arc(0, 0, mine ? 11 : 9, 0, 7);
     g.fillStyle = h.from || mine && !h.small ? '#ffce1f' : '#fffdf5';
     g.fill(); g.strokeStyle = '#1d1808'; g.lineWidth = 3; g.stroke();
     g.restore();
-    if (!h.from && !h.small) { g.fillStyle = '#1d1808'; g.font = `800 ${mine ? 14 : 12}px ${font}`; g.fillText(h.i < 0 ? '起' : h.i + 1, px, py + 0.5); }
+    if (!h.from && !h.small) { g.fillStyle = '#1d1808'; g.font = `800 ${mine ? 12 : 10.5}px ${font}`; g.fillText(h.i < 0 ? '起' : h.i + 1, px, py + 0.5); }
   }
   // 5-7 車頭角度：寫在車尾那一側，不會蓋到箭頭
-  g.font = `800 13px ${font}`;
+  g.font = `800 11px ${font}`;
   [-1, ...model.pieces.keys()].forEach(i => {
     const deg = i < 0 ? model.start.deg : heads[i];
     if (deg === undefined) return;
-    const text = degText(deg), half = g.measureText(text).width / 2 + 7, away = info.robotIn / 2 * scale() + 20, [cx, cy] = toPx(endOf(i));
+    const text = degText(deg), half = g.measureText(text).width / 2 + 6, away = info.robotIn / 2 * scale() + 16, [cx, cy] = toPx(endOf(i));
     const x = clamp(cx - Math.cos(rad(deg)) * (away + half - 11), kLeft + half + 2, kLeft + size - half - 2), y = clamp(cy + Math.sin(rad(deg)) * away, kTop + 13, kTop + size - 13);
-    g.beginPath(); g.roundRect(x - half, y - 11, 2 * half, 22, 11);
+    g.beginPath(); g.roundRect(x - half, y - 9, 2 * half, 18, 9);
     g.fillStyle = i === selected ? '#ffce1f' : '#1d1808'; g.fill(); g.strokeStyle = '#ffce1f'; g.lineWidth = 1.5; g.stroke();
     g.fillStyle = i === selected ? '#1d1808' : '#ffdb57'; g.fillText(text, x, y + 0.5);
   });
   g.restore();
   // 5-8 座標軸
-  g.fillStyle = getComputedStyle(document.body).color; g.font = `12px ${font}`;
+  g.fillStyle = getComputedStyle(document.body).color; g.font = `11px ${font}`;
   for (let v = 24; v <= 120; v += 24) {
     g.textAlign = 'center'; g.fillText(v, toPx([v, 0])[0], kTop + size + 10);
     g.textAlign = 'right'; g.fillText(v, kLeft - 4, toPx([0, v])[1]);
@@ -594,7 +644,12 @@ canvas.onpointermove = event => {
   dragging.move(x, y);
   refresh();
 };
-canvas.onpointerup = canvas.onpointercancel = () => { dragging = null; };
+canvas.onpointerup = canvas.onpointercancel = () => {   // 按著的時候不模擬，放開才跑
+  dragging = null;
+  if (moved) refresh();
+  else if (!film && !$('play').disabled) { clearTimeout(simTimer); simulate(asked); }
+  moved = false;
+};
 canvas.onpointerleave = () => { $('mouse').textContent = ''; hover = null; draw(); };
 document.onkeydown = event => {
   if (/INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
@@ -622,7 +677,6 @@ function showList() {
   $('list').replaceChildren(row(-1, '起點', `(${start.x}, ${start.y})，車頭 ${degText(start.deg)}`), ...pieces.map((p, i) => row(i, kShapes[p.shape],
     [p.shape !== 'turn' && `到 (${p.x}, ${p.y})`, `車頭 ${heads[i] === undefined ? '?' : degText(heads[i])}`, p.shape !== 'turn' && kinds[p.head], p.shape !== 'turn' && p.speed != null && `${toPercent(p.speed)}%`, p.pass && '不停車', p.then && '有動作'].filter(Boolean).join('，'))));
   $('hint').hidden = pieces.length > 0;
-  $('copy').disabled = !pieces.length;
 }
 
 function showPanels() {
@@ -664,7 +718,7 @@ function showPanels() {
     number('車頭 (deg)', start.deg, v => { start.deg = v; }, '', 'wide');
   } else {
     const from = endOf(selected - 1);
-    choice('形狀', kShapes, p.shape, v => {
+    choice('形狀', engine === 'pedro' ? Object.fromEntries(Object.entries(kShapes).filter(([key]) => !kOwnOnly.includes(key) || key === p.shape)) : kShapes, p.shape, v => {
       if (p.shape === 'turn') [p.x, p.y] = [clamp(from[0] + 24, 0, 144), from[1]];
       p.shape = v;
       fitMids(p, from);
@@ -695,12 +749,12 @@ function showPanels() {
         };
         add('幾成:角度', input, 'wide');
       }
-      speed('最快速度', p.speed, toPercent(info.defaultMps), '預設', v => { p.speed = v; });
+      speed('最快速度', p.speed, engine === 'pedro' ? kMaxPercent : toPercent(info.defaultMps), engine === 'pedro' ? '不限' : '預設', v => { p.speed = v; });
     }
     const pass = el('input', {type: 'checkbox', checked: p.pass});
     pass.onchange = () => commit(() => { p.pass = pass.checked; });
     add('不停車接下一段', pass, 'wide check');
-    if (p.pass) speed('經過這一點時最快', p.passSpeed, kMaxPercent, '不限', v => { p.passSpeed = v; });
+    if (p.pass && engine === 'own') speed('經過這一點時最快', p.passSpeed, kMaxPercent, '不限', v => { p.passSpeed = v; });
     const then = el('textarea', {rows: 2, value: p.then, placeholder: 'action("放置", 0.5, () -> claw.open())', spellcheck: false});
     then.onchange = () => commit(() => { p.then = then.value.trim(); });
     add('到點動作（Java）', then, 'wide');
@@ -714,21 +768,30 @@ for (const [key, text] of Object.entries(kShapes)) {
   button.dataset.shape = key;
   $('shapes').append(button);
 }
-function showShapes() { for (const b of $('shapes').children) b.setAttribute('aria-pressed', b.dataset.shape === shape); }
+const kOwnOnly = ['arc', 'turn'];   // Pedro 沒有的形狀
+function showShapes() {
+  if (engine === 'pedro' && kOwnOnly.includes(shape)) shape = 'line';
+  for (const b of [...$('shapes').children, $('addTurn')]) {
+    b.setAttribute('aria-pressed', b.dataset.shape === shape);
+    b.disabled = engine === 'pedro' && kOwnOnly.includes(b.dataset.shape);
+    b.title = b.disabled ? 'Pedro 沒有這個' : '';
+  }
+}
 $('addTurn').append(icon(kIcons.turn), '＋原地轉');
+$('addTurn').dataset.shape = 'turn';
 $('addTurn').onclick = () => addPiece({shape: 'turn', deg: 90});
 $('undo').onclick = undo;
 $('clear').onclick = () => edit(() => { model = emptyModel(); selected = -1; });   // 按錯可以復原，不另外問
 $('code').onpaste = event => { event.preventDefault(); load(event.clipboardData.getData('text')); };
 $('code').onchange = () => load($('code').value);
-const copyLabel = done => $('copy').replaceChildren(icon(done ? kIcons.done : kIcons.copy), done ? '已複製，可以貼上了' : '複製 Java');
+const copyLabel = done => $('copy').replaceChildren(icon(done ? kIcons.done : kIcons.copy), done ? '已複製' : '複製 Java');
 copyLabel(false);
 $('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText(toCode(model)); } catch (e) { $('code').select(); document.execCommand('copy'); }
+  try { await navigator.clipboard.writeText($('code').value); } catch (e) { $('code').select(); document.execCommand('copy'); }
   copyLabel(true);
   setTimeout(copyLabel, 2500, false);
 };
-$('run').append(icon(kIcons.run), '放進模擬器試跑');
+$('run').append(icon(kIcons.run), '放進模擬器');
 $('run').onclick = async () => {
   const reply = await fetch('/api/drawn', {method: 'POST', body: toWire(model)}).then(r => r.json()).catch(() => ({error: '連不到模擬器'}));
   if (!reply.ok) $('error').textContent = reply.error;
@@ -737,9 +800,12 @@ $('run').onclick = async () => {
 };
 
 // =====================================================================
-// 8. 動畫：伺服器用車上同一份自動程式、在模擬的物理裡跑一次，這裡只負責播
+// 8. 模擬與動畫：伺服器用車上同一份自動程式、在模擬的物理裡跑一次，這裡只負責播
 // =====================================================================
 let routeError = '';   // 路線本身的錯誤；動畫的訊息過期後換回它
+let last = null;       // 最近一次模擬的成績，顯示用；before = 再前一次，看改了之後變好還是變差
+let before = null;
+let simTimer = 0;
 let film = null;       // {stepSec, points: [[x, y, 車頭 deg, 車速 m/s], …]}；null = 還沒跑，或路線改過了
 let filmSec = 0;       // 播到第幾秒
 let ticking = 0;       // requestAnimationFrame 的編號；0 = 沒在播
@@ -756,10 +822,10 @@ function showFilm() {
   $('seek').disabled = !film;
   $('seek').max = film ? filmEnd() : 0;
   $('seek').value = filmSec;
-  $('filmText').textContent = film ? `${filmSec.toFixed(1)} / ${filmEnd().toFixed(1)} 秒，${toPercent(filmAt(filmSec)[3])}%` : '';
+  $('filmText').textContent = film ? (([x, y, deg, mps]) => `${filmSec.toFixed(1)} / ${filmEnd().toFixed(1)} 秒　x ${x.toFixed(1)}　y ${y.toFixed(1)}　${degText(Math.atan2(Math.sin(rad(deg)), Math.cos(rad(deg))) * 180 / Math.PI)}　${toPercent(mps)}%`)(filmAt(filmSec)) : '';
 }
 function pauseFilm() { cancelAnimationFrame(ticking); ticking = 0; showFilm(); }
-function clearFilm() { film = null; filmSec = 0; pauseFilm(); }
+function clearFilm() { clearTimeout(simTimer); film = null; filmSec = 0; pauseFilm(); }
 function playFilm() {
   if (filmSec >= filmEnd()) filmSec = 0;
   let last = performance.now();
@@ -773,25 +839,142 @@ function playFilm() {
   ticking = requestAnimationFrame(tick);
   showFilm();
 }
-$('play').onclick = async () => {
-  if (ticking) return pauseFilm();
-  if (!film) {
-    const mine = asked;
-    $('play').disabled = true;
-    const reply = await fetch('/api/animate', {method: 'POST', body: toWire(model)}).then(r => r.json())
-      .catch(e => ({error: e instanceof TypeError ? '連不到模擬器：它的視窗是不是關掉了？' : '模擬器還是舊的：請把 DesktopSim 重開一次，才有動畫'}));
-    if (mine !== asked) return;   // 等的時候路線又改了
-    $('play').disabled = false;
+/** 路線或參數改完、停下來 0.25 s 後自動跑一次；mine = 是哪一次修改，過期的結果不用 */
+function simulate(mine) {
+  if (dragging) return;
+  simTimer = setTimeout(async () => {
+    const reply = await fetch(`/api/animate?engine=${engine}`, {method: 'POST', body: toWire(model)}).then(r => r.json())
+      .catch(() => ({error: '連不到模擬器，或它還是舊的：請把 DesktopSim 重開一次'}));
+    if (mine !== asked) return;
     if (!reply.ok) { $('error').textContent = reply.error; return; }
     $('error').textContent = reply.done ? routeError : '▲ 模擬時沒有照計畫走完，看動畫停在哪裡';
     film = reply;
-  }
-  playFilm();
+    before = last;
+    last = {engine, route: toWire(model), sec: filmEnd(), lateralCm: reply.lateralCm, errorCm: reply.errorCm, errorDeg: reply.errorDeg};
+    showFilm();
+    showResult();
+    draw();
+  }, 250);
+}
+/** 左上角：時間與誤差；同一條路線才跟前一次比，換了路線比了沒意義 */
+function showResult() {
+  if (!model.pieces.length || !preview) last = null;   // 這條路線跑不了，不留別條的成績
+  const old = last && before && before.route === last.route ? before : null;
+  $('total').replaceChildren(...model.pieces.length ? [el('b', {textContent: last ? last.sec.toFixed(2) : '–'}), `秒${old ? `（前 ${old.sec.toFixed(2)}）` : ''}，${model.pieces.length} 段`] : ['還沒有路線']);
+  for (const id of ['total', 'result']) $(id).toggleAttribute('data-old', !film);   // 變淡 = 還沒用現在的設定跑過
+  $('result').replaceChildren(...last ? [['離路線最遠', 'lateralCm', 'cm', 1], ['終點差', 'errorCm', 'cm', 1], ['終點歪', 'errorDeg', '°', 1]].flatMap(([label, key, unit, digits]) =>
+    [el('span', {textContent: label}), el('b', {textContent: `${last[key].toFixed(digits)} ${unit}`}), el('small', {textContent: old ? `前 ${old[key].toFixed(digits)}` : '', title: old ? `前一次（${kEngines[old.engine].label}）` : ''})]) : []);
+}
+$('play').onclick = () => {
+  if (ticking) pauseFilm();
+  else if (film) playFilm();   // 還在算的話，算好再按一次
 };
 $('seek').oninput = () => { filmSec = +$('seek').value; pauseFilm(); draw(); };
 
 // =====================================================================
-// 9. 啟動
+// 9. 演算法與參數：現在的值放在伺服器（自寫的跟模擬器的滑桿是同一份），這裡只顯示和修改
+// =====================================================================
+const kEngines = {
+  own: {label: '自寫', group: 'auto', help: '「複製 Java」後貼進 Swerve_PoseAuto，取代整個 buildPath() 方法（起點也在裡面）。要改舊的路線：把整個 Swerve_PoseAuto 檔案貼進上面這格。動作會原樣保留，段與段之間的註解不會。'},
+  pedro: {label: 'Pedro', group: 'pedro', help: '「複製 Java」後貼進 Swerve_Autonomous，取代整個 buildSteps() 方法。Pedro 的程式碼不能貼回來改：路線會留在這一頁，要改請在這裡改完再複製。'}};
+const isSwitch = knob => knob.min === 0 && knob.max === 1 && knob.step === 1;
+const isChanged = knob => Math.abs(knob.value - knob.def) > knob.step / 10;
+
+function showKnobs() {
+  const mine = (info.tune || []).filter(knob => knob.group === kEngines[engine].group);
+  for (const b of $('engine').children) b.setAttribute('aria-pressed', b.dataset.engine === engine);
+  $('codeHelp').textContent = kEngines[engine].help;
+  $('knobs').replaceChildren(...mine.length ? mine.map(knobRow) : [el('p', {className: 'muted', textContent: '讀不到參數：請把 DesktopSim 重開一次'})]);
+  showSave();
+}
+function knobRow(knob) {
+  const row = el('div', {className: 'knob'}), name = el('span', {textContent: knob.label + ' '}, el('small', {textContent: knob.unit}));
+  const reset = el('button', {textContent: '↺', title: `改回程式裡的 ${isSwitch(knob) ? knob.def ? '開' : '關' : knob.def}`, ariaLabel: `${knob.label}改回程式裡的值`});
+  const inputs = isSwitch(knob) ? [el('input', {type: 'checkbox', ariaLabel: knob.label})]
+    : ['number', 'range'].map(type => el('input', {type, min: knob.min, max: knob.max, step: type === 'range' ? knob.step : 'any', ariaLabel: knob.label}));
+  const show = () => {
+    for (const input of inputs) if (input.type === 'checkbox') input.checked = knob.value !== 0; else input.value = knob.value;
+    row.toggleAttribute('data-changed', isChanged(knob));
+    reset.disabled = !isChanged(knob);
+    showSave();
+  };
+  const set = value => {
+    if (!Number.isFinite(value)) return show();
+    knob.value = clamp(value, knob.min, knob.max);
+    show();
+    sendKnob(knob);
+  };
+  for (const input of inputs) {
+    if (input.type === 'checkbox') input.onchange = () => set(input.checked ? 1 : 0);
+    else if (input.type === 'range') input.oninput = () => set(+input.value);
+    else input.onchange = () => set(input.value === '' ? NaN : +input.value);
+  }
+  reset.onclick = () => set(knob.def);
+  const [box, slider] = inputs;
+  row.append(name, box, reset, ...slider ? [slider] : [], el('span', {className: 'muted', textContent: knob.hint}));
+  show();
+  return row;
+}
+// 送給伺服器再重算；一直拉的時候只送最後的值，而且一次只送一個，才不會後送的先到
+let sending = Promise.resolve();
+const unsent = new Map();
+function sendKnob(knob) {
+  unsent.set(knob.key, knob.value);
+  asked++;         // 正在跑的模擬用的是舊的值，結果不要了
+  if (engine === 'pedro') $('copy').disabled = true;   // 限速的寫法跟參數有關，等重算
+  clearFilm();
+  showResult();
+  sending = sending.then(async () => {
+    if (!unsent.size) return;
+    const values = [...unsent];
+    unsent.clear();
+    for (const [key, value] of values) {
+      const reply = await fetch(`/api/set?k=${key}&v=${value}`).then(r => r.json()).catch(() => ({error: '連不到模擬器：它的視窗是不是關掉了？'}));
+      if (!reply.ok) { $('error').textContent = reply.error; return; }
+    }
+    if (!unsent.size) refresh();
+  });
+}
+function showSave() {
+  const changed = (info.tune || []).filter(knob => knob.group === kEngines[engine].group && isChanged(knob));
+  $('save').textContent = changed.length ? `寫進程式（${changed.length} 個）` : '跟程式裡的一樣';
+  $('save').disabled = !changed.length;
+  if (changed.length) $('saveText').textContent = '還沒寫進程式：實車跑的是舊的數字。';
+}
+$('save').onclick = async () => {
+  const group = kEngines[engine].group;
+  // 先把畫面上的值全部再送一次：模擬器中途重開過的話，它記得的是舊的
+  for (const knob of info.tune) if (knob.group === group) sendKnob(knob);
+  await sending;
+  const reply = await fetch(`/api/constants?group=${group}`, {method: 'POST'}).then(r => r.json()).catch(() => ({error: '連不到模擬器'}));
+  await syncKnobs();
+  showKnobs();
+  $('saveText').textContent = reply.ok ? `已寫進 ${group === 'pedro' ? 'PedroConstants' : 'Constants'}.java，重新裝到車上才會生效。` : reply.error;
+};
+/** 參數以伺服器為準：回到這一頁時，別的分頁可能改過，模擬器也可能重開過 */
+async function syncKnobs() {
+  if (unsent.size) return;
+  const text = tune => JSON.stringify(tune), before = text(info.tune);
+  try { info = {...info, ...await fetch('/api/info').then(r => r.json())}; } catch (e) { return; /* refresh() 會顯示連不到 */ }
+  if (text(info.tune) === before && preview) return;   // 沒有 preview = 剛才連不到，再試一次
+  showKnobs();
+  refresh();
+}
+window.onfocus = document.onvisibilitychange = () => { if (!document.hidden) syncKnobs(); };
+for (const [key, {label}] of Object.entries(kEngines)) {
+  const button = el('button', {className: 'tool', textContent: label, onclick: () => {
+    if (engine === key) return;
+    engine = key;
+    store('engine', key);
+    $('saveText').textContent = '';
+    showShapes(); showKnobs(); refresh();
+  }});
+  button.dataset.engine = key;
+  $('engine').append(button);
+}
+
+// =====================================================================
+// 10. 啟動
 // =====================================================================
 const kEmbed = new URLSearchParams(location.search).has('embed');
 function setTheme(theme) { document.documentElement.dataset.theme = theme; draw(); }
@@ -801,8 +984,10 @@ window.addEventListener('message', event => { if (kEmbed && event.source === par
   setTheme(new URLSearchParams(location.search).get('theme') || store('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   document.body.toggleAttribute('data-embed', kEmbed);
   try { model = JSON.parse(store('drawnRoute')) || model; selected = model.pieces.length - 1; } catch (e) { /* 存壞了就從空的開始 */ }
+  if (store('engine') === 'pedro') engine = 'pedro';
   showShapes();
   try { info = {...info, ...await fetch('/api/info').then(r => r.json())}; } catch (e) { /* refresh() 會顯示連不到 */ }
+  showKnobs();
   $('speedText').textContent = `快（0 ~ ${kMaxPercent}%）`;
   refresh();
   new ResizeObserver(draw).observe(canvas);

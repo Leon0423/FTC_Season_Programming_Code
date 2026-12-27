@@ -8,10 +8,14 @@ import org.firstinspires.ftc.teamcode.Swerve_PoseAuto;
 import org.firstinspires.ftc.teamcode.Swerve_TeleOp;
 import org.firstinspires.ftc.teamcode.arch.op.OpObject;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
+import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
@@ -32,6 +36,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 /**
  * 不開畫面的檢查：把真正的 Swerve 程式放進物理模型跑一遍，印出數值並判斷通過 / 不通過
@@ -82,6 +87,8 @@ public final class PhysicsCheck {
         checkTeleOp();
         checkAuto();
         checkPedro();
+        checkLaunch();
+        checkLaunchTraps();
         checkVariations();
         checkTurret();
         checkFlywheelTable();
@@ -1141,7 +1148,7 @@ public final class PhysicsCheck {
         // 動畫：另外一台車跑完整條路線，跑完要把控制程式的時鐘還回去
         java.util.function.LongSupplier clock = SwerveModule.nanoClock;
         List<double[]> film = new ArrayList<>();
-        SwerveDesktopSim.AutoRun filmed = SwerveDesktopSim.driveDrawn(drawnText, film);
+        SwerveDesktopSim.AutoRun filmed = SwerveDesktopSim.driveDrawn(drawnText, film, AutoGains.defaults());
         double[] first = film.get(0), last = film.get(film.size() - 1);
         check("畫路線的動畫：跑完，時鐘還回去", filmed.state == SwerveDesktopSim.AutoRun.State.DONE
                 && SwerveModule.nanoClock == clock ? 1 : 0, "", 1, 1);
@@ -1352,6 +1359,54 @@ public final class PhysicsCheck {
                 new com.pedropathing.math.Pose(55, 22, 0)).constant(0), 3.0);
         checkPedroPath("左彎 90°", com.pedropathing.api.Paths.curve(start, new com.pedropathing.math.Pose(36, 0, 0),
                 new com.pedropathing.math.Pose(36, 36, 0)).constant(0), 3.8);
+        checkDrawnPedro();
+    }
+
+    /** 自動路徑網頁選 Pedro：畫的路線真的跑得完、限速換算對、借用過的設定有還原 */
+    private static void checkDrawnPedro() {
+        String text = "start 24 16 0\nline 48 16\nspeed 1.2\npassThrough 0.8\ncurve 72 16 72 40\nheading 90\nthen 0.5\n"
+                + "spline 60 60 36 50 24 40\nheadingAt 0.2 45 0.6 0\nline 24 80\ntangent";
+        PedroRoute.Params params = new PedroRoute.Params();
+        params.maxSpeedInPerSec = 60;
+        params.naturalDecelInPerSec2 = 25;
+        params.brakeAtEnd = !PedroConstants.kBrakeAtEnd;
+        java.util.function.LongSupplier clock = SwerveModule.nanoClock;
+        com.pedropathing.algorithm.ForesightConfig config = PedroConstants.foresightConfig;
+        double brakeBefore = config.quadraticBrakeCoefficients.get().get(0, 0), decelBefore = config.naturalForwardDeceleration.get();
+        PedroRoute.withParams(params, algorithm -> new PedroRoute(text).drive(algorithm, 0.012, 2, 60));
+        check("畫的路線用 Pedro 跑完，設定與時鐘都還原", SwerveModule.nanoClock == clock
+                && config.maxAchievableForwardVelocity.get() == PedroConstants.kMaxSpeedInPerSec
+                && config.naturalForwardDeceleration.get() == decelBefore
+                && config.quadraticBrakeCoefficients.get().get(0, 0) == brakeBefore
+                && config.brakeAtEnd.get() == PedroConstants.kBrakeAtEnd ? 1 : 0, "", 1, 1);
+
+        PedroRoute[] route = new PedroRoute[1];
+        PedroRoute.Run run = PedroRoute.withParams(new PedroRoute.Params(), algorithm ->
+                (route[0] = new PedroRoute(text)).drive(algorithm, 0.012, 2, 60));
+        double[] first = run.points.get(0);
+        check("畫的路線：每一段都到點", run.finished && run.timeouts == 0 ? 1 : 0, "", 1, 1);
+        check("畫的路線：不停車的兩段合成一個 addStep()", route[0].steps.size(), "個", 3, 3);
+        check("畫的路線：開頭離起點", Math.hypot(first[0] - 24, first[1] - 16), "in", 0, 0.1);
+        check("畫的路線：每段終點最多差", run.errorCm, "cm", 0, 3);
+        double[] headsDeg = {0, 90, 0, 90};   // 維持、轉到 90、途中轉到 0、朝前進方向（往 +y）
+        double worstDeg = 0;
+        for (int i = 0; i < headsDeg.length; i++) {
+            worstDeg = Math.max(worstDeg, degreesApart(Math.toRadians(route[0].headsDeg.get(i)), Math.toRadians(headsDeg[i])));
+        }
+        check("畫的路線：每段走完時的車頭，差最多", worstDeg, "°", 0, 0.5);
+
+        // * 修正力道小時停不進 0.5 in，實車靠「在終點附近超過 0.3 s」算到點；模擬不能把這個算成逾時
+        PedroRoute.Params weak = new PedroRoute.Params();
+        weak.translationP = 0.1;
+        check("畫的路線：平移 P 只有 0.1，逾時", PedroRoute.withParams(weak, algorithm ->
+                new PedroRoute("start 24 16 0\nline 48 16\nheading 90\nline 60 16").drive(algorithm, 0.012, 2, 60)).timeouts, "段", 0, 0);
+
+        // 限速：網頁填 m/s，Pedro 收的是另一種比例
+        PedroRoute.Run slow = PedroRoute.withParams(new PedroRoute.Params(), algorithm ->
+                new PedroRoute("start 10 20 0\nline 130 20\nspeed 0.8").drive(algorithm, 0.012, 2, 60));
+        double topMps = 0;
+        for (double[] point : slow.points) topMps = Math.max(topMps, point[3]);
+        check("畫的路線：限速 0.8 m/s，最快跑到", topMps, "m/s", 0.6, 1.0);
     }
 
     private static void checkPedroPath(String name, com.pedropathing.paths.Path path, double maxLateralIn) {
@@ -1379,6 +1434,102 @@ public final class PhysicsCheck {
         check(name + "，停下來離終點", worstEndIn, "in", 0, 0.7);
     }
 
+    /** 7-4 起步：輪子朝前停著，路線往別的方向出發 → 輪子要先轉好才可以給驅動功率（自寫、Pedro 都要） */
+    private static void checkLaunch() {
+        section("   起步先對輪", "輪子一開始都朝正前方；開始出力時 = 第一次給驅動功率的那一圈，偏 = 離開直線多遠");
+        for (double directionDeg : new double[]{0, 45, 90, 180, -135}) {
+            double rad = Math.toRadians(directionDeg);
+            double xInches = 36 * Math.cos(rad), yInches = 36 * Math.sin(rad);
+
+            // 自寫自動：跟 Swerve_PoseAuto 一樣用 SegmentCommand
+            Rig rig = new Rig();
+            AutoGains gains = AutoGains.defaults();
+            PathBuilder builder = new PathBuilder(0, 0, 0, gains).line(xInches, yInches);
+            SwerveDesktopSim.placeRobot(rig.physics, rig.hardware, rig.swerve, builder.getStartPose());
+            rig.swerve.setVoltageCompensation(DriveConstants.kAutoVoltageCompensation);
+            SwerveDesktopSim.AutoRun run = new SwerveDesktopSim.AutoRun(rig.swerve, rig.physics, builder.build(), gains);
+            checkLaunch(String.format(Locale.US, "自寫，往 %.0f°", directionDeg), rig.physics, rig.hardware, rad, () -> {
+                rig.swerve.periodic();
+                run.step(Rig.kLoopSec);
+                rig.advance();
+            });
+
+            // Pedro：跟 Swerve_Autonomous 一樣用 PedroConstants.create()
+            RobotPhysics physics = new RobotPhysics();
+            SimHardware hardware = new SimHardware(physics, 0);
+            com.pedropathing.follower.Follower follower = PedroConstants.create(hardware);
+            follower.follow(com.pedropathing.api.Paths.line(com.pedropathing.math.Pose.zero(),
+                    new com.pedropathing.math.Pose(xInches, yInches, 0)).constant(0));
+            checkLaunch(String.format(Locale.US, "Pedro，往 %.0f°", directionDeg), physics, hardware, rad, () -> {
+                follower.update(0.012);
+                hardware.advance(0.012);
+            });
+        }
+    }
+
+    /** 7-5 起步的兩個陷阱：Pedro 停著先大轉車頭、自寫的短路段剛好有一顆輪子卡住 */
+    private static void checkLaunchTraps() {
+        // * 對輪時如果連旋轉速度也當成 0，Pedro 就不會提早煞住旋轉，90° 會轉過頭 30° 以上
+        for (double turnDeg : new double[]{45, 90, 135}) {
+            double turnRad = Math.toRadians(turnDeg), overshootDeg = 0;
+            for (int seed = 0; seed < 6; seed++) {
+                RobotPhysics physics = new RobotPhysics();
+                SimHardware hardware = new SimHardware(physics, seed);
+                com.pedropathing.follower.Follower follower = PedroConstants.create(hardware);
+                follower.follow(com.pedropathing.api.Paths.line(com.pedropathing.math.Pose.zero(),
+                        new com.pedropathing.math.Pose(24, 0, turnRad)).constant(turnRad));
+                while (physics.tSec < 3) {
+                    follower.update(0.012);
+                    hardware.advance(0.012);
+                    overshootDeg = Math.max(overshootDeg, Math.toDegrees(physics.headingRad - turnRad));
+                }
+            }
+            check(String.format(Locale.US, "Pedro，出發時車頭要轉 %.0f°，轉過頭", turnDeg), overshootDeg, "°", 0, 10);
+        }
+
+        // * 對輪的時間如果算進「推不動」，車子還沒動就會被當成到點，終點動作會照做
+        Rig rig = new Rig();
+        AutoGains gains = AutoGains.defaults();
+        PathBuilder builder = new PathBuilder(0, 0, 0, gains).line(1.5, 0);
+        SwerveDesktopSim.placeRobot(rig.physics, rig.hardware, rig.swerve, builder.getStartPose());
+        rig.physics.wheelAngleRad[0] += Math.toRadians(25);
+        rig.physics.servoJammed[0] = true;
+        for (int i = 0; i < 5; i++) {   // 輪向會濾掉突然的跳動，要讀幾圈才跟上，不然會以為已經對準
+            rig.swerve.periodic();
+            rig.advance();
+        }
+        SwerveDesktopSim.AutoRun run = new SwerveDesktopSim.AutoRun(rig.swerve, rig.physics, builder.build(), gains);
+        while (run.isRunning() && rig.physics.tSec < 10) {
+            rig.swerve.periodic();
+            run.step(Rig.kLoopSec);
+            rig.advance();
+        }
+        check("自寫，3.8 cm 短路段、左前輪卡在 25°，走了", 100 * rig.physics.x, "cm", 1, 5);
+    }
+
+    private static void checkLaunch(String name, RobotPhysics physics, SimHardware hardware, double directionRad, Runnable step) {
+        double startSec = physics.tSec, powerSec = -1, errorDeg = 999, sideCm = 0;
+        while (physics.tSec < startSec + 1.2) {
+            double[] angleRad = physics.wheelAngleRad.clone();
+            step.run();
+            double power = 0;
+            for (int i = 0; i < 4; i++) power = Math.max(power, Math.abs(hardware.getDrivePower(i)));
+            if (powerSec < 0 && power > 0) {
+                powerSec = physics.tSec - startSec;
+                errorDeg = 0;
+                for (double rad : angleRad) {   // 輪子正反兩面都算對準
+                    errorDeg = Math.max(errorDeg, Math.toDegrees(Math.asin(Math.abs(Math.sin(rad - directionRad)))));
+                }
+            }
+            sideCm = Math.max(sideCm, 100 * Math.abs(physics.y * Math.cos(directionRad) - physics.x * Math.sin(directionRad)));
+        }
+        // 門檻之外多留 5.5°：這一圈的時間與轉過頭
+        check(name + "，開始出力時輪子最多差", errorDeg, "°", 0, Math.toDegrees(ModuleConstants.kStartAlignedRad) + 5.5);
+        check(name + "，開始出力的時間", powerSec, "s", 0, 0.65);
+        check(name + "，1.2 s 內偏離直線", sideCm, "cm", 0, 2.5);
+        check(name + "，1.2 s 走了", 100 * (physics.x * Math.cos(directionRad) + physics.y * Math.sin(directionRad)), "cm", 40, 200);
+    }
+
     // =====================================================================
     // 8. 條件變動
     // =====================================================================
@@ -1396,7 +1547,7 @@ public final class PhysicsCheck {
         print(limitRow.toString());
 
         checkCondition("平常", limits, new Conditions());
-        for (double[] servo : new double[][]{{0.02, 0.20}, {0.06, 0.20}, {0.04, 0.30}}) {   // {起動功率, 全速功率}
+        for (double[] servo : new double[][]{{0.05, 0.34}, {0.09, 0.34}, {0.07, 0.45}}) {   // {起動功率, 全速功率}
             for (double loopSec : new double[]{0.008, 0.012, 0.025}) {
                 Conditions c = new Conditions();
                 c.servoBreakaway = servo[0];
@@ -1463,6 +1614,105 @@ public final class PhysicsCheck {
         checkTurretMove(-175, 175, 0, 180, 172);
         // * 沒有極限：走最短的方向，跟以前一樣
         checkTurretMove(-180, 180, 90, -110, 250);
+        // * 模擬器畫面上的單砲台、雙砲台：各自的轉軸都要瞄準同一個目標
+        checkTurretRig(-1.5, 0.0);
+        checkTurretRig(3.5, 0.0);
+        checkTurretRig(-3.5, 0.0);
+        checkTurretRig(5.0, -6.0);
+        checkGoalSwitch();
+        checkPairAim();
+    }
+
+    /** 兩個瞄準點：過了半場才換到那一半的點，停在半場線上不會來回跳；紅方是藍方轉 180° */
+    private static void checkGoalSwitch() {
+        double[] left = {55.5, 59.0}, right = {88.5, 59.0};
+        check("藍方在左半場，瞄準 x", AimTarget.goalInHalf(Alliance.BLUE, -1, left, right)[0], "in", 55.5, 55.5);
+        check("藍方在右半場，瞄準 x", AimTarget.goalInHalf(Alliance.BLUE, 1, left, right)[0], "in", 88.5, 88.5);
+        check("紅方在左半場，瞄準 x", AimTarget.goalInHalf(Alliance.RED, -1, left, right)[0], "in", 55.5, 55.5);
+        check("紅方在右半場，瞄準 x", AimTarget.goalInHalf(Alliance.RED, 1, left, right)[0], "in", 88.5, 88.5);
+        check("紅方瞄準 y", AimTarget.goalInHalf(Alliance.RED, 1, left, right)[1], "in", 85.0, 85.0);
+        double toRight = Double.NaN, toLeft = Double.NaN;
+        int half = AimTarget.pickHalf(20, 0), switches = 0;
+        for (double x = 20; x <= 124; x += 0.5) {
+            if (AimTarget.pickHalf(x, half) != half) { half = -half; toRight = x; }
+        }
+        for (double x = 124; x >= 20; x -= 0.5) {
+            if (AimTarget.pickHalf(x, half) != half) { half = -half; toLeft = x; }
+        }
+        for (int i = 0; i < 100; i++) {
+            int next = AimTarget.pickHalf(72 + (i % 2 == 0 ? 2 : -2), half);
+            if (next != half) switches++;
+            half = next;
+        }
+        check("往右開，換瞄準點時的 x", toRight, "in", 72, 76);
+        check("往左開，換瞄準點時的 x", toLeft, "in", 68, 72);
+        check("在半場線上 ±2 in 晃，換了幾次", switches, "次", 0, 0);
+        // * 現場微調：不管哪個聯盟、哪個半場，「遠」都是往場地中央，「左」都是面對開口的左邊，而且只動現在瞄的那一個
+        int wrong = 0;
+        for (Alliance alliance : Alliance.values()) {
+            for (int side : new int[]{-1, 1}) {
+                double[] blueLeft = left.clone(), blueRight = right.clone();
+                double[] before = AimTarget.goalInHalf(alliance, side, blueLeft, blueRight).clone();
+                double[] other = AimTarget.goalInHalf(alliance, -side, blueLeft, blueRight).clone();
+                AimTarget.nudgeGoal(alliance, side, blueLeft, blueRight, 0.5, 1.0);
+                double[] after = AimTarget.goalInHalf(alliance, side, blueLeft, blueRight);
+                if (after[0] - before[0] != -0.5 * side || after[1] - before[1] != -1.0 * side) wrong++;
+                if (!Arrays.equals(other, AimTarget.goalInHalf(alliance, -side, blueLeft, blueRight))) wrong++;
+            }
+        }
+        check("現場微調，移錯方向或移到另一個 CELL", wrong, "次", 0, 0);
+    }
+
+    /** 雙砲台：車子在整個場地各處、原地轉兩圈，兩條瞄準線不可以交叉，也不可以比設定的近（開口不夠寬時例外，要報出實際的距離） */
+    private static void checkPairAim() {
+        double[] blueLeft = {55.5, 59.0}, blueRight = {88.5, 59.0};
+        double[][] offsets = {{3.5, 0.0, -3.5, 0.0}, {0.0, 3.5, 0.0, -3.5}, {3.5, 3.0, -3.5, -3.0}};   // 前後、左右、斜對角
+        Random noise = new Random(1);
+        int cases = 0, crossed = 0, outside = 0, wrongGap = 0, extraSwaps = 0;
+        double frontGapInches = Double.POSITIVE_INFINITY;   // 正面 ±45° 以內隔最近的一次
+        for (Alliance alliance : Alliance.values()) {
+            for (double x = 9; x <= 135; x += 9) {
+                for (double y = 9; y <= 135; y += 9) {
+                    int half = AimTarget.pickHalf(x, 0);
+                    double[] goal = AimTarget.goalInHalf(alliance, half, blueLeft, blueRight);
+                    double outInches = (goal[0] - x) * -half;   // 在開口外面多遠；負的 = 在開口後面，射不進去
+                    if (outInches < 1 || Math.hypot(goal[0] - x, goal[1] - y) < 24) continue;
+                    for (double[] o : offsets) {
+                        int left = 0, swaps = 0;
+                        for (int step = 0; step < 1440; step++) {   // 每步 0.5°，晃動 ±0.7° 比一步大，才會真的來回
+                            double rad = Math.toRadians(0.5 * step + 1.4 * (noise.nextDouble() - 0.5)), cos = Math.cos(rad), sin = Math.sin(rad);
+                            double[] a = {x + o[0] * cos - o[1] * sin, y + o[0] * sin + o[1] * cos};
+                            double[] b = {x + o[2] * cos - o[3] * sin, y + o[2] * sin + o[3] * cos};
+                            int next = AimTarget.pickLeft(goal, a, b, left, AimConstants.kPairGapInches);
+                            double[] aim = AimTarget.splitGoal(goal, a, b, next, AimConstants.kPairGapInches);
+                            // * 線距小於一顆球時已經警告不要射，那裡幾乎是正側面，兩點看起來重疊，換邊不影響
+                            if (left != 0 && next != left && aim[4] >= AimConstants.kBallInches) swaps++;
+                            left = next;
+                            double[] aimA = {aim[0], aim[1]}, aimB = {aim[2], aim[3]};
+                            double offset = Math.max(Math.abs(aim[1] - goal[1]), Math.abs(aim[3] - goal[1])), across = outInches / Math.hypot(goal[0] - x, goal[1] - y);
+                            cases++;
+                            if (isLeftOf(a, aimA, b) != isLeftOf(a, aimA, aimB) && isLeftOf(b, aimB, a) != isLeftOf(b, aimB, aimA)) crossed++;
+                            if (offset > AimConstants.kLineHalfInches + 1e-9) outside++;
+                            // 用兩個瞄準點獨立算一次實際的線距，跟回報的比
+                            if (Math.abs(aim[4] - Math.abs(aim[1] - aim[3]) * across) > 1e-6
+                                    || aim[4] < AimConstants.kPairGapInches - 1e-6 && offset < AimConstants.kLineHalfInches - 1e-9) wrongGap++;
+                            if (across > Math.cos(Math.toRadians(45))) frontGapInches = Math.min(frontGapInches, aim[4]);
+                        }
+                        extraSwaps += Math.max(0, swaps - 4);   // 轉兩圈剛好對調 4 次
+                    }
+                }
+            }
+        }
+        check("雙砲台試了幾種位置與車頭方向", cases, "種", 100000, 1e9);
+        check("兩條瞄準線交叉", crossed, "次", 0, 0);
+        check("瞄到線的外面", outside, "次", 0, 0);
+        check("線距太近或報錯", wrongGap, "次", 0, 0);
+        check("能射的位置，左右來回跳", extraSwaps, "次", 0, 0);
+        check("正面 45° 以內，兩條線最近", frontGapInches, "in", AimConstants.kBallInches, 99);
+    }
+
+    private static boolean isLeftOf(double[] from, double[] to, double[] point) {
+        return (to[0] - from[0]) * (point[1] - from[1]) - (to[1] - from[1]) * (point[0] - from[0]) > 0;
     }
 
     /** 從網頁貼回來的兩行有沒有貼錯：少貼一行、格數不同，比賽時查表會當掉或查錯 */
@@ -1487,6 +1737,8 @@ public final class PhysicsCheck {
                 {main, "AutoConstants", "kPThetaController"}, {main, "AutoConstants", "kMaxLateralAccelMps2"},
                 {main, "OIConstants", "kHeadingHoldP"}, {pedro, "pedro", "kTranslationP"}, {pedro, "pedro", "kHeadingP"},
                 {pedro, "pedro", "kMaxSpeedInPerSec"}, {pedro, "pedro", "kNaturalDecelInPerSec2"},
+                {pedro, "pedro", "kBrakeDelaySec"}, {pedro, "pedro", "kBrakeDecelInPerSec2"},
+                {pedro, "pedro", "kTurnBrakeDelaySec"}, {pedro, "pedro", "kTurnBrakeDecelRadPerSec2"},
                 {pedro, "pedro", "kHeadingDriveRatio"}, {pedro, "pedro", "kTranslationalDeviationToleranceIn"},
                 {pedro, "pedro", "kHeadingDeviationToleranceDeg"},
                 {mech, "FlywheelConstants", "kF"}, {mech, "FlywheelConstants", "kP"}, {mech, "TurretConstants", "kEncoderOffsetDeg"},
@@ -1496,13 +1748,18 @@ public final class PhysicsCheck {
         for (int i = 0; i < numbers.length; i++) {
             edits.add(new ConstantsWriter.Edit(numbers[i][0], numbers[i][1], numbers[i][2], (7000 + i) + ".5"));
         }
-        for (String pod : new String[]{"kFrontLeftPod", "kFrontRightPod", "kBackLeftPod", "kBackRightPod"}) {
-            edits.add(new ConstantsWriter.Edit(main, "DriveConstants", pod, "new PidfGains(7.1, 7.2, 7.3)"));
+        String[] pods = {"kFrontLeftPod", "kFrontRightPod", "kBackLeftPod", "kBackRightPod"};
+        for (int i = 0; i < 4; i++) {
+            edits.add(new ConstantsWriter.Edit(main, "DriveConstants", pods[i], "new PidfGains(7.1, 7.2, 7.3)"));
+            edits.add(new ConstantsWriter.Edit(main, "DriveConstants", pods[i], String.valueOf(!DriveConstants.kAllPods[i].driveMotorReversed)));
         }
         edits.add(new ConstantsWriter.Edit(pedro, "pedro", "kBrakeAtEnd", String.valueOf(!PedroConstants.kBrakeAtEnd)));
         edits.add(new ConstantsWriter.Edit(pedro, "pedro", "kCosineScale", String.valueOf(!PedroConstants.kCosineScale)));
         edits.add(new ConstantsWriter.Edit(mech, "FlywheelConstants", "kDistanceInches", "{7.0, 8.0}"));
         edits.add(new ConstantsWriter.Edit(mech, "FlywheelConstants", "kRpm", "{7.0, 9.0}"));
+        edits.add(new ConstantsWriter.Edit(mech, "AimConstants", "kBlueLeftGoalInches", "{7.0, 10.5}"));
+        edits.add(new ConstantsWriter.Edit(mech, "AimConstants", "kBlueRightGoalInches", "{7.0, 11.5}"));
+        edits.add(new ConstantsWriter.Edit(mech, "AimConstants", "kPairGapInches", "7.25"));
         edits.add(new ConstantsWriter.Edit(main, "GyroConstants", "kControlHubLogoFacing", "RevHubOrientationOnRobot.LogoFacingDirection.TEST"));
         edits.add(new ConstantsWriter.Edit(main, "GyroConstants", "kControlHubUsbFacing", "RevHubOrientationOnRobot.UsbFacingDirection.TEST"));
         try {
@@ -1601,7 +1858,7 @@ public final class PhysicsCheck {
     private static void checkTurretMove(double minDeg, double maxDeg, double fromDeg, double toDeg, double expectedDeg) {
         RobotPhysics physics = new RobotPhysics();
         SimHardware hardware = new SimHardware(physics, 1);
-        TurretHost host = new TurretHost();
+        OpObject host = new TurretRig.Host();
         host.hardwareMap = hardware;
         Turret turret = new Turret(null);
         host.RegisterBehavior(turret);
@@ -1624,22 +1881,45 @@ public final class PhysicsCheck {
         check(name + " 超出兩端", Math.max(minDeg - low, high - maxDeg), "°", -999, 0);
     }
 
-    private static final class TurretHost extends OpObject {
-        @Override
-        public void Init() {
+    /**
+     * 示意的砲台：從轉軸沿著砲管畫一條線，離目標最近多少；車子停著、邊走邊轉都要對準
+     * * 用「轉軸真正的位置」檢查：偏移量加錯邊、忘了跟著車頭轉，都會差好幾 cm
+     */
+    private static void checkTurretRig(double xInches, double yInches) {
+        TurretRig rig = new TurretRig(xInches, yInches);
+        LongSupplier clock = SwerveModule.nanoClock;
+        double[] sec = {0.0};
+        SwerveModule.nanoClock = () -> (long) (sec[0] * 1e9) + 1_000_000_000L;
+        double still = 0.0, moving = 0.0;
+        // * 目標在左前方，車子一邊往前走一邊左右轉（車頭 ±60°，最快約 90°/s）
+        for (; sec[0] < 12.0; sec[0] += 0.012) {
+            double run = Math.max(0.0, sec[0] - 2.0);
+            double turnRad = Math.toRadians(60) * Math.sin(1.5 * run), omega = run > 0 ? Math.toRadians(90) * Math.cos(1.5 * run) : 0.0;
+            double speed = run > 0 ? 0.1 : 0.0;
+            Pose2d robot = new Pose2d(0.5 + speed * run, 0.5, turnRad);
+            rig.aimAt(1.5, 2.0, robot, speed, 0.0, omega);
+            rig.step(0.012);
+            double x = DistanceUnit.INCH.toMeters(xInches), y = DistanceUnit.INCH.toMeters(yInches);
+            double pivotX = robot.getX() + x * Math.cos(turnRad) - y * Math.sin(turnRad);
+            double pivotY = robot.getY() + x * Math.sin(turnRad) + y * Math.cos(turnRad);
+            double aimRad = turnRad + Math.toRadians(rig.getAngleDeg());
+            double missCm = 100 * Math.abs((1.5 - pivotX) * Math.sin(aimRad) - (2.0 - pivotY) * Math.cos(aimRad));
+            if (sec[0] > 1.5 && run == 0.0) still = Math.max(still, missCm);
+            if (run > 1.0) moving = Math.max(moving, missCm);
         }
-
-        @Override
-        public void Start() {
+        // * 換一個目標：從停著的地方轉到對面 180°，差 3° 以內算到
+        double startDeg = rig.getAngleDeg(), swingSec = 0.0;
+        double toRad = Math.toRadians(startDeg > 0 ? startDeg - 180 : startDeg + 180);
+        for (double t = 0.0; t < 1.5; t += 0.012, sec[0] += 0.012) {
+            rig.aimAt(50 * Math.cos(toRad), 50 * Math.sin(toRad), new Pose2d(0, 0, 0), 0.0, 0.0, 0.0);
+            rig.step(0.012);
+            if (Math.abs(rig.getAngleDeg() - Math.toDegrees(toRad)) > 3) swingSec = t + 0.012;
         }
-
-        @Override
-        public void Loop() {
-        }
-
-        @Override
-        public void Stop() {
-        }
+        SwerveModule.nanoClock = clock;
+        String name = String.format(Locale.US, "示意砲台（前 %.1f、左 %.1f in）", xInches, yInches);
+        check(name + " 停著瞄準偏", still, "cm", 0, 5);
+        check(name + " 邊走邊轉偏", moving, "cm", 0, 12);
+        check(name + " 轉 180° 花", swingSec, "s", 0, 0.5);
     }
 
     // =====================================================================
@@ -1718,8 +1998,8 @@ public final class PhysicsCheck {
 
     // 10-1 假設條件（預設值跟 RobotPhysics 一樣）
     private static final class Conditions {
-        double servoBreakaway = 0.04;
-        double servoFullPower = 0.20;
+        double servoBreakaway = 0.07;
+        double servoFullPower = 0.34;
         double loopSec = Rig.kLoopSec;
         double friction = 0.06;
         boolean hubCoasts = true;

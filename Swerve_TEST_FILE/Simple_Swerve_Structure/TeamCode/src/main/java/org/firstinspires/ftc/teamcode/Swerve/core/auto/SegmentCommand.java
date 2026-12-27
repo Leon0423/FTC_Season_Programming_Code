@@ -102,7 +102,7 @@ public final class SegmentCommand {
         if (still && !Double.isNaN(nextStartRad)) {
             swerve.aimWheels(nextStartRad);
         } else {
-            swerve.drive(speeds.vxMps, speeds.vyMps, speeds.omegaRadPerSec, true, dtSec);
+            swerve.drive(speeds.vxMps, speeds.vyMps, speeds.omegaRadPerSec, true, dtSec, follower.isAligning());
         }
 
         while (nextWaypoint < segment.waypoints.size()

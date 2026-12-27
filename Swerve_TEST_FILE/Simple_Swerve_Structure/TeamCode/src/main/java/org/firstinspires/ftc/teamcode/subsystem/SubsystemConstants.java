@@ -57,7 +57,7 @@ public final class SubsystemConstants {
         public static final String kFeederName = "intake 2";       // 把球送進飛輪
         public static final DcMotorSimple.Direction kRollerDirection = DcMotorSimple.Direction.FORWARD;
         // * 設成 REVERSE，吸球時兩顆馬達的功率才會都是正的
-        public static final DcMotorSimple.Direction kFeederDirection = DcMotorSimple.Direction.REVERSE;
+        public static final DcMotorSimple.Direction kFeederDirection = DcMotorSimple.Direction.FORWARD;
     }
 
     // =====================================================================
@@ -102,16 +102,30 @@ public final class SubsystemConstants {
     // =====================================================================
 
     public static final class AimConstants {
-        // 4-1 藍方的目標座標（單位 in，原點在場地正中央）；紅方自動把 x 變號，y 跟著車子所在的半場
-        // TODO: 填入實際目標座標。NaN = 還沒填，這時砲台不會轉、飛輪用固定的 kNoTargetRpm
+        // 4-1 藍方兩個 CELL 的開口正中央 {x, y}（單位 in，Pedro 座標：原點在場地左下角，範圍 0 ~ 144）
+        // * 車子過了半場（x = 72）就換瞄準那一半的 CELL；紅方的兩點自動轉 180° 得到，不用另外填
+        // TODO: 填入實際量到的座標。NaN = 還沒填，這時砲台不會轉、飛輪用固定的 kNoTargetRpm
+        // * 照手冊圖 9-9 ~ 9-11 算出來是左 {55.5, 59}、右 {88.5, 59}，場地誤差約 ±1 in；模擬器用這組當起點，拖好可以直接寫進來
+        // * 到了場地：手動時用手把 2 十字鍵移，畫面上的數字抄回這裡
+        // ! 這是「舉起來」時的位置；場地圖畫的是開場，藍方左邊那個正壓在下面，看起來會偏外側
         // ! 座標原點要跟 TeleOpStartConstants、自動起點用同一個，不然會瞄錯地方
-        public static final double kBlueTargetXInches = Double.NaN;
-        public static final double kBlueTargetYInches = Double.NaN;
+        public static final double[] kBlueLeftGoalInches = {Double.NaN, Double.NaN};    // x < 72 那一半
+        public static final double[] kBlueRightGoalInches = {Double.NaN, Double.NaN};   // x > 72 那一半
 
-        // 4-2 離中線超過這麼遠才換半場，避免在中線附近來回跳（鎖死，不調）
-        public static final double kSideSwitchInches = 10.0;
+        // 4-2 過半場超過這麼遠才換瞄準點，避免停在半場線上時來回跳（鎖死，不調）
+        public static final double kFieldInches = 144.0;
+        public static final double kHalfSwitchInches = 3.0;
         // 4-3 離目標這麼近時角度沒有意義，沿用上一次的（鎖死，不調）
         public static final double kMinAimDistanceInches = 1.0;
+
+        // 4-4 瞄準線：開口左右寬 20 in，沿著場地 y 方向；扣掉球和誤差，正中央往兩邊各 5 in 以內才打得進（鎖死，不調）
+        // * 單砲台永遠瞄正中央，從哪裡射都最不容易偏出去；雙砲台才沿著這條線左右分開
+        public static final double kLineHalfInches = 5.0;
+        // 4-5 雙砲台：兩條瞄準線在目標處隔多遠；越大越不會相撞，但越靠近開口邊緣、越容易射偏
+        public static final double kPairGapInches = 4.5;
+        public static final double kBallInches = 3.6;               // 最大的球（NECTAR）直徑：隔得比這個近就會相撞
+        // 4-6 兩座幾乎前後排成一直線時，左右差超過這麼多才對調，避免來回跳（鎖死，不調）
+        public static final double kPairSwitchInches = 0.25;
     }
 
     // =====================================================================

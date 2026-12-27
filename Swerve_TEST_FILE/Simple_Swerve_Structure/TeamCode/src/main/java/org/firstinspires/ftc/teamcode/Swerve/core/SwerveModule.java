@@ -74,6 +74,7 @@ public class SwerveModule {
     // 1-3 轉向控制（增益可由調參 OpMode 即時更換）
     private PidfGains turnPidf;
     private final TurnController turnController = new TurnController();
+    private boolean driveReversed;           // 驅動馬達反轉（調參網頁「輪子方向」可以即時改）
     private double driveKsPower = DriveConstants.kDriveKsPower;               // 單位 power
     private double driveKvPowerPerMps = DriveConstants.kDriveKvPowerPerMps;   // 單位 power / (m/s)
 
@@ -123,8 +124,7 @@ public class SwerveModule {
         driveMotor = hardwareMap.get(DcMotor.class, config.driveMotorName);
         turnServo = hardwareMap.get(CRServo.class, config.turnServoName);
         turnEncoder = hardwareMap.get(AnalogInput.class, config.turnEncoderName);
-        driveMotor.setDirection(config.driveMotorReversed
-                ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
+        setDriveReversed(config.driveMotorReversed);
         turnServo.setDirection(config.turnServoReversed
                 ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
 
@@ -301,6 +301,18 @@ public class SwerveModule {
     public void setTurnPidf(PidfGains gains) {
         turnPidf = gains;
         turnController.reset();
+    }
+
+    /** 即時更換驅動馬達方向（調參用）；! 會先停車，不能邊跑邊反轉 */
+    public void setDriveReversed(boolean reversed) {
+        stop();
+        driveReversed = reversed;
+        driveMotor.setDirection(reversed ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
+    }
+
+    /** true = 驅動馬達現在設成反轉 */
+    public boolean isDriveReversed() {
+        return driveReversed;
     }
 
     /** 即時更換驅動前饋（調參用；請呼叫 SwerveSubsystem 的同名方法，四顆與可達速度才會一致） */

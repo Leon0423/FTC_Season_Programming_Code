@@ -93,6 +93,8 @@ public final class SimHardware extends HardwareMap {
 
     public Runnable onPinpointRead = () -> { };   // 程式每次讀 Pinpoint 時呼叫（DriverHub 用）
 
+    public boolean turretUsed = false;         // true = 程式給過砲台功率（DriverHub 按 INIT 時歸零）
+
     // 1-3 統計
     public int hubWrites = 0;                  // 馬達 + 伺服寫入次數
     public int voltageReads = 0;
@@ -151,7 +153,7 @@ public final class SimHardware extends HardwareMap {
                             SwerveMath.angleWrapRad(sensedHeading + hubImuOffsetRad), 0, 0, 1);
         }));
 
-        // 2-4 飛輪、送球、砲台（調參練習用；遙控模擬器沒有用到）
+        // 2-4 飛輪、送球、砲台
         physics.flywheelTicksPerRev = FlywheelConstants.kTicksPerRev;
         devices.put(FlywheelConstants.kMotorName, proxy(DcMotorEx.class, (o, m, a) -> flywheelCall(m, a)));
         devices.put(IntakeConstants.kRollerName, proxy(DcMotorEx.class, (o, m, a) -> defaultValue(m)));
@@ -161,7 +163,10 @@ public final class SimHardware extends HardwareMap {
         }));
         if (TurretConstants.kType == TurretConstants.Type.CR) {
             devices.put(TurretConstants.kServoName, proxy(CRServo.class, (o, m, a) -> {
-                if (m.getName().equals("setPower")) physics.turretPower = (Double) a[0] * TurretConstants.kDirection;
+                if (m.getName().equals("setPower")) {
+                    physics.turretPower = (Double) a[0] * TurretConstants.kDirection;
+                    turretUsed |= physics.turretPower != 0.0;
+                }
                 return defaultValue(m);
             }));
             devices.put(TurretConstants.kEncoderName, new AnalogInput(proxy(AnalogInputController.class, (o, m, a) ->

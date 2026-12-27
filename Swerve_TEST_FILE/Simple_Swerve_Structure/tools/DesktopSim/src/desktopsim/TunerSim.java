@@ -33,7 +33,7 @@ public final class TunerSim extends SwerveTuner {
 
     private static final double kLoopSec = 0.012;        // 單位 s：模擬實車一圈的時間（約 83 Hz）
     private static final long kInitMillis = 1500;        // 單位 ms：INIT 之後多久自動按 START
-    // * 自動調參要跑約 100 輪，檢查程式時用 -Dsim.speed=10 加快；平常都是 1（真實時間）
+    // * 自動調參要跑約 30 輪，檢查程式時用 -Dsim.speed=10 加快；平常都是 1（真實時間）
     private static final double kSpeed = Double.parseDouble(System.getProperty("sim.speed", "1"));
     private static final int kPort = Integer.getInteger("sim.port", kHttpPort);
     private static final int kHandPort = Integer.getInteger("sim.handPort", 8098);           // 「用手推車」的按鈕送到這裡（只收這台電腦的）

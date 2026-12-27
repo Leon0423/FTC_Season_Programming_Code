@@ -13,6 +13,7 @@ import com.pedropathing.math.Matrix;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Twist;
 import com.pedropathing.math.Vector2D;
+import com.pedropathing.math.Velocity;
 import com.pedropathing.paths.PathTracker;
 import com.pedropathing.paths.curves.Curve;
 import com.pedropathing.revhub.drivetrains.Swerve;
@@ -28,6 +29,7 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
@@ -37,7 +39,7 @@ import java.util.Map;
 /**
  * Pedro Pathing 設定：Follower = 定位（Pinpoint）+ 底盤（Swerve）+ 演算法（Foresight）
  *
- * 要調的數字只有 3-1 那幾個，用調參網頁「Pedro」那一章量；3-1-1 的選項由網頁「路線選項」自動比較
+ * 3-1 的數字用調參網頁「Pedro」那一章量，真正要調的只有兩個 P；3-1-1 的選項由網頁「路線選項」自動比較
  *
  * 單位：Pedro 一律用 in / rad，跟 Constants 的公尺不同
  * ! 自動 OpMode 裡不要再建 SwerveSubsystem：它會搶 Pinpoint，還會改掉目前的位置
@@ -48,8 +50,8 @@ import java.util.Map;
  *   3. 演算法：Foresight
  *   4. 工廠方法
  *   5. 工具方法
- *   6. 內部類別：SafePinpoint（壞讀保護）、SwerveModulePod（把輪子交給 Pedro）、
- *      CompensatedSwerve（電壓補償、各方向一樣的減速度）、PathForesight（沿著路線預測煞車位置）
+ *   6. 內部類別：Gains（要調的數字）、SafePinpoint（壞讀保護）、SwerveModulePod（把輪子交給 Pedro）、
+ *      CompensatedSwerve（電壓補償、各方向一樣的減速度、起步先對輪）、PathForesight（沿著路線預測煞車位置）
  */
 public class PedroConstants {
 
@@ -58,7 +60,7 @@ public class PedroConstants {
     // =====================================================================
 
     // 輪型、offset、方向都讀 Constants 的 GyroConstants（跟 SwerveSubsystem 共用）
-    // * 用調參網頁「里程計裝在哪裡」量，結果填在 GyroConstants 3-2，不要填在這裡
+    // * 照 CAD 填，或用調參網頁「里程計裝在哪裡」量，填在 GyroConstants 3-2，不要填在這裡
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
         c.name.set(GyroConstants.kPinpointName);
         c.podType.set(GyroConstants.kPinpointPodType);
@@ -85,9 +87,16 @@ public class PedroConstants {
     // 3. 演算法：Foresight
     // =====================================================================
 
-    // 3-1 要調的數字：現在是起始值，照調參網頁「Pedro」那一章量完後替換
-    public static final double kMaxSpeedInPerSec = 65.0;        // TODO: 全速能跑多快，單位 in/s（網頁「Pedro」會量）
-    public static final double kNaturalDecelInPerSec2 = 60.0;   // TODO: 放掉油門後慢下來的減速度，單位 in/s²（網頁「Pedro」會量）
+    // 3-1 要調的數字：現在是起始值，照調參網頁「Pedro」那一章做完後替換
+    // 3-1-0 車子本身的能力：用量的，量到多少就填多少
+    public static final double kMaxSpeedInPerSec = 65.0;        // TODO: 全速能跑多快，單位 in/s（網頁「最高速與滑行」會量）
+    public static final double kNaturalDecelInPerSec2 = 30.0;   // TODO: 放掉油門後慢下來的減速度，單位 in/s²（網頁「最高速與滑行」會量）
+    // * 煞車距離 = 延遲 × 速度 + 速度² / (2 × 減速度)，前進與旋轉各一組
+    public static final double kBrakeDelaySec = 0.015;          // TODO: 前進煞車的延遲，單位 s，不能是 0（網頁「煞車距離」會量）
+    public static final double kBrakeDecelInPerSec2 = 65.0;     // TODO: 前進煞車的減速度，單位 in/s²（網頁「煞車距離」會量）
+    public static final double kTurnBrakeDelaySec = 0.077;      // TODO: 旋轉煞車的延遲，單位 s（網頁「煞車距離」會量）
+    public static final double kTurnBrakeDecelRadPerSec2 = 10.8;   // TODO: 旋轉煞車的減速度，單位 rad/s²（網頁「煞車距離」會量）
+    // * 修正力道：只有這兩個是要「調」的，上面的都是量出來的
     public static final double kTranslationP = 0.2;             // TODO: 偏 1 in 用多少功率拉回來，單位 power/in（測試「停住不動」試）
     public static final double kHeadingP = 3.0;                 // TODO: 歪 1 rad 用多少功率轉回來，單位 power/rad（測試「停住不動」試）
 
@@ -102,38 +111,29 @@ public class PedroConstants {
     // 3-2 走路徑時的功率 = kS + kV × 速度（鎖死，不調）
     // * kS 用 DriveConstants 量到的值；還沒量（0）或比 0.05 小，就用 0.05
     // * kV 故意比實際需要的（約 0.012）大，終點前功率才夠推動車子，不會停在半路
+    // * 量到的煞車距離只取 65%（鎖死，不調）：模擬比過 50、65、80、100%，
+    // * 取滿會在終點前 1 in 用爬的，取太少會衝過頭；65% 衝過頭約 0.35 in、彎道也最貼
+    private static final double kBrakeTrust = 0.65;
+    // * 規劃減速時用「自然減速度 × 2」（鎖死，不調）：只靠滑行整條路線會慢 3 成，不夠的由主動煞車補；
+    // * 模擬比過 1 ~ 3.7 倍，超過 2.5 倍就開始停不準
+    private static final double kPlannedDecelScale = 2.0;
     private static final double kMinCoastKs = 0.05;                                        // 單位 power
     private static final double kCoastKv = 0.020;                                          // 單位 power / (in/s)
 
     // 3-3 交給 Pedro
     public static ForesightConfig foresightConfig = new ForesightConfig(c -> {
-        // 3-3-1 偏離路線、歪頭時的修正力道
+        // 3-3-1 3-1 的數字（車子的能力、煞車距離、修正力道）與前進功率
         // * 由 4 的 createAlgorithm() 設定：調參網頁可以即時換數字，自動 OpMode 一定用上面的常數
 
-        // 3-3-2 前進功率（也在 createAlgorithm() 設定）；brake 只有快衝過頭時才用（鎖死，不調）
+        // 3-3-2 brake 只有快衝過頭時才用（鎖死，不調）
         c.brake.set(Controller.proportionalFeedforward(0.017));
 
-        // 3-3-3 車子的能力（swerve 前後左右一樣快）
-        c.maxAchievableForwardVelocity.set(kMaxSpeedInPerSec);
-        c.maxAchievableStrafeVelocity.set(kMaxSpeedInPerSec);
-        c.naturalForwardDeceleration.set(kNaturalDecelInPerSec2);
-        c.naturalStrafeDeceleration.set(kNaturalDecelInPerSec2);
-
-        // 3-3-4 預估「現在放掉油門會停在哪」：距離 = 0.01·v + 0.6 × v² / (2·減速度)
-        // * 只取理論距離的 6 成：模擬比過 6、8、10 成，6 成走曲線最貼路線（鎖死，不調）
-        // * 這個距離怎麼換成場地上的位置，見 6 的 PathForesight
-        // ! linearBrake 不能填 0：剛好停在終點上時 Pedro 會算出 NaN 功率
-        double quadratic = 0.3 / kNaturalDecelInPerSec2;
-        c.linearBrakeCoefficients.set(Matrix.diag(0.01, 0.01));
-        c.quadraticBrakeCoefficients.set(Matrix.diag(quadratic, quadratic));
-        // * 旋轉的這兩個值要比「放掉油門自由轉」小：車子到點前會主動煞住旋轉（鎖死，不調）
-        c.headingBrakeCoefficients.set(Vector2D.cartesian(0.05, 0.03));   // 單位 s、s²/rad
-
-        // 3-3-5 煞車最多用到自然減速度（鎖死，不調）：swerve 反轉馬達急煞會左右搖晃
+        // ! coastDownToVelocity 維持 0：模擬試過 15、30，有的彎道會離終點 30 cm 就當作到了
+        // 3-3-3 減速最多用到上面規劃的減速度（鎖死，不調）：swerve 反轉馬達急煞會左右搖晃
         // ! 不要設定 maxAccelerationConstraint：3.0.2 版設了車子不會動
         c.maxDecelerationScale.set(1.0);
 
-        // 3-3-6 怎樣算到點（鎖死，不調）：三個誤差都夠小，或在終點附近超過 0.3 s
+        // 3-3-4 怎樣算到點（鎖死，不調）：三個誤差都夠小，或在終點附近超過 0.3 s
         c.translationalConstraint.set(0.5);              // 單位 in
         c.headingConstraint.set(Math.toRadians(2.0));    // 單位 rad
         c.velocityConstraint.set(2.0);                   // 單位 in/s
@@ -151,17 +151,31 @@ public class PedroConstants {
 
     /** 演算法：用 3-1 的常數 */
     public static Algorithm createAlgorithm() {
-        return createAlgorithm(kTranslationP, kHeadingP, DriveConstants.kDriveKsPower);
+        return createAlgorithm(new Gains());
     }
 
-    /** 演算法：指定修正力道與 kS（調參網頁用，數字的意思見 3-1、3-2） */
-    public static Algorithm createAlgorithm(double translationP, double headingP, double ksPower) {
+    /** 演算法：指定 3-1 的數字（調參網頁與模擬器用） */
+    public static Algorithm createAlgorithm(Gains gains) {
         // ! 設定是 static，上一個 OpMode 改過的值會留著，所以每次都要重新設定
-        foresightConfig.forwardTranslational.set(Controller.proportional(translationP));
-        foresightConfig.strafeTranslational.set(Controller.proportional(translationP));
-        foresightConfig.headingFeedback.set(Controller.proportional(headingP));
-        foresightConfig.coast.set(Controller.staticTargetFeedforward(Math.max(kMinCoastKs, ksPower))
+        foresightConfig.forwardTranslational.set(Controller.proportional(gains.translationP));
+        foresightConfig.strafeTranslational.set(Controller.proportional(gains.translationP));
+        foresightConfig.headingFeedback.set(Controller.proportional(gains.headingP));
+        foresightConfig.coast.set(Controller.staticTargetFeedforward(Math.max(kMinCoastKs, gains.ksPower))
                 .plus(Controller.proportionalFeedforward(kCoastKv)));
+        // * 車子的能力：swerve 前後左右一樣快
+        foresightConfig.maxAchievableForwardVelocity.set(gains.maxSpeedInPerSec);
+        foresightConfig.maxAchievableStrafeVelocity.set(gains.maxSpeedInPerSec);
+        foresightConfig.naturalForwardDeceleration.set(kPlannedDecelScale * gains.naturalDecelInPerSec2);
+        foresightConfig.naturalStrafeDeceleration.set(kPlannedDecelScale * gains.naturalDecelInPerSec2);
+        // * 預估「現在煞車會停在哪」（kBrakeTrust 見 3-2）；怎麼換成場地上的位置，見 6 的 PathForesight
+        // ! 延遲不能是 0：剛好停在終點上時 Pedro 會算出 NaN 功率
+        double delaySec = Math.max(0.005, kBrakeTrust * gains.brakeDelaySec);
+        double quadratic = kBrakeTrust * 0.5 / gains.brakeDecelInPerSec2;
+        foresightConfig.linearBrakeCoefficients.set(Matrix.diag(delaySec, delaySec));
+        foresightConfig.quadraticBrakeCoefficients.set(Matrix.diag(quadratic, quadratic));
+        foresightConfig.headingBrakeCoefficients.set(
+                Vector2D.cartesian(
+                        kBrakeTrust * gains.turnBrakeDelaySec, kBrakeTrust * 0.5 / gains.turnBrakeDecelRadPerSec2));
         // * 上一次 OpMode 在限速路徑中途被停掉時，限速會留在 static 設定裡，所以每次先清掉
         foresightConfig.maxPathSpeed.set(ForesightConfig.Constraint.NONE);
         // * 3-1-1 的選項：調參網頁比較時會暫時換掉，所以每次也要設回來
@@ -217,6 +231,19 @@ public class PedroConstants {
     // =====================================================================
     // 6. 內部類別
     // =====================================================================
+
+    /** Gains：3-1 的數字，一開始就是常數；調參網頁與模擬器換數字時改這一份，常數不動 */
+    public static final class Gains {
+        public double translationP = kTranslationP;                       // 單位 power/in
+        public double headingP = kHeadingP;                               // 單位 power/rad
+        public double ksPower = DriveConstants.kDriveKsPower;             // 單位 power
+        public double maxSpeedInPerSec = kMaxSpeedInPerSec;
+        public double naturalDecelInPerSec2 = kNaturalDecelInPerSec2;
+        public double brakeDelaySec = kBrakeDelaySec;
+        public double brakeDecelInPerSec2 = kBrakeDecelInPerSec2;
+        public double turnBrakeDelaySec = kTurnBrakeDelaySec;
+        public double turnBrakeDecelRadPerSec2 = kTurnBrakeDecelRadPerSec2;
+    }
 
     /**
      * SafePinpoint：Pinpoint 壞讀保護
@@ -324,6 +351,7 @@ public class PedroConstants {
         private final SwerveModule module;
         private final Vector2D offset;       // 模組相對車子中心的位置 (in)
         private double targetRad;            // 單位 rad：目前的目標輪向（SwerveModule 慣例）
+        private boolean steerOnly = false;   // true = 只轉輪子、不出力（CompensatedSwerve 起步先對輪用）
         private DcMotor.ZeroPowerBehavior zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT;
 
         /**
@@ -362,11 +390,12 @@ public class PedroConstants {
             // 6-4 停車，或功率小而且差不多同方向 → 不換輪向，功率只取沿目前輪向的分量
             double newTargetRad = SwerveMath.angleWrapRad(targetAngleRad - Math.PI / 2.0);
             double along = Math.cos(newTargetRad - targetRad);
-            if (ignoreAngleChanges || (drivePower < kLowPower && Math.abs(along) > kSameDirectionCos)) {
+            if (ignoreAngleChanges || (!steerOnly && drivePower < kLowPower && Math.abs(along) > kSameDirectionCos)) {
                 drivePower *= along;
             } else {
                 targetRad = newTargetRad;
             }
+            if (steerOnly) drivePower = 0.0;
             module.setDesiredPower(targetRad, drivePower, ignoreAngleChanges);
         }
 
@@ -404,9 +433,10 @@ public class PedroConstants {
     }
 
     /**
-     * CompensatedSwerve：Pedro 的 Swerve 加上兩件事
+     * CompensatedSwerve：Pedro 的 Swerve 加上三件事
      *   - 電壓補償：電池越低，功率自動加大，讓車速不隨電壓變
      *   - 往哪個方向走，自然減速度都一樣
+     *   - 每條路徑出發時先只轉輪子，轉到出發方向後驅動馬達才出力（PathForesight 決定什麼時候要）
      */
     public static final class CompensatedSwerve extends Swerve {
         private final VoltageSensor battery;
@@ -415,6 +445,8 @@ public class PedroConstants {
         private long readNanos;          // 單位 ns：上次讀電壓的時間
 
         private final SwerveModulePod[] pods;
+        private boolean aligning = false;   // true = 還沒出發，只轉輪子
+        private long alignStartNanos;       // 單位 ns：開始對輪的時間
 
         private CompensatedSwerve(HardwareMap hardwareMap, SwerveModulePod... pods) {
             super(hardwareMap, swerveConfig, pods);
@@ -429,8 +461,27 @@ public class PedroConstants {
             // ! 平移最多放大到 1（Pedro 之後只夾平移、不夾旋轉），否則低電壓全速時只有旋轉會變大
             double move = Math.hypot(powers.forward(), powers.strafe());
             double limited = move > 0.0 ? Math.min(scale, Math.max(1.0, 1.0 / move)) : scale;
+            for (SwerveModulePod pod : pods) pod.steerOnly = aligning;
             super.applyDrive(new DrivePowers(
                     powers.forward() * limited, powers.strafe() * limited, powers.turn() * limited));
+            // * 這一圈的目標輪向剛剛才算好，所以對準了沒要放在後面檢查，下一圈才出力
+            if (aligning) aligning = !wheelsAligned()
+                    && (SwerveModule.nanoClock.getAsLong() - alignStartNanos) / 1e9 < ModuleConstants.kStartAlignMaxSec;
+        }
+
+        /** true = 開始「先對輪」，對準或等太久會自己結束；false = 取消 */
+        private void setAligning(boolean enabled) {
+            aligning = enabled;
+            alignStartNanos = SwerveModule.nanoClock.getAsLong();
+        }
+
+        /** 四顆都轉到出發方向了嗎；轉向卡住的那顆不等 */
+        private boolean wheelsAligned() {
+            for (SwerveModulePod pod : pods) {
+                if (!pod.module.isTurnStalled()
+                        && Math.abs(pod.module.getAngleErrorRad()) > ModuleConstants.kStartAlignedRad) return false;
+            }
+            return true;
         }
 
         /**
@@ -479,7 +530,13 @@ public class PedroConstants {
      * * 前後、左右的煞車係數要填一樣（swerve 本來就一樣），這裡只讀前後那一個
      */
     private static final class PathForesight extends Foresight {
+        // 6-0 起步（鎖死，不調）
+        private static final double kMovingInPerSec = 8.0;     // 單位 in/s：換路徑時比這快 = 接著跑，不停下來對輪
+        private static final double kDepartedInPerSec = 2.0;   // 單位 in/s：對好輪之後比這快 = 真的出發了
+
         private final ForesightConfig config;
+        private PathTracker path;    // 正在走的路徑；follow() 每次都是新的一個
+        private boolean departed;    // false = 還在對輪，或剛開始推、車子還沒動起來
         private Curve curve;         // 正在走的那一段；null = 守住定點
         private Pose pose;           // 這一圈的車子位置 (in / rad)
 
@@ -490,6 +547,20 @@ public class PedroConstants {
 
         @Override
         public DrivePowers calculatePath(Drivetrain drivetrain, PathTracker path, MotionState state, double dtSec) {
+            // 6-1 新的路徑而且車子是停的 → 先對輪再出發；同一條路徑裡換段不會重新對輪
+            CompensatedSwerve swerve = (CompensatedSwerve) drivetrain;
+            double speedInPerSec = state.velocity().linSpeed();
+            if (path != this.path) {
+                this.path = path;
+                departed = speedInPerSec > kMovingInPerSec;
+                swerve.setAligning(!departed);
+            }
+            departed |= !swerve.aligning && speedInPerSec > kDepartedInPerSec;
+            // ! 還沒出發時平移速度要當成 0：Pedro 看到「往反方向」的速度會把那個方向的功率壓到 0.2，
+            // ! 停著時速度的雜訊忽正忽負，斜著出發時目標輪向就會在 16°、45°、74° 之間亂跳
+            // ! 旋轉速度要留著：出發時先大轉車頭的話，Pedro 要靠它提早煞住，不然 90° 會轉過頭 30° 以上
+            if (!departed) state = MotionState.ofVelocity(state.pose(), new Velocity(0.0, 0.0, state.velocity().omega));
+
             // * 換到下一段時 Pedro 會再呼叫一次這個方法，所以 curve 一定是目前這一段
             curve = path.current().curve;
             pose = state.pose();
@@ -500,6 +571,7 @@ public class PedroConstants {
         public DrivePowers calculateHold(Drivetrain drivetrain, Pose target, MotionState state,
                                          boolean useScaling, double dtSec) {
             curve = null;
+            ((CompensatedSwerve) drivetrain).setAligning(false);   // 還沒出發就改成守住定點
             return super.calculateHold(drivetrain, target, state, useScaling, dtSec);
         }
 

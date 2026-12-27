@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *     POST /api/run              自寫自動 的路線，見 RouteTest
  *     POST /api/live             開始用網頁的搖桿開車，見 DriveTests.Live；之後一直送 /api/stick
  *     POST /api/stick            {"id":n,"seq":k,"x":..,"y":..,"turn":..}  搖桿；回答就是目前狀態；飛輪轉的時候（/api/flywheel/live）也可以送
- *     POST /api/pedro/hold、/api/pedro/run、/api/pedro/dash   見 PedroTests
+ *     POST /api/pedro/hold、/api/pedro/run、/api/pedro/dash、/api/pedro/brake   見 PedroTests
  *     POST /api/flywheel/power、/api/flywheel/speed、/api/turret/power、/api/turret/pid、/api/turret/track
  *                                飛輪與砲台，見 MechanismTests；車上沒有這個機構會收到 400
  *     POST /api/flywheel/live    {"rpm":x}  飛輪開始轉，見 MechanismTests.FlywheelLive；之後用下一個改轉速
@@ -63,7 +63,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *     GET  /api/status?id=n      跑到哪（! 這就是心跳：測試中電腦要一直問，太久沒問就自動停車）
  *                                加 &from=k 會附上第 k 筆以後的資料，網頁用它即時畫圖
  *     GET  /api/result?id=n      跑完後的完整資料（只保留最後一次）
- *     POST /api/gains            只改參數，內容見 handleGains()（沒列到的不改）
+ *     POST /api/gains            只改參數，內容見 handleGains()（沒列到的不改）；測試中不行，試開、飛輪轉著時可以
  *     POST /api/hold             {"targetDeg":x}  四顆輪子維持這個角度（最多 kMaxHoldSec 秒）
  *     POST /api/coast            {"on":true}      驅動馬達放鬆，方便用手推車；開始任何測試會自動恢復煞車
  *     POST /api/zero             把四顆輪子現在的方向存成零點（跟 Test_2_AutoSetOffset 按 A 一樣）
@@ -136,8 +136,7 @@ public class SwerveTuner extends LinearOpMode {
     final String[] podNames = new String[4];
     final JoystickDrive drive = new JoystickDrive();
     AutoGains autoGains = AutoGains.defaults();
-    double pedroTranslationP = PedroConstants.kTranslationP;   // 單位 power / in
-    double pedroHeadingP = PedroConstants.kHeadingP;           // 單位 power / rad
+    final PedroConstants.Gains pedro = new PedroConstants.Gains();   // 單位見 PedroConstants 3-1（kS 用上面的 ksPower）
     private double ksPower = DriveConstants.kDriveKsPower;                     // 單位 power
     private double kvPowerPerMps = DriveConstants.kDriveKvPowerPerMps;         // 單位 power / (m/s)
     private double xPodOffsetMm = GyroConstants.kPinpointXPodOffsetMm;         // 單位 mm
@@ -421,6 +420,8 @@ public class SwerveTuner extends LinearOpMode {
                 return launch(new PedroTests.Run(this, json));
             case "/api/pedro/dash":
                 return launch(new PedroTests.Dash(this, json));
+            case "/api/pedro/brake":
+                return launch(new PedroTests.Brake(this, json));
             case "/api/flywheel/power":
                 return launch(new MechanismTests.FlywheelPower(this, json));
             case "/api/flywheel/speed":
@@ -549,8 +550,11 @@ public class SwerveTuner extends LinearOpMode {
      *   {"FL":{"kP":..,"kD":..,"kF":..}, "FR":..., "servoFullSpeedPower":..,
      *    "ksPower":.., "kvPowerPerMps":.., "headingKP":.., "xPodOffsetMm":.., "yPodOffsetMm":..,
      *    "auto":{"maxAccelMps2":..}, "pedroTranslationP":.., "pedroHeadingP":..,
+     *    "pedroMaxSpeedInPerSec":.., "pedroNaturalDecelInPerSec2":.., "pedroBrakeDelaySec":.., "pedroBrakeDecelInPerSec2":..,
+     *    "pedroTurnBrakeDelaySec":.., "pedroTurnBrakeDecelRadPerSec2":..,
      *    "flywheelP":.., "flywheelF":.., "turretP":.., "turretD":.., "turretF":.., "turretV":..,
-     *    "turretOffsetDeg":.., "turretMinDeg":.., "turretMaxDeg":..}
+     *    "turretOffsetDeg":.., "turretMinDeg":.., "turretMaxDeg":..,
+     *    "driveReversed":{"FL":true, ...}}   驅動馬達反轉；任何測試（含試開）進行中都不能改
      */
     private TunerHttpServer.Response handleGains(JSONObject json) throws JSONException {
         // * 先全部檢查完再交給主迴圈：有一個寫錯就整份都不套用
@@ -563,6 +567,13 @@ public class SwerveTuner extends LinearOpMode {
         Double yOffset = optRange(json, "yPodOffsetMm", -kMaxPodOffsetMm, kMaxPodOffsetMm);
         Double translationP = optRange(json, "pedroTranslationP", 0.0, kMaxPedroTranslationP);
         Double headingP = optRange(json, "pedroHeadingP", 0.0, kMaxPedroHeadingP);
+        // * 車子量出來是多少就用多少：範圍很寬，只擋打錯的數字與會除以 0 的值
+        Double pedroMaxSpeed = optRange(json, "pedroMaxSpeedInPerSec", 5.0, 300.0);
+        Double pedroNaturalDecel = optRange(json, "pedroNaturalDecelInPerSec2", 5.0, 1000.0);
+        Double pedroBrakeDelay = optRange(json, "pedroBrakeDelaySec", 0.0, 1.0);
+        Double pedroBrakeDecel = optRange(json, "pedroBrakeDecelInPerSec2", 5.0, 1000.0);
+        Double pedroTurnBrakeDelay = optRange(json, "pedroTurnBrakeDelaySec", 0.0, 1.0);
+        Double pedroTurnBrakeDecel = optRange(json, "pedroTurnBrakeDecelRadPerSec2", 1.0, 1000.0);
         Double flywheelP = optRange(json, "flywheelP", 0.0, kMaxFlywheelP);
         Double flywheelF = optRange(json, "flywheelF", 0.0, kMaxFlywheelF);
         Double turretP = optRange(json, "turretP", 0.0, kMaxTurretP);
@@ -577,12 +588,26 @@ public class SwerveTuner extends LinearOpMode {
             String problem = max - min == 360.0 ? "" : MechanismTests.Rig.rangeProblem(min, max);   // 360 = 沒有極限
             if (!problem.isEmpty()) return TunerHttpServer.Response.error(400, "砲台：" + problem);
         }
+        JSONObject reversedJson = json.optJSONObject("driveReversed");
+        Boolean[] reversed = new Boolean[4];   // null = 不改
+        for (int i = 0; i < 4; i++) {
+            if (reversedJson == null || !reversedJson.has(podNames[i])) continue;
+            reversed[i] = reversedJson.getBoolean(podNames[i]);
+            if (busy.get() && reversed[i] != modules[i].isDriveReversed()) {
+                return TunerHttpServer.Response.error(409, "輪子在動，不能反轉馬達：先按 STOP");
+            }
+        }
         JSONObject auto = json.optJSONObject("auto");
         RouteTest.applyGains(AutoGains.defaults(), auto);
-        if (busy.get()) return TunerHttpServer.Response.error(409, "測試進行中，不能改參數");
+        if (busy.get() && !isLive(running)) return TunerHttpServer.Response.error(409, "測試進行中，不能改參數");
         commands.add(() -> {
-            if (active != null) return;   // 剛好有測試搶先開始：不要跑到一半換參數
+            if (active != null && !isLive(active)) return;   // 剛好有測試搶先開始：不要跑到一半換參數
             applyTurnGains(turnGains);
+            for (int i = 0; i < 4; i++) {
+                if (active == null && reversed[i] != null && reversed[i] != modules[i].isDriveReversed()) {
+                    modules[i].setDriveReversed(reversed[i]);
+                }
+            }
             if (servoFull != null) {
                 servoFullSpeedPower = servoFull;
                 for (SwerveModule module : modules) module.setServoFullSpeedPower(servoFull);
@@ -594,8 +619,14 @@ public class SwerveTuner extends LinearOpMode {
             if (xOffset != null) xPodOffsetMm = xOffset;
             if (yOffset != null) yPodOffsetMm = yOffset;
             if (xOffset != null || yOffset != null) restorePodOffsets();
-            if (translationP != null) pedroTranslationP = translationP;
-            if (headingP != null) pedroHeadingP = headingP;
+            if (translationP != null) pedro.translationP = translationP;
+            if (headingP != null) pedro.headingP = headingP;
+            if (pedroMaxSpeed != null) pedro.maxSpeedInPerSec = pedroMaxSpeed;
+            if (pedroNaturalDecel != null) pedro.naturalDecelInPerSec2 = pedroNaturalDecel;
+            if (pedroBrakeDelay != null) pedro.brakeDelaySec = pedroBrakeDelay;
+            if (pedroBrakeDecel != null) pedro.brakeDecelInPerSec2 = pedroBrakeDecel;
+            if (pedroTurnBrakeDelay != null) pedro.turnBrakeDelaySec = pedroTurnBrakeDelay;
+            if (pedroTurnBrakeDecel != null) pedro.turnBrakeDecelRadPerSec2 = pedroTurnBrakeDecel;
             if (flywheelP != null) rig.flywheelP = flywheelP;
             if (flywheelF != null) rig.flywheelF = flywheelF;
             if (turretP != null) rig.turretP = turretP;
@@ -610,6 +641,11 @@ public class SwerveTuner extends LinearOpMode {
             refreshOthersText();
         });
         return TunerHttpServer.Response.ok("{\"ok\":true}");
+    }
+
+    /** 人自己在開車、轉飛輪，沒有在量東西：邊開邊換參數才感覺得出差別 */
+    private static boolean isLive(TunerTest test) {
+        return test instanceof DriveTests.Live || test instanceof MechanismTests.FlywheelLive;
     }
 
     private TunerHttpServer.Response handleHold(JSONObject json, int seenStops) {
@@ -776,16 +812,15 @@ public class SwerveTuner extends LinearOpMode {
         StringBuilder sb = new StringBuilder("{").append(othersJson(OIConstants.kHeadingHoldP,
                 DriveConstants.kDriveKsPower, DriveConstants.kDriveKvPowerPerMps, ModuleConstants.kServoFullSpeedPower,
                 GyroConstants.kPinpointXPodOffsetMm, GyroConstants.kPinpointYPodOffsetMm,
-                PedroConstants.kTranslationP,
-                PedroConstants.kHeadingP, AutoGains.defaults())).append(',').append(MechanismTests.Rig.constantsText());
+                new PedroConstants.Gains(), AutoGains.defaults())).append(',').append(MechanismTests.Rig.constantsText());
+        boolean[] reversed = new boolean[4];
+        for (int i = 0; i < 4; i++) reversed[i] = DriveConstants.kAllPods[i].driveMotorReversed;
+        sb.append(',').append(reversedText(reversed));
         sb.append(String.format(Locale.US, ",\"pedroHeadingDriveRatio\":%.2f,\"pedroBrakeAtEnd\":%b,"
                         + "\"pedroTranslationToleranceIn\":%.2f,\"pedroHeadingToleranceDeg\":%.2f,\"pedroCosineScale\":%b",
                 PedroConstants.kHeadingDriveRatio, PedroConstants.kBrakeAtEnd, PedroConstants.kTranslationalDeviationToleranceIn,
                 PedroConstants.kHeadingDeviationToleranceDeg, PedroConstants.kCosineScale));
-        sb.append(String.format(Locale.US, ",\"pedroMaxSpeedInPerSec\":%.1f,\"pedroNaturalDecelInPerSec2\":%.1f,"
-                        + "\"lowBatteryVolts\":%.1f,\"hubImu\":%b,\"hubLogo\":\"%s\",\"hubUsb\":\"%s\",\"pods\":{",
-                PedroConstants.kMaxSpeedInPerSec,
-                PedroConstants.kNaturalDecelInPerSec2,
+        sb.append(String.format(Locale.US, ",\"lowBatteryVolts\":%.1f,\"hubImu\":%b,\"hubLogo\":\"%s\",\"hubUsb\":\"%s\",\"pods\":{",
                 DriveConstants.kLowBatteryVolts,
                 GyroConstants.kUseControlHubImu, GyroConstants.kControlHubLogoFacing, GyroConstants.kControlHubUsbFacing));
         for (int i = 0; i < 4; i++) {
@@ -797,19 +832,34 @@ public class SwerveTuner extends LinearOpMode {
 
     /** 四顆轉向增益以外的參數；「目前的」和「Constants 裡的」用同一份格式，網頁才能一個一個比 */
     private static String othersJson(double headingKp, double ks, double kv, double servoFull, double xOffsetMm,
-                                     double yOffsetMm, double pedroTranslationP, double pedroHeadingP, AutoGains auto) {
+                                     double yOffsetMm, PedroConstants.Gains pedro, AutoGains auto) {
         return String.format(Locale.US, "\"headingKP\":%.3f,\"ksPower\":%.4f,\"kvPowerPerMps\":%.4f,"
-                        + "\"servoFullSpeedPower\":%.3f,\"xPodOffsetMm\":%.1f,\"yPodOffsetMm\":%.1f,"
-                        + "\"pedroTranslationP\":%.3f,\"pedroHeadingP\":%.3f,\"auto\":%s",
-                headingKp, ks, kv, servoFull, xOffsetMm, yOffsetMm, pedroTranslationP, pedroHeadingP,
+                        + "\"servoFullSpeedPower\":%.3f,\"xPodOffsetMm\":%.2f,\"yPodOffsetMm\":%.2f,"
+                        + "\"pedroTranslationP\":%.3f,\"pedroHeadingP\":%.3f,\"pedroMaxSpeedInPerSec\":%.1f,"
+                        + "\"pedroNaturalDecelInPerSec2\":%.1f,\"pedroBrakeDelaySec\":%.3f,\"pedroBrakeDecelInPerSec2\":%.1f,"
+                        + "\"pedroTurnBrakeDelaySec\":%.3f,\"pedroTurnBrakeDecelRadPerSec2\":%.1f,\"auto\":%s",
+                headingKp, ks, kv, servoFull, xOffsetMm, yOffsetMm, pedro.translationP, pedro.headingP,
+                pedro.maxSpeedInPerSec, pedro.naturalDecelInPerSec2, pedro.brakeDelaySec, pedro.brakeDecelInPerSec2,
+                pedro.turnBrakeDelaySec, pedro.turnBrakeDecelRadPerSec2,
                 RouteTest.gainsText(auto));
     }
 
     /** 參數改了就呼叫（只在主迴圈） */
     private void refreshOthersText() {
+        boolean[] reversed = new boolean[4];
+        for (int i = 0; i < 4; i++) reversed[i] = modules[i].isDriveReversed();
         othersText = othersJson(drive.headingHoldKp, ksPower, kvPowerPerMps, servoFullSpeedPower,
-                xPodOffsetMm, yPodOffsetMm, pedroTranslationP, pedroHeadingP, autoGains)
-                + "," + rig.gainsText() + "," + rig.marksText();
+                xPodOffsetMm, yPodOffsetMm, pedro, autoGains)
+                + "," + rig.gainsText() + "," + rig.marksText() + "," + reversedText(reversed);
+    }
+
+    /** 四顆驅動馬達的方向："driveReversed":{"FL":true,...} */
+    private static String reversedText(boolean[] reversed) {
+        StringBuilder sb = new StringBuilder("\"driveReversed\":{");
+        for (int i = 0; i < 4; i++) {
+            sb.append(i == 0 ? "\"" : ",\"").append(DriveConstants.kAllPods[i].podName).append("\":").append(reversed[i]);
+        }
+        return sb.append('}').toString();
     }
 
     private static String gainsFields(PidfGains g) {

@@ -20,7 +20,7 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConst
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
 /**
- * 手動：底盤 + 進球 + 飛輪 + 砲台，全部用 gamepad1
+ * 手動：底盤 + 進球 + 飛輪 + 砲台，全部用 gamepad1；gamepad2 只有現場微調瞄準點
  *
  * <pre>
  *   按鍵              條件                      結果                              程式
@@ -39,6 +39,7 @@ import org.firstinspires.ftc.teamcode.subsystem.Turret;
  *   Y                 按下瞬間                  場地視角 / 車頭視角               3-4
  *   十字鍵 ↓          按下瞬間                  速度紀錄歸零                      3-4
  *   十字鍵 ← / →      按下瞬間                  平移速度 -/+；按住 RB 改旋轉速度  3-4
+ *   手把 2 十字鍵     按下瞬間（START 之後）    瞄準點往 遠 / 近 / 左 / 右 移     3-4
  * </pre>
  *
  * 看流程：Loop() 從上往下讀就是每一圈做的事，條件都直接寫在裡面
@@ -63,6 +64,7 @@ public class Swerve_TeleOp extends OpObject {
     private static final double kShootMaxWaitSec = 0.7;    // 單位 s：RT 按住這麼久還沒準備好就直接射
     private static final double kStillMps = 0.05;          // 單位 m/s：比這慢算停著（量加速時間用）
     private static final double kLaunchMps = 1.8;          // 單位 m/s：量「從停著加速到這個速度」花多久
+    private static final double kNudgeInches = 0.5;        // 單位 in：手把 2 十字鍵按一下，瞄準點移多少
 
     // 1-2 底盤
     private SwerveSubsystem swerve;
@@ -263,6 +265,12 @@ public class Swerve_TeleOp extends OpObject {
             drive.changeDriveSpeedPercent(speedStepPercent);
         }
 
+        // * 手把 2 十字鍵：微調現在瞄的 CELL（面對開口看，↑ 遠、↓ 近）；數字顯示在畫面上，抄回 AimConstants 才會永久保留
+        if (gamepad2.dpadUpWasPressed()) aim.nudge(kNudgeInches, 0);
+        if (gamepad2.dpadDownWasPressed()) aim.nudge(-kNudgeInches, 0);
+        if (gamepad2.dpadLeftWasPressed()) aim.nudge(0, kNudgeInches);
+        if (gamepad2.dpadRightWasPressed()) aim.nudge(0, -kNudgeInches);
+
         // ───────────── 3-5 底盤：搖桿 → 速度 → 四顆輪子 ─────────────
         // ! Pinpoint 斷線時朝向停在舊值，鎖車頭會以為一直沒修好而讓車子自轉不停，所以先解除
         if (swerve.isPoseLost()) drive.resetHeadingHold();
@@ -326,6 +334,8 @@ public class Swerve_TeleOp extends OpObject {
         telemetry.addData("進球", intake.getMode() + (feeding ? "（送球中）" : ""));
         if (!aim.hasDistance()) {
             telemetry.addLine("! 不知道目標距離，飛輪用固定轉速：檢查 AimConstants 的目標座標與 Pinpoint");
+        } else {
+            telemetry.addData("瞄準點（手把 2 十字鍵移）", "藍方 " + AimTarget.describeGoals());
         }
 
         // 5-2 底盤
