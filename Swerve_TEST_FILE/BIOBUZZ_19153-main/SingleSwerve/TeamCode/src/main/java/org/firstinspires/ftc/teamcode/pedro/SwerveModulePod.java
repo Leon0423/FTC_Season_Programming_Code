@@ -3,10 +3,7 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.revhub.drivetrains.SwervePod;
 import com.qualcomm.robotcore.hardware.DcMotor;
-import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.hardware.VoltageSensor;
 
-import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.SwerveModule;
 
 import java.util.Map;
@@ -46,43 +43,8 @@ public class SwerveModulePod implements SwervePod {
     // 1. 欄位
     // =====================================================================
 
-    // 500 ms 快取電池電壓補償：取代 Pedro 內建每圈 4 次未快取的 voltageSensor.getVoltage()
-    private static final long VOLTAGE_CACHE_NANOS = 500_000_000L;
-    private static VoltageSensor s_voltageSensor = null;
-    private static long s_lastVoltageNanos = 0L;
-    private static double s_cachedVoltageScale = 1.0;
-
     private final SwerveModule module;  // 自己的 Swerve 模組
     private final Vector2D offset;      // 模組相對機器中心的位置 (in)
-
-    public static void initVoltageCache(HardwareMap hardwareMap) {
-        s_voltageSensor = (hardwareMap != null && hardwareMap.voltageSensor.iterator().hasNext())
-                ? hardwareMap.voltageSensor.iterator().next()
-                : null;
-        s_lastVoltageNanos = 0L;
-        s_cachedVoltageScale = 1.0;
-        getVoltageCompensationScale();
-    }
-
-    private static double getVoltageCompensationScale() {
-        if (!DriveConstants.kVoltageCompensation || s_voltageSensor == null) {
-            return 1.0;
-        }
-        long now = System.nanoTime();
-        if (s_lastVoltageNanos == 0L || (now - s_lastVoltageNanos) >= VOLTAGE_CACHE_NANOS) {
-            s_lastVoltageNanos = now;
-            double v = s_voltageSensor.getVoltage();
-            if (Double.isFinite(v) && v > 6.0 && v < 16.0) {
-                double nominal = DriveConstants.kNominalVoltageVolts;
-                double kS = DriveConstants.kStaticFrictionCoefficient;
-                double denom = v - ((nominal * nominal / v) * kS);
-                if (denom > 1.0) {
-                    s_cachedVoltageScale = Math.max(0.5, Math.min(1.35, (nominal - nominal * kS) / denom));
-                }
-            }
-        }
-        return s_cachedVoltageScale;
-    }
 
     // =====================================================================
     // 2. 建構子
@@ -144,9 +106,9 @@ public class SwerveModulePod implements SwervePod {
         // ? Pedro 不會「四顆一起停」，只停壞掉那一顆；比賽前若要更保守需另外處理
         module.update();
 
-        // 4-2 輸出（套用 500 ms 快取電池電壓補償）
-        double compensatedPower = drivePower * getVoltageCompensationScale();
-        module.setDesiredPower(toModuleAngle(targetAngleRad), compensatedPower, ignoreAngleChanges);
+        // 4-2 輸出
+        // ! 不要在這裡乘電壓補償：這時四輪已經正規化，個別放大會改變四輪比例（見 Constants.getVoltageScale）
+        module.setDesiredPower(toModuleAngle(targetAngleRad), drivePower, ignoreAngleChanges);
     }
 
     @Override

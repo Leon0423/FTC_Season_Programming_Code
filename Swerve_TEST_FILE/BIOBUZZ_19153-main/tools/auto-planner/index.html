@@ -2675,7 +2675,7 @@ function generateAutoJava() {
   const extraImports = new Set();
   let logicIdx = 0;
   let needLine = false, needCurve = false, needFollow = false, needTo = false, needLogicSwitch = false;
-  let needIntake = false, needWait = false, needFlywheel = false, needTurretHeading = false, needGeneric = false, needPoseConfig = false;
+  let needIntake = false, needWait = false, needWaitForShooter = false, needFlywheel = false, needTurretHeading = false, needGeneric = false, needPoseConfig = false;
 
   let curPoseVar = "startPose";
   let curPose = { x: plan.start.x, y: plan.start.y, h: plan.start.h };
@@ -2944,6 +2944,11 @@ function generateAutoJava() {
             states: [`new GenericState(() -> Flywheel.getInstance().setTargetRPM(${fmtNum(s.rpm)}), null, () -> true)`]
           });
         }
+        needWaitForShooter = true;
+        chainItems.push({
+          comment: `#${i + 1} ${s.name}（等飛輪與砲台準備好）`,
+          states: [`new WaitForShooter()`]
+        });
         chainItems.push({
           comment: `#${i + 1} ${s.name}（送球射擊 ${Math.round(s.shootMs)} ms）${pTag}`,
           states: appendExtraParallels([`new WaitForMillisecond(${Math.max(50, Math.round(s.shootMs))})`, `new IntakeMode(Intake.Mode.SHOOT)`])
@@ -3041,6 +3046,7 @@ function generateAutoJava() {
   if (needIntake) imports.push("import org.firstinspires.ftc.teamcode.state.IntakeMode;");
   if (needTo) imports.push("import org.firstinspires.ftc.teamcode.state.To;");
   if (needTurretHeading) imports.push("import org.firstinspires.ftc.teamcode.state.TurretHeading;");
+  if (needWaitForShooter) imports.push("import org.firstinspires.ftc.teamcode.state.WaitForShooter;");
   if (needFlywheel) imports.push("import org.firstinspires.ftc.teamcode.subsystem.Flywheel;");
   if (needIntake) imports.push("import org.firstinspires.ftc.teamcode.subsystem.Intake;");
 

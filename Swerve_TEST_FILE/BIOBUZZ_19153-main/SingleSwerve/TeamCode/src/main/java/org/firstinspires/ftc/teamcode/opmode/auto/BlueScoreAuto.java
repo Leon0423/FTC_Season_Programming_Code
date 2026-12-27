@@ -10,6 +10,7 @@ import org.firstinspires.ftc.teamcode.opmode.util.AutoBase;
 import org.firstinspires.ftc.teamcode.opmode.util.OpModeStorage;
 import org.firstinspires.ftc.teamcode.state.IntakeMode;
 import org.firstinspires.ftc.teamcode.state.To;
+import org.firstinspires.ftc.teamcode.state.WaitForShooter;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
 
 /**
@@ -49,6 +50,7 @@ public class BlueScoreAuto extends AutoBase {
         return entryState
                 .Then(new To(pose1)) // #2 前往點 1
                 .Then(new To(pose2)) // #3 前往點 2
+                .Then(new WaitForShooter()) // #4 射球動作（等飛輪與砲台準備好）
                 .Then( // #4 射球動作（送球射擊 400 ms）
                         new WaitForMillisecond(400),
                         new IntakeMode(Intake.Mode.SHOOT)
@@ -56,6 +58,7 @@ public class BlueScoreAuto extends AutoBase {
                 .Then(new IntakeMode(Intake.Mode.IDLE)) // #4 射球動作（結束待機）
                 .Then(new To(p.of(37.0, 22.5, 0.0), pose3)) // #5 前往點 3
                 .Then(new To(p.of(47.8, -43.6, 0.0), pose4)) // #6 前往點 4
+                .Then(new WaitForShooter()) // #7 射球動作（等飛輪與砲台準備好）
                 .Then( // #7 射球動作（送球射擊 200 ms）
                         new WaitForMillisecond(200),
                         new IntakeMode(Intake.Mode.SHOOT)

@@ -129,6 +129,17 @@ public class SwerveModule {
     private int validStreak = 0;                     // FAULT 時連續有效筆數
     private int invalidTotal = 0;                    // 開機後無效總筆數（telemetry 看雜訊多寡）
 
+    // 5-1-1 轉向卡住 / 編碼器斷線保護（見 11-4，鎖死，不調）
+    // ! 編碼器斷線讀到的是 0 V，仍在電壓邊界內，5-1 抓不到；不擋的話伺服會一直轉、輪子亂指還照樣出力
+    private static final double kStallMinPower = 0.12;                    // 推得比這用力才算「有在推」
+    private static final double kStallMoveRad = Math.toRadians(4.0);      // 單位 rad：動超過這麼多才算沒卡住
+    private static final double kStallSec = 0.75;                         // 單位 s：推這麼久都沒動就停
+    private static final double kStallRestSec = 0.5;                      // 單位 s：停這麼久再試 0.25 s
+    private double stallAnchorRad = 0.0;                                  // 單位 rad：上一次「有在動」的位置
+    private double stallSec = 0.0;                                        // 單位 s：已經推多久沒動（含休息）
+    private long lastStallNanos = 0L;
+    private boolean turnStalled = false;                                  // 真的動了才解除
+
     // 5-2 硬體寫入快取（最後一次實際寫入硬體的值；NaN 表示尚未寫過，確保首次 0.0 會實際下達以啟用 PWM）
     private static final long CRSERVO_INIT_DELAY_NANOS = 500_000_000L; // CRServo 啟用 PWM 後的初始化保護時間 (500 ms)
     private final long servoInitNanos;
@@ -441,14 +452,15 @@ public class SwerveModule {
     }
 
     /**
-     * 以功率設定模組目標（Pedro Pathing 的 SwervePod 用）
+     * 以功率設定模組目標（Pedro Pathing 的 SwervePod、ManualControl 直驅用）
      *
      * @param angleRad    目標輪向 (rad，0 = 正前方，逆時針為正)
      * @param power       驅動功率 (-1 ~ 1)
      * @param ignoreAngle true = 轉向伺服不出力（停車時保持目前輪向）
      */
     public void setDesiredPower(double angleRad, double power, boolean ignoreAngle) {
-        // * Pedro 的 Swerve.applyDrive() 已經乘上四輪平均 |cos(角度誤差)|，這裡不再乘一次
+        // * 降速由呼叫端負責，這裡不再乘 cos：
+        // * Pedro 的 Swerve.applyDrive() 乘四輪平均 |cos(角度誤差)|；ManualControl 乘自己的輪向對齊比例
         applyState(power, angleRad, ignoreAngle, false);
     }
 
@@ -560,6 +572,10 @@ public class SwerveModule {
         lastTargetPower = drivePower;
         lastTargetAngleRad = targetAngle;
 
+        // 9-3-1 轉向卡住：驅動先停，轉向由 11-4 決定休息或再試
+        // * 輪子已經差不多對準時照常出力，機構真的卡死也還能開
+        if (turnStalled && !ignoreAngle && Math.abs(angleError) > Math.toRadians(15.0)) drivePower = 0.0;
+
         // 9-4 驅動馬達輸出：功率 × cos(角度誤差)（最佳化後 |angleError| ≤ 90°，cos ≥ 0）
         if (cosScaling) {
             drivePower *= Math.cos(angleError);
@@ -572,7 +588,7 @@ public class SwerveModule {
             setTurnPower(0);
             resetTurnPID();
         } else {
-            setTurnPower(calculateTurn(current, targetAngle, Math.abs(clampedDrivePower)));
+            setTurnPower(limitStall(current, calculateTurn(current, targetAngle, Math.abs(clampedDrivePower))));
         }
     }
 
@@ -596,6 +612,7 @@ public class SwerveModule {
         map.put("encoderVolts", lastVolts);
         map.put("encoderHealth", encoderHealth.toString());
         map.put("encoderInvalidTotal", invalidTotal);
+        map.put("turnStalled", turnStalled);
         map.put("targetDeg", Math.toDegrees(lastTargetAngleRad));
         map.put("drivePower", lastDrivePower);
         map.put("turnPower", lastTurnPower);
@@ -663,6 +680,35 @@ public class SwerveModule {
         //         + ModuleConstants.kITurning * integral
         //         + ModuleConstants.kDTurning * derivative;
         // return clamp(output, -1.0, 1.0);
+    }
+
+    /**
+     * 11-4 推很久都沒轉 → 休息一下再試，避免伺服堵轉發熱、編碼器斷線時一直轉
+     *
+     * @return 真正要輸出的轉向功率
+     */
+    private double limitStall(double currentRad, double power) {
+        long now = System.nanoTime();
+        double dtSec = Math.min(0.1, (now - lastStallNanos) * 1e-9);
+        lastStallNanos = now;
+        if (Math.abs(angleWrap(currentRad - stallAnchorRad)) >= kStallMoveRad) {
+            stallAnchorRad = currentRad;
+            stallSec = 0.0;
+            turnStalled = false;
+            return power;
+        }
+        if (Math.abs(power) < kStallMinPower) return power;   // 沒在用力，不計時
+        stallSec += dtSec;
+        if (stallSec <= kStallSec) return power;
+        turnStalled = true;
+        // * 退回一部分就好、不從 0 開始：輪子鬆開後很快就能恢復
+        if (stallSec > kStallSec + kStallRestSec) stallSec = kStallSec - 0.25;
+        return 0.0;
+    }
+
+    /** true = 轉向一直推不動（卡住、伺服或編碼器斷線） */
+    public boolean isTurnStalled() {
+        return turnStalled;
     }
 
     /** 清除 PID 累積值 */

@@ -156,6 +156,7 @@
   3. **貼回程式碼**：
      - 若為 **Swerve**：將產出的 `ForesightConfig` 貼入 `pedro/Constants.java` 的 **`foresightConfig`**。
      - 若為 **Mecanum**：將產出的 `ForesightConfig` 貼入 `pedro/Constants.java` 的 **`mecanumForesightConfig`**。
+     - `ForesightLiveConfig` 只給 `Test_8` 即時調參用，不會影響自動模式；用 `Test_8` 調好的數值也要貼到這裡才會生效。
   4. **執行 `Tests` → 依序選擇 `Line Test` / `Curve Test` / `Hold Test`**（`pedro/procedures/Tests.java`）：
      - 實跑直線、曲線與定點保持，確認無明顯超調、震盪或偏離。
 
@@ -178,7 +179,7 @@
    - **限位 `MIN_POSITION` / `MAX_POSITION`**：分別測試不撞機構／不扯線的最小與最大安全位置。
 
 ### 路線 6-B：CR Mode（連續旋轉伺服 + `AnalogInput` 類比絕對編碼器，無限制 360°）
-1. 確認 `Config.java` 中 `.MODE(TurretConfig.Mode.CR)` 與 `.ENCODER_NAME("turnEncoder")` 正確並部署。
+1. 確認 `Config.java` 中 `turretType = TurretType.CR` 與 `.ENCODER_NAME("turnEncoder")` 正確並部署。
 2. 執行 `Test_5_Turret_Tuner`（預設為 `CR (MANUAL)` 手動模式）：
    - **步驟 B1（電壓範圍）**：按 `Y` 重設紀錄，按住 `RB` / `LB` 讓砲台完整轉 1~2 圈，抄下 `minVolts` / `maxVolts` 填入 `ANALOG_MIN_VOLTS`、`ANALOG_MAX_VOLTS`。
    - **步驟 B2（旋轉與編碼器方向）**：
@@ -190,6 +191,7 @@
      - 用 `A (0°)`、`B (90°)`、`X (-90°)`、`dpad ↑ (180°)` 或 Panels `targetDeg` 做階躍測試。
      - 在 Panels 即時微調 `crDeadbandDeg`、`crMaxPower`、`crKp` → `crKd` → `crKf`（靜摩擦補償）→ `crKi`，確認跨過 `±180°` 邊界時會走最短路徑且不抖動。
      - 將結果抄回 `Config.java`（**6-B**）。
+   - **步驟 B5（目標速度前饋 `CR_KV`）**：量砲台滿功率時的轉速（deg/s），把 `1 / 轉速` 填入 `config/util/TurretConfig.java` 的 `CR_KV`（例：360 deg/s → `0.0028`）。沒填的話，底盤旋轉時砲台會落後目標。
 
 ---
 

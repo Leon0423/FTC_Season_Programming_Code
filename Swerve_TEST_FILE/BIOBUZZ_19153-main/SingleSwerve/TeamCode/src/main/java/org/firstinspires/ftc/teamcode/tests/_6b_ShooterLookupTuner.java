@@ -57,6 +57,7 @@ public class _6b_ShooterLookupTuner extends OpObject {
     // 射球掉速偵測狀態（在主迴圈高頻追蹤，不錯過掉速谷底）
     private boolean inShot = false;
     private double baselineRPM = 0.0;
+    private double baselineTargetRPM = 0.0; // baselineRPM 對應的目標轉速
     private double shotPreRPM = 0.0;
     private double shotMinRPM = 0.0;
     private long shotStartNanos = 0L;
@@ -88,17 +89,11 @@ public class _6b_ShooterLookupTuner extends OpObject {
     public void Start() {
         Follower follower = Drivetrain.getInstance().getFollower();
         if (follower != null) {
-            if (OpModeStorage.autonomousEndPose != null) {
-                follower.setPose(OpModeStorage.autonomousEndPose);
-            }
+            // * 起始位置與「往前推」方向都跟 ManualControl 用同一份
+            follower.setPose(OpModeStorage.lastPose);
             follower.update();
-            double currentHeading = (OpModeStorage.autonomousEndPose != null)
-                    ? OpModeStorage.autonomousEndPose.heading()
-                    : follower.pose().heading();
-            headingOffset = (OpModeStorage.team == OpModeStorage.Team.Blue)
-                    ? currentHeading - Math.toRadians(180)
-                    : currentHeading;
-            lockedHeading = follower.pose().heading();
+            headingOffset = OpModeStorage.driverForwardRad();
+            lockedHeading = OpModeStorage.lastPose.heading();
         }
         headingLockEnabled = true;
         headingLocked = true;
@@ -174,8 +169,11 @@ public class _6b_ShooterLookupTuner extends OpObject {
 
         double commandedRPM = flywheelEnabled ? Math.max(0.0, targetRPM) : 0.0;
         Flywheel fw = Flywheel.getInstance();
-        fw.setTargetRPM(commandedRPM);
-        fw.isRegular = true; // 保持手動目標轉速控制（包含 0 RPM 停機），不退回自動查表
+        if (commandedRPM > 0.0) {
+            fw.setTargetRPM(commandedRPM);
+        } else {
+            fw.stopWheel(); // ! setTargetRPM(0) 是「恢復查表」，不是停機
+        }
 
         // 4. 高頻射球掉速偵測
         double currentRPM = fw.getCurrentRPM();
@@ -224,6 +222,11 @@ public class _6b_ShooterLookupTuner extends OpObject {
             baselineRPM = 0.0;
             return;
         }
+        // ! 改了目標轉速就重新等穩定，否則加速過程會被算成一次射球
+        if (commandedRPM != baselineTargetRPM) {
+            baselineTargetRPM = commandedRPM;
+            baselineRPM = 0.0;
+        }
 
         long now = System.nanoTime();
         double dropThresh = Math.max(20.0, dropThresholdRPM);
@@ -233,11 +236,10 @@ public class _6b_ShooterLookupTuner extends OpObject {
             // 僅在接近目標轉速的穩態區間平滑更新射前基準轉速
             if (Math.abs(currentRPM - commandedRPM) <= Math.max(120.0, dropThresh)) {
                 baselineRPM = (baselineRPM <= 1.0) ? currentRPM : (baselineRPM * 0.85 + currentRPM * 0.15);
-            } else if (baselineRPM <= 1.0) {
-                baselineRPM = commandedRPM;
             }
 
-            double refRPM = Math.max(baselineRPM, commandedRPM - recTol);
+            // 還沒到過目標轉速（baselineRPM = 0）→ 不偵測
+            double refRPM = baselineRPM;
             if (refRPM - currentRPM >= dropThresh) {
                 inShot = true;
                 shotStartNanos = now;
@@ -265,7 +267,7 @@ public class _6b_ShooterLookupTuner extends OpObject {
                 lastRecoveryMs = (now - shotStartNanos) * 1e-6;
                 shotCount++;
                 inShot = false;
-                baselineRPM = currentRPM;
+                baselineRPM = recovered ? currentRPM : 0.0; // 逾時沒回速 → 等下次穩定再偵測
             }
         }
     }

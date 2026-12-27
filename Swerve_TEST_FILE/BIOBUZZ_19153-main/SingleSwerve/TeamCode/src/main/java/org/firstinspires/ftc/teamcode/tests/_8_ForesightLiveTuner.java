@@ -31,6 +31,7 @@ import static com.pedropathing.api.Paths.line;
  *     2. 啟動 Test_8_Foresight_LiveTuner（可在網頁一鍵啟動）
  *     3. 在網頁即時調整 ForesightConfig 參數，會立即同步到運行中的 Follower
  *     4. 點選網頁測試模式（HOLD / LINE / STRAFE / TURN90 / RETURN / STOP）即時觀察反應
+ *     5. 調好後把數值貼到 pedro/Constants.java 的 foresightConfig（或 mecanumForesightConfig）
  */
 @Configurable
 @TeleOp(name = "Test_8_Foresight_LiveTuner", group = "Pedro Test")
@@ -46,10 +47,11 @@ public class _8_ForesightLiveTuner extends LinearOpMode {
     public void runOpMode() throws InterruptedException {
         TelemetryManager panels = PanelsTelemetry.INSTANCE.getTelemetry();
 
+        Constants.reset(hardwareMap);
         Localizer localizer = Constants.createLocalizer(hardwareMap);
         Drivetrain drivetrain = Constants.createDrivetrain(hardwareMap);
-        ForesightConfig config = Constants.getActiveForesightConfig();
-        ForesightLiveConfig.applyTo(config);
+        // * 用獨立的一份設定，調參過程不會改到自動模式用的 Constants.foresightConfig
+        ForesightConfig config = new ForesightConfig(ForesightLiveConfig::applyTo);
 
         Follower follower = new Follower(localizer, drivetrain, new Foresight(config));
         localizer.setPose(Pose.zero());

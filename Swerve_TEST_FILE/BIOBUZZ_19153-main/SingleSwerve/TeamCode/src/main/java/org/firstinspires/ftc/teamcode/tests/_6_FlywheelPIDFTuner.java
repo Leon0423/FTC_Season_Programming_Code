@@ -31,6 +31,7 @@ public class _6_FlywheelPIDFTuner extends OpMode {
     public static double targetRPM = 0.0;
 
     private DcMotorEx flywheel;
+    private boolean spinning = false;
     private TelemetryManager telemetryM;
 
     private double lastKp = Double.NaN;
@@ -40,6 +41,8 @@ public class _6_FlywheelPIDFTuner extends OpMode {
 
     @Override
     public void init() {
+        targetRPM = 0.0; // ! 歸零：static 會留著上次的轉速，按 START 飛輪會突然轉起來
+        spinning = false;
         flywheel = hardwareMap.get(DcMotorEx.class, Config.flywheel.name);
         flywheel.setDirection(Config.flywheel.direction);
         flywheel.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
@@ -69,8 +72,10 @@ public class _6_FlywheelPIDFTuner extends OpMode {
         double ticksPerRev = Math.max(1.0, Flywheel.ENCODER_TICKS_PER_REV);
         if (targetRPM > 0) {
             flywheel.setVelocity(targetRPM / 60.0 * ticksPerRev);
-        } else {
-            flywheel.setPower(0);
+            spinning = true;
+        } else if (spinning) {
+            Flywheel.coast(flywheel);
+            spinning = false;
         }
 
         double currentRPM = flywheel.getVelocity() / ticksPerRev * 60.0;
@@ -84,7 +89,7 @@ public class _6_FlywheelPIDFTuner extends OpMode {
     @Override
     public void stop() {
         if (flywheel != null) {
-            flywheel.setPower(0);
+            Flywheel.coast(flywheel);
         }
     }
 

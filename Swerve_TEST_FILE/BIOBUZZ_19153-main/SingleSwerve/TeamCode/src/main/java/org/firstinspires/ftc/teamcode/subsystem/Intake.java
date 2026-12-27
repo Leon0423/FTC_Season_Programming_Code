@@ -6,26 +6,55 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
 import org.firstinspires.ftc.teamcode.arch.op.OpObject;
 import org.firstinspires.ftc.teamcode.config.Config;
+import org.firstinspires.ftc.teamcode.config.util.MotorConfig;
 
+/**
+ * 進球：intake 1（吸球）+ intake 2（把球送進飛輪）
+ *
+ * 檔案分區：
+ *   1. 單例
+ *   2. 模式與功率表
+ *   3. 欄位
+ *   4. 生命週期
+ *   5. 硬體
+ */
 public class Intake extends OpBehavior {
-    private static final double POWER_WRITE_EPSILON = 1e-4;
 
-    private Intake() {
-    }
+    // =====================================================================
+    // 1. 單例
+    // =====================================================================
 
-    private static Intake m_instance;
+    private static final Intake m_instance = new Intake();
 
     static {
-        m_instance = new Intake();
         OpObject.RegisterGlobalBehavior(m_instance);
+    }
+
+    private Intake() {
     }
 
     public static Intake getInstance() {
         return m_instance;
     }
 
+    // =====================================================================
+    // 2. 模式與功率表（Test_7 也讀這裡，改一處就好）
+    // =====================================================================
+
     public enum Mode {
-        IDLE, INTAKE, SHOOT, OUT
+        //      intake 1, intake 2
+        IDLE(0.4, 0.0),
+        INTAKE(1.0, -0.5),
+        SHOOT(1.0, 1.0),
+        OUT(-1.0, 0.5);
+
+        public final double intakePower;
+        public final double ctrlPower;
+
+        Mode(double intakePower, double ctrlPower) {
+            this.intakePower = intakePower;
+            this.ctrlPower = ctrlPower;
+        }
     }
 
     private static Mode mode = Mode.IDLE;
@@ -38,107 +67,71 @@ public class Intake extends OpBehavior {
         return mode;
     }
 
+    // =====================================================================
+    // 3. 欄位
+    // =====================================================================
+
     private DcMotorEx intake;
     private DcMotorEx intakeCtrl;
-    private double lastIntakePower = Double.NaN;
-    private double lastIntakeCtrlPower = Double.NaN;
+    private Mode writtenMode;           // 上次寫進馬達的模式；null = 功率 0
+    private boolean hasWritten = false;
+
+    // =====================================================================
+    // 4. 生命週期
+    // =====================================================================
 
     @Override
     public void Init() {
-        intake = null;
-        intakeCtrl = null;
-        lastIntakePower = Double.NaN;
-        lastIntakeCtrlPower = Double.NaN;
-        mode = Mode.IDLE;
-
-        if (!Config.isIntakeEnable) {
-            return;
-        }
-        intake = m_object.hardwareMap.tryGet(DcMotorEx.class, Config.intake1.name);
-        if (intake != null) {
-            intake.setDirection(Config.intake1.direction);
-            intake.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-            intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-            intake.setPower(0);
-            lastIntakePower = 0.0;
-        } else {
-            m_object.reportHardwareWarning("Intake", "找不到馬達 \"" + Config.intake1.name + "\"，已自動略過");
-        }
-
-        intakeCtrl = m_object.hardwareMap.tryGet(DcMotorEx.class, Config.intake2.name);
-        if (intakeCtrl != null) {
-            intakeCtrl.setDirection(Config.intake2.direction);
-            intakeCtrl.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-            intakeCtrl.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-            intakeCtrl.setPower(0);
-            lastIntakeCtrlPower = 0.0;
-        } else {
-            m_object.reportHardwareWarning("Intake", "找不到馬達 \"" + Config.intake2.name + "\"，已自動略過");
-        }
+        // * 預設吸球，START 後的第一圈才會出力
+        // ! 預設值只能設在這裡、不能設在 Start()：
+        // ! OpMode.Start() 比子系統 Start() 早跑，自動第一步選的模式會被蓋掉
+        mode = Mode.INTAKE;
+        hasWritten = false;
+        intake = Config.isIntakeEnable ? initMotor(Config.intake1) : null;
+        intakeCtrl = Config.isIntakeEnable ? initMotor(Config.intake2) : null;
     }
 
     @Override
     public void Start() {
-        mode = Mode.INTAKE;
     }
 
     @Override
     public void Loop() {
-        if (intake == null && intakeCtrl == null) {
-            return;
+        // 停用時 activeMode = null → 功率 0
+        Mode activeMode = Config.isIntakeEnable ? mode : null;
+        if (hasWritten && activeMode == writtenMode) {
+            return; // * 模式沒變就不送指令，省下通訊時間
         }
-
-        Mode currentMode = (mode != null) ? mode : Mode.IDLE;
-        double intakeP = 0;
-        double intakeCtrlP = 0;
-        if (Config.isIntakeEnable) {
-            switch (currentMode) {
-                case IDLE:
-                    intakeP = 0.4;
-                    intakeCtrlP = 0;
-                    break;
-                case INTAKE:
-                    intakeP = 1;
-                    intakeCtrlP = -0.5;
-                    break;
-                case SHOOT:
-                    intakeP = 1;
-                    intakeCtrlP = 1;
-                    break;
-                case OUT:
-                    intakeP = -1;
-                    intakeCtrlP = 0.5;
-                    break;
-            }
-        }
-
-        // 硬體寫入快取：功率未變化不送指令，減少每圈 USB/RS485 通訊
-        if (intake != null && (Double.isNaN(lastIntakePower)
-                || Math.abs(intakeP - lastIntakePower) > POWER_WRITE_EPSILON
-                || (intakeP == 0.0 && lastIntakePower != 0.0))) {
-            intake.setPower(intakeP);
-            lastIntakePower = intakeP;
-        }
-        if (intakeCtrl != null && (Double.isNaN(lastIntakeCtrlPower)
-                || Math.abs(intakeCtrlP - lastIntakeCtrlPower) > POWER_WRITE_EPSILON
-                || (intakeCtrlP == 0.0 && lastIntakeCtrlPower != 0.0))) {
-            intakeCtrl.setPower(intakeCtrlP);
-            lastIntakeCtrlPower = intakeCtrlP;
-        }
+        if (intake != null) intake.setPower(activeMode != null ? activeMode.intakePower : 0.0);
+        if (intakeCtrl != null) intakeCtrl.setPower(activeMode != null ? activeMode.ctrlPower : 0.0);
+        writtenMode = activeMode;
+        hasWritten = true;
     }
 
     @Override
     public void Stop() {
-        if (intake != null) {
-            intake.setPower(0);
-            intake = null;
-        }
-        if (intakeCtrl != null) {
-            intakeCtrl.setPower(0);
-            intakeCtrl = null;
-        }
-        lastIntakePower = Double.NaN;
-        lastIntakeCtrlPower = Double.NaN;
+        if (intake != null) intake.setPower(0);
+        if (intakeCtrl != null) intakeCtrl.setPower(0);
+        intake = null;
+        intakeCtrl = null;
         mode = Mode.IDLE;
+    }
+
+    // =====================================================================
+    // 5. 硬體
+    // =====================================================================
+
+    /** 找不到馬達時回報並回傳 null（該馬達自動略過） */
+    private DcMotorEx initMotor(MotorConfig config) {
+        DcMotorEx motor = m_object.hardwareMap.tryGet(DcMotorEx.class, config.name);
+        if (motor == null) {
+            m_object.reportHardwareWarning("Intake", "找不到馬達 \"" + config.name + "\"，已自動略過");
+            return null;
+        }
+        motor.setDirection(config.direction);
+        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        motor.setPower(0);
+        return motor;
     }
 }

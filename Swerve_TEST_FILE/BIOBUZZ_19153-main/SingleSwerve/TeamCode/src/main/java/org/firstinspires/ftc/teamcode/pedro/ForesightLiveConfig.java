@@ -6,11 +6,13 @@ import com.pedropathing.controllers.Controller;
 import com.pedropathing.math.Matrix;
 import com.pedropathing.math.Vector2D;
 
+import java.util.Arrays;
+
 /**
- * Foresight 即時調參設定（Panels @Configurable）
+ * Foresight 即時調參設定（Panels @Configurable，只給 Test_8 使用）
  *
- *   可透過 FTC 工具箱「Foresight 即時調參插件」或 Panels 網頁即時修改，
- *   呼叫 syncTo(config) 即可在不重啟 OpMode 的情況下即時套用到運行中的 ForesightConfig。
+ *   用 FTC 工具箱「Foresight 即時調參插件」或 Panels 修改，Test_8 會立即套用。
+ *   ! 這裡的數值不會影響自動模式，調好後要貼到 pedro/Constants.foresightConfig。
  */
 @Configurable
 public class ForesightLiveConfig {
@@ -41,25 +43,10 @@ public class ForesightLiveConfig {
     public static double naturalStrafeDecel = 60.0;
 
     // 上次套用的快照，用來偵測是否有數值變動
-    private static double lastFwdKP = Double.NaN;
-    private static double lastStrKP = Double.NaN;
-    private static double lastCoastKV = Double.NaN;
-    private static double lastBrakeKV = Double.NaN;
-    private static double lastHeadKP = Double.NaN;
-    private static double lastHeadLin = Double.NaN;
-    private static double lastHeadQuad = Double.NaN;
-    private static double lastFwdLin = Double.NaN;
-    private static double lastStrLin = Double.NaN;
-    private static double lastFwdQuad = Double.NaN;
-    private static double lastStrQuad = Double.NaN;
-    private static double lastMaxFwdV = Double.NaN;
-    private static double lastMaxStrV = Double.NaN;
-    private static double lastNatFwdD = Double.NaN;
-    private static double lastNatStrD = Double.NaN;
+    private static double[] lastApplied = null;
 
     /** 無條件把目前所有數值套用到指定的 ForesightConfig */
     public static void applyTo(ForesightConfig c) {
-        if (c == null) return;
         c.forwardTranslational.set(Controller.proportional(forwardTranslationalKP));
         c.strafeTranslational.set(Controller.proportional(strafeTranslationalKP));
 
@@ -77,48 +64,25 @@ public class ForesightLiveConfig {
         c.naturalForwardDeceleration.set(naturalForwardDecel);
         c.naturalStrafeDeceleration.set(naturalStrafeDecel);
 
-        snapshot();
+        lastApplied = snapshot();
     }
 
     /** 若任何數值被 Panels 修改，才重新套用到 config（適合每圈 loop 呼叫） */
     public static boolean syncIfChanged(ForesightConfig c) {
-        if (c == null) return false;
-        if (forwardTranslationalKP == lastFwdKP
-                && strafeTranslationalKP == lastStrKP
-                && coastKV == lastCoastKV
-                && brakeKV == lastBrakeKV
-                && headingKP == lastHeadKP
-                && headingBrakeLinear == lastHeadLin
-                && headingBrakeQuadratic == lastHeadQuad
-                && forwardBrakeLinear == lastFwdLin
-                && strafeBrakeLinear == lastStrLin
-                && forwardBrakeQuadratic == lastFwdQuad
-                && strafeBrakeQuadratic == lastStrQuad
-                && maxForwardVelocity == lastMaxFwdV
-                && maxStrafeVelocity == lastMaxStrV
-                && naturalForwardDecel == lastNatFwdD
-                && naturalStrafeDecel == lastNatStrD) {
+        if (Arrays.equals(snapshot(), lastApplied)) {
             return false;
         }
         applyTo(c);
         return true;
     }
 
-    private static void snapshot() {
-        lastFwdKP = forwardTranslationalKP;
-        lastStrKP = strafeTranslationalKP;
-        lastCoastKV = coastKV;
-        lastBrakeKV = brakeKV;
-        lastHeadKP = headingKP;
-        lastHeadLin = headingBrakeLinear;
-        lastHeadQuad = headingBrakeQuadratic;
-        lastFwdLin = forwardBrakeLinear;
-        lastStrLin = strafeBrakeLinear;
-        lastFwdQuad = forwardBrakeQuadratic;
-        lastStrQuad = strafeBrakeQuadratic;
-        lastMaxFwdV = maxForwardVelocity;
-        lastMaxStrV = maxStrafeVelocity;
-        lastNatFwdD = naturalForwardDecel;
-        lastNatStrD = naturalStrafeDecel;
+    private static double[] snapshot() {
+        return new double[]{
+                forwardTranslationalKP, strafeTranslationalKP,
+                coastKV, brakeKV,
+                headingKP, headingBrakeLinear, headingBrakeQuadratic,
+                forwardBrakeLinear, strafeBrakeLinear, forwardBrakeQuadratic, strafeBrakeQuadratic,
+                maxForwardVelocity, maxStrafeVelocity, naturalForwardDecel, naturalStrafeDecel
+        };
     }
 }

@@ -14,6 +14,9 @@ import org.firstinspires.ftc.teamcode.subsystem.Drivetrain;
 /**
  * 動態點對點移動 State：執行當下讀取機器人即時位置 follower.pose()，
  * 動態產生路徑前往目標點 pose，可自由選擇 0 / 1 / 2 個貝茲控制點與航向插值方式。
+ *
+ * 逾時：被擋住、一直走不到時，超過「2 秒 + 用 10 in/s 走完全程的時間」就停車，直接做下一步，
+ * 不會讓整個自動卡在這裡；要自己指定時間就加 .timeout(ms)
  */
 public class To extends StateObject {
     public enum HeadingMode {
@@ -24,7 +27,13 @@ public class To extends StateObject {
         FACING_POINT
     }
 
+    // 預設逾時（鎖死，不調）：正常走完遠比這快，只有被擋住才會用到
+    private static final double TIMEOUT_BASE_MS = 2000.0;
+    private static final double TIMEOUT_MS_PER_INCH = 100.0; // = 10 in/s
+
     private Follower follower;
+    private double customTimeoutMs = -1.0; // < 0 = 依路徑長度計算
+    private double limitMs;
     private final Pose pose;
     private final Pose ctrl1;
     private final Pose ctrl2;
@@ -51,6 +60,12 @@ public class To extends StateObject {
         this.pose = pose;
         this.ctrl1 = ctrl1;
         this.ctrl2 = ctrl2;
+    }
+
+    /** 自訂逾時（ms） */
+    public To timeout(double timeoutMs) {
+        this.customTimeoutMs = Math.max(100.0, timeoutMs);
+        return this;
     }
 
     /** 航向線性插值到目標角度（預設） */
@@ -129,6 +144,9 @@ public class To extends StateObject {
                 path = path.linear(currentPose.heading(), pose.heading());
                 break;
         }
+        limitMs = (customTimeoutMs >= 0.0)
+                ? customTimeoutMs
+                : TIMEOUT_BASE_MS + path.curve.length() * TIMEOUT_MS_PER_INCH;
         follower.follow(path);
     }
 
@@ -138,6 +156,16 @@ public class To extends StateObject {
 
     @Override
     public boolean IsDone(double timestamp) {
-        return follower == null || !follower.isBusy();
+        if (follower == null || !follower.isBusy()) {
+            return true;
+        }
+        if (timestamp - m_startTime < limitMs) {
+            return false;
+        }
+        // * 放棄這一段：先停車，下一步才不會一邊做動作一邊還在推
+        // ! follower.stop() 要等下一次 update() 才會停馬達，所以底盤也要直接停
+        follower.stop();
+        follower.drivetrain.stop();
+        return true;
     }
 }

@@ -4,10 +4,17 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.function.BooleanSupplier;
 
+/** 分岔：執行到這裡才看條件，成立走 trueBranch，不成立走 falseBranch；走完再接 Then(...) 的後續 */
 public class LogicSwitch extends StateObject {
     private final BooleanSupplier m_condition;
     private final StateObject m_trueBranch;
     private final StateObject m_falseBranch;
+
+    // * 第一次執行時記下「後續」，之後重複執行都用這一份；
+    // * 每次重新接線的話，第二次會把上一次選的分支也當成後續，兩邊都執行
+    private ArrayList<StateObject> m_downstream = null;
+    private StateObject m_downstreamPrimary = null;
+    private final HashSet<StateObject> m_linkedBranches = new HashSet<>();
 
     public LogicSwitch(BooleanSupplier condition, StateObject trueBranch, StateObject falseBranch) {
         m_condition = condition;
@@ -17,26 +24,32 @@ public class LogicSwitch extends StateObject {
 
     @Override
     public void Init(double timestamp) {
-        // 保留接在 LogicSwitch 後方的後續狀態；若所選分支本身有 .Then(...) 串接，則掛到分支尾端執行完才接續
-        ArrayList<StateObject> downstream = new ArrayList<>(nextStates);
-        StateObject savedPrimary = m_primaryNext;
+        if (m_downstream == null) {
+            m_downstream = new ArrayList<>(nextStates);
+            m_downstreamPrimary = m_primaryNext;
+        }
         nextStates.clear();
         m_primaryNext = null;
 
         StateObject chosen = (m_condition != null && m_condition.getAsBoolean()) ? m_trueBranch : m_falseBranch;
-        if (chosen != null) {
-            if (!downstream.isEmpty()) {
-                StateObject tail = findChainTail(chosen);
-                tail.nextStates.addAll(downstream);
+        if (chosen == null) {
+            // 這一邊沒有事要做：直接接後續
+            nextStates.addAll(m_downstream);
+            m_primaryNext = m_downstreamPrimary;
+            return;
+        }
+        // 後續接在分支的最尾端，分支全部做完才會輪到；同一個分支只接一次
+        if (!m_downstream.isEmpty() && m_linkedBranches.add(chosen)) {
+            StateObject tail = findChainTail(chosen);
+            // * 尾端是自己 = 分支繞回來重試（沒夾到就再夾一次）：後續等條件成立那次再走，現在不能接
+            if (tail != this) {
+                tail.nextStates.addAll(m_downstream);
                 if (tail.m_primaryNext == null) {
-                    tail.m_primaryNext = (savedPrimary != null) ? savedPrimary : downstream.get(0);
+                    tail.m_primaryNext = m_downstreamPrimary;
                 }
             }
-            Then(chosen);
-        } else if (!downstream.isEmpty()) {
-            nextStates.addAll(downstream);
-            m_primaryNext = (savedPrimary != null) ? savedPrimary : downstream.get(0);
         }
+        Then(chosen);
     }
 
     /** 沿主鏈（m_primaryNext）找到分支鏈的最末端狀態，避免把後續步驟提早掛在分支起點 */

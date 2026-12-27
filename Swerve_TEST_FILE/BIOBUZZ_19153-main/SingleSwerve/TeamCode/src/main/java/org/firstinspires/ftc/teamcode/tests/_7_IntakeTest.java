@@ -58,32 +58,19 @@ public class _7_IntakeTest extends LinearOpMode {
 
             double p1 = 0.0;
             double p2 = 0.0;
-            switch (activeMode) {
-                case "SINGLE1":
-                    p1 = kSingleTestPower;
-                    break;
-                case "SINGLE2":
-                    p2 = kSingleTestPower;
-                    break;
-                case "INTAKE":
-                    p1 = 1.0;
-                    p2 = -0.5;
-                    break;
-                case "SHOOT":
-                    p1 = 1.0;
-                    p2 = 1.0;
-                    break;
-                case "OUT":
-                    p1 = -1.0;
-                    p2 = 0.5;
-                    break;
-                case "IDLE":
-                    p1 = 0.4;
-                    p2 = 0.0;
-                    break;
-                default:
-                    activeMode = "STOP";
-                    break;
+            if (activeMode.equals("SINGLE1")) {
+                p1 = kSingleTestPower;
+            } else if (activeMode.equals("SINGLE2")) {
+                p2 = kSingleTestPower;
+            } else {
+                // * 功率直接讀 Intake.Mode，測到的就是比賽用的數值
+                try {
+                    Intake.Mode mode = Intake.Mode.valueOf(activeMode);
+                    p1 = mode.intakePower;
+                    p2 = mode.ctrlPower;
+                } catch (IllegalArgumentException e) {
+                    activeMode = "STOP"; // STOP 或打錯字
+                }
             }
 
             intake1.setPower(p1);

@@ -5,7 +5,6 @@ import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.geometry.Translation2d;
 import org.firstinspires.ftc.teamcode.Swerve.SolversLib.kinematics.wpilibkinematics.SwerveDriveKinematics;
-import org.firstinspires.ftc.teamcode.Swerve.SolversLib.trajectory.TrapezoidProfile;
 import org.firstinspires.ftc.teamcode.Swerve.config.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
 
@@ -16,9 +15,8 @@ import org.firstinspires.ftc.teamcode.Swerve.config.PodConfig;
  *   1. ModuleConstants：單一模組基本機構參數
  *   2. DriveConstants：底盤規格、硬體名稱 → [階段 1] 轉向與電壓 → [階段 2] Offset 與驅動方向 → [階段 4] 轉向 PIDF → [階段 9] TeleOp 手感
  *   3. GyroConstants：[階段 3-1] Pinpoint 方向 → [階段 3-2] Pinpoint Offset → IMU 備援
- *   4. AutoConstants：自動模式
- *   5. OIConstants：操作介面（搖桿、dpad 調速、heading hold）
- *   6. TeleOpStartConstants：TeleOp 起始位置
+ *   4. OIConstants：操作介面（搖桿、dpad 調速、heading hold）
+ *   5. TeleOpStartConstants：TeleOp 起始位置
  *
  * 座標系：+x 往前、+y 往左、逆時針為正。
  *
@@ -244,33 +242,7 @@ public class Constants {
     }
 
     // =====================================================================
-    // 4. AutoConstants：自動模式
-    // =====================================================================
-
-    public static final class AutoConstants {
-        public static final double kMaxSpeedMetersPerSecond =
-                DriveConstants.kPhysicalMaxSpeedMetersPerSecond * 0.5;
-        public static final double kMaxAngularSpeedRadiansPerSecond =
-                DriveConstants.kPhysicalMaxAngularSpeedRadiansPerSecond * 0.3;
-
-        public static final double kMaxAccelerationMetersPerSecondSquared = 1.0;
-        public static final double kMaxAngularAccelerationRadiansPerSecondSquared = Math.PI;
-
-        public static final double kPXController = 1.5;
-        public static final double kPYController = 1.5;
-        public static final double kPThetaController = 3.0;
-
-        public static final TrapezoidProfile.Constraints kThetaControllerConstraints =
-                new TrapezoidProfile.Constraints(
-                        kMaxAngularSpeedRadiansPerSecond,
-                        kMaxAngularAccelerationRadiansPerSecondSquared);
-
-        public static final double kPositionToleranceMeters = 0.02;
-        public static final double kHeadingToleranceRad = Math.toRadians(2.0);
-    }
-
-    // =====================================================================
-    // 5. OIConstants：操作介面（搖桿）
+    // 4. OIConstants：操作介面（搖桿）
     // =====================================================================
 
     public static final class OIConstants {
@@ -281,8 +253,6 @@ public class Constants {
         public static final double kSpeedStepPercent = 10.0;
         public static final double kSpeedMinPercent = 10.0;
         public static final double kSpeedMaxPercent = 100.0;
-
-        public static final double kLoopWarningMs = 50.0;
 
         public static final boolean kHeadingHoldEnabledDefault = true;
         public static final double kHeadingHoldP = 3.0;
@@ -298,10 +268,11 @@ public class Constants {
         public static final double kMaxHeadingLeadRad = Math.toRadians(80.0);        // 目標航向超前上限，避免放手後過衝
         public static final double kHeadingLookaheadSec = 0.12;                      // 航向前瞻預測時間 (s)
         public static final double kMinAlignDriveScale = 0.50;                       // 輪向誤差達 90° 時的最低驅動比例
+        public static final double kMinSteerSpeedRatio = 0.02;                       // 輪速低於全速的這個比例就不改輪向（推不動車，方向只剩雜訊）
     }
 
     // =====================================================================
-    // 6. TeleOpStartConstants：TeleOp 起始位置
+    // 5. TeleOpStartConstants：TeleOp 起始位置
     // =====================================================================
 
     public static final class TeleOpStartConstants {

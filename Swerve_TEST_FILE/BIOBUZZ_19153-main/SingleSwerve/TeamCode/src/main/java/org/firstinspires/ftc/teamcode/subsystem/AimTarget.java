@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.subsystem;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
+import com.pedropathing.math.Velocity;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
@@ -11,163 +12,168 @@ import org.firstinspires.ftc.teamcode.config.PoseConfig;
 import org.firstinspires.ftc.teamcode.config.util.TurretConfig;
 import org.firstinspires.ftc.teamcode.opmode.util.OpModeStorage;
 
+/**
+ * 瞄準目標：依聯盟與所在半場選目標，算出距離（給 Flywheel）與砲台角度（給 Turret）
+ *
+ * 檔案分區：
+ *   1. 單例
+ *   2. 欄位
+ *   3. 目標選擇
+ *   4. 瞄準結果
+ *   5. 生命週期
+ *   6. 內部類別：AimSolution（砲台幾何，Turret 的 AIM_POINT 也用同一份）
+ */
 public class AimTarget extends OpBehavior {
-    private final TurretConfig config;
+    // 機器人 |y| 超過此距離（inch）才切換半場，避免在中線附近來回跳
+    private static final double SIDE_SWITCH_INCHES = 10.0;
 
-    private AimTarget(TurretConfig config) {
-        this.config = config;
-    }
+    // =====================================================================
+    // 1. 單例
+    // =====================================================================
 
-    private static AimTarget m_instance;
+    private static final AimTarget m_instance = new AimTarget();
 
     static {
-        m_instance = new AimTarget(Config.turretConfig);
         OpObject.RegisterGlobalBehavior(m_instance);
+    }
+
+    private AimTarget() {
     }
 
     public static AimTarget getInstance() {
         return m_instance;
     }
 
-    private static Follower follower;
-    private static Pose targetPose = null;
-    private double lastTargetX = Double.NaN;
-    private double lastTargetY = Double.NaN;
+    // =====================================================================
+    // 2. 欄位
+    // =====================================================================
 
-    private double lastTurretTheta = 0.0;
-    private double cachedDistance = 0.0;
-    private boolean cacheValid = false;
+    private final AimSolution m_solution = new AimSolution();
+    private Pose m_targetPose = null;
+    private double m_side = 1.0;         // 目標半場：+1 = y 正側，-1 = y 負側
+    private boolean m_solved = false;    // 這一圈是否已算過 m_solution
 
-    public void setTargetPose(Pose targetPose) {
-        if (targetPose != null) {
-            AimTarget.targetPose = targetPose;
-            lastTargetX = targetPose.x();
-            lastTargetY = targetPose.y();
-            cacheValid = false;
-        }
-    }
+    // =====================================================================
+    // 3. 目標選擇
+    // =====================================================================
 
+    /** 目前要瞄準的場地座標（inch）：紅方 x 取負；y 跟著機器人所在半場 */
     public Pose getTargetPose() {
-        if (targetPose == null) {
-            double baseX = PoseConfig.targetPose.x();
-            double baseY = PoseConfig.targetPose.y();
-            double tx = (OpModeStorage.team == OpModeStorage.Team.Red) ? -baseX : baseX;
-            Follower f = getActiveFollower();
-            double ry = (f != null) ? f.pose().y() : 0.0;
-            double ty = (Math.abs(ry) > 10.0) ? Math.copySign(baseY, ry) : baseY;
-            return new Pose(tx, ty);
+        Follower follower = Drivetrain.getInstance().getFollower();
+        if (follower != null) {
+            double robotY = follower.pose().y();
+            if (Math.abs(robotY) > SIDE_SWITCH_INCHES) {
+                m_side = Math.signum(robotY);
+            }
         }
-        return targetPose;
+        double x = PoseConfig.targetPose.x() * (OpModeStorage.team == OpModeStorage.Team.Red ? -1.0 : 1.0);
+        double y = PoseConfig.targetPose.y() * m_side;
+        // 座標真的改變才建立新的 Pose，避免每圈 GC
+        if (m_targetPose == null || x != m_targetPose.x() || y != m_targetPose.y()) {
+            m_targetPose = new Pose(x, y);
+        }
+        return m_targetPose;
     }
+
+    // =====================================================================
+    // 4. 瞄準結果（同一圈內只算一次）
+    // =====================================================================
+
+    /** 砲台軸心到目標的距離（inch）；沒有定位時為 0 */
+    public double distance() {
+        return solve().distanceInches;
+    }
+
+    /** 砲台要轉到的角度（rad，相對車頭，逆時針為正） */
+    public double turretTheta() {
+        return solve().turretRad;
+    }
+
+    /** 上述角度目前的變化率（rad/s），給砲台速度前饋 */
+    public double turretRateRadPerSec() {
+        return solve().turretRateRadPerSec;
+    }
+
+    private AimSolution solve() {
+        Follower follower = Drivetrain.getInstance().getFollower();
+        if (!m_solved && follower != null) {
+            Pose target = getTargetPose();
+            m_solution.solve(follower, Config.turretConfig, target.x(), target.y());
+            m_solved = true;
+        }
+        return m_solution;
+    }
+
+    // =====================================================================
+    // 5. 生命週期
+    // =====================================================================
 
     @Override
     public void Init() {
-        follower = Drivetrain.getInstance().getFollower();
-        lastTurretTheta = 0.0;
-        cachedDistance = 0.0;
-        cacheValid = false;
+        m_targetPose = null;
+        m_side = 1.0;
+        m_solution.reset();
+        m_solved = false;
     }
 
     @Override
     public void Start() {
-        follower = Drivetrain.getInstance().getFollower();
-        lastTurretTheta = 0.0;
-        cachedDistance = 0.0;
-        cacheValid = false;
+        m_solved = false;
     }
 
     @Override
     public void Loop() {
-        Follower f = getActiveFollower();
-        if (f == null) {
-            cacheValid = false;
-            return;
-        }
-
-        Pose robotPose = f.pose();
-        double baseX = PoseConfig.targetPose.x();
-        double baseY = PoseConfig.targetPose.y();
-        double targetX = (OpModeStorage.team == OpModeStorage.Team.Red) ? -baseX : baseX;
-        double currentY = robotPose.y();
-
-        // 僅在目標座標實際改變時才配置新的 Pose，避免每圈 GC
-        double desiredY;
-        if (targetPose == null) {
-            desiredY = baseY;
-        } else if (Math.abs(currentY) > 10.0) {
-            desiredY = Math.copySign(baseY, currentY);
-        } else {
-            desiredY = lastTargetY;
-        }
-
-        if (targetPose == null || targetX != lastTargetX || desiredY != lastTargetY) {
-            targetPose = new Pose(targetX, desiredY);
-            lastTargetX = targetX;
-            lastTargetY = desiredY;
-        }
-
-        // 每圈只算一次 cos / sin / hypot / atan2，供 Turret 與 Flywheel 共用快取
-        updateAimCache(robotPose);
+        // * 只標記過期，等 Flywheel / Turret 要用時才算。
+        // ! 不可在這裡先算：自動模式這時 Drivetrain 還沒更新定位，算出來會慢一圈
+        m_solved = false;
     }
 
     @Override
     public void Stop() {
-        targetPose = null;
-        follower = null;
-        lastTargetX = Double.NaN;
-        lastTargetY = Double.NaN;
-        lastTurretTheta = 0.0;
-        cachedDistance = 0.0;
-        cacheValid = false;
     }
 
-    private static Follower getActiveFollower() {
-        if (follower != null) {
-            return follower;
+    // =====================================================================
+    // 6. 內部類別
+    // =====================================================================
+
+    /** 砲台軸心 → 場地目標點的距離、角度與角度變化率 */
+    static final class AimSolution {
+        double distanceInches;
+        double turretRad;
+        double turretRateRadPerSec;
+
+        void reset() {
+            distanceInches = 0.0;
+            turretRad = 0.0;
+            turretRateRadPerSec = 0.0;
         }
-        return Drivetrain.getInstance().getFollower();
-    }
 
-    private void updateAimCache(Pose robotPose) {
-        if (robotPose == null || targetPose == null) {
-            cachedDistance = 0.0;
-            cacheValid = false;
-            return;
-        }
-        double h = robotPose.heading();
-        double cosH = Math.cos(h);
-        double sinH = Math.sin(h);
-        double turretX = robotPose.x() + config.TURRET_OFFSET_X * cosH - config.TURRET_OFFSET_Y * sinH;
-        double turretY = robotPose.y() + config.TURRET_OFFSET_X * sinH + config.TURRET_OFFSET_Y * cosH;
+        void solve(Follower follower, TurretConfig config, double targetX, double targetY) {
+            Pose robot = follower.pose();
+            Velocity velocity = follower.velocity();
 
-        double dX = targetPose.x() - turretX;
-        double dY = targetPose.y() - turretY;
-        double dist = Math.hypot(dX, dY);
-        cachedDistance = dist;
+            // 6-1 砲台軸心相對機器人中心的偏移，轉成場地座標
+            double cos = Math.cos(robot.heading());
+            double sin = Math.sin(robot.heading());
+            double offsetX = config.TURRET_OFFSET_X * cos - config.TURRET_OFFSET_Y * sin;
+            double offsetY = config.TURRET_OFFSET_X * sin + config.TURRET_OFFSET_Y * cos;
 
-        if (dist >= config.MIN_AIM_DISTANCE) {
-            lastTurretTheta = AngleUnit.normalizeRadians(Math.atan2(dY, dX) - h);
-        }
-        cacheValid = true;
-    }
-
-    public double distance() {
-        if (!cacheValid) {
-            Follower f = getActiveFollower();
-            if (f != null) {
-                updateAimCache(f.pose());
+            // 6-2 軸心 → 目標
+            double dX = targetX - robot.x() - offsetX;
+            double dY = targetY - robot.y() - offsetY;
+            distanceInches = Math.hypot(dX, dY);
+            // * 太靠近目標時角度沒有意義，沿用上一次的角度
+            if (distanceInches < Math.max(1e-3, config.MIN_AIM_DISTANCE)) {
+                turretRateRadPerSec = 0.0;
+                return;
             }
-        }
-        return cachedDistance;
-    }
+            turretRad = AngleUnit.normalizeRadians(Math.atan2(dY, dX) - robot.heading());
 
-    public double turretTheta() {
-        if (!cacheValid) {
-            Follower f = getActiveFollower();
-            if (f != null) {
-                updateAimCache(f.pose());
-            }
+            // 6-3 角度變化率 = 目標方位的變化率 − 車身轉速
+            double pivotVx = velocity.vx - velocity.omega * offsetY;
+            double pivotVy = velocity.vy + velocity.omega * offsetX;
+            turretRateRadPerSec = (dY * pivotVx - dX * pivotVy) / (distanceInches * distanceInches)
+                    - velocity.omega;
         }
-        return lastTurretTheta;
     }
 }

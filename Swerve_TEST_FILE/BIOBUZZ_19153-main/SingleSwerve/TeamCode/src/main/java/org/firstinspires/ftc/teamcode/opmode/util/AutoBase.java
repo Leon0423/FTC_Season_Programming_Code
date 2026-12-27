@@ -4,25 +4,21 @@ import com.bylazar.telemetry.PanelsTelemetry;
 import com.bylazar.telemetry.TelemetryManager;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
-import com.qualcomm.robotcore.hardware.VoltageSensor;
 
 import org.firstinspires.ftc.teamcode.arch.op.OpObject;
 import org.firstinspires.ftc.teamcode.arch.op.behavior.statemachine.StateMachine;
 import org.firstinspires.ftc.teamcode.arch.op.behavior.statemachine.StateObject;
 import org.firstinspires.ftc.teamcode.arch.utils.Debug;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
 import org.firstinspires.ftc.teamcode.subsystem.Drivetrain;
 
 import java.util.Locale;
 
 public abstract class AutoBase extends OpObject {
-    private static final long VOLTAGE_INTERVAL_NS = 250_000_000L;
-
     protected StateMachine stateMachine;
     protected StateObject entryState;
     private TelemetryManager panelsTelemetry;
-    private VoltageSensor voltageSensor;
-    private double cachedVolts = 12.0;
-    private long lastVoltNs = 0L;
+    private boolean started = false;
 
     @Override
     public void Init() {
@@ -31,12 +27,7 @@ public abstract class AutoBase extends OpObject {
         entryState = entryState();
         RegisterBehavior(stateMachine);
         panelsTelemetry = PanelsTelemetry.INSTANCE.getTelemetry();
-        voltageSensor = null;
-        for (VoltageSensor s : hardwareMap.voltageSensor) {
-            voltageSensor = s;
-            break;
-        }
-        lastVoltNs = 0L;
+        started = false;
     }
 
     @Override
@@ -45,6 +36,7 @@ public abstract class AutoBase extends OpObject {
         if (follower != null) {
             follower.setPose(startPose());
         }
+        started = true;
         stateChain(entryState);
         stateMachine.Run(entryState);
     }
@@ -54,14 +46,6 @@ public abstract class AutoBase extends OpObject {
         if (!Debug.isLogCycle() || panelsTelemetry == null) {
             return;
         }
-        long now = System.nanoTime();
-        if (voltageSensor != null && now - lastVoltNs >= VOLTAGE_INTERVAL_NS) {
-            lastVoltNs = now;
-            double v = voltageSensor.getVoltage();
-            if (Double.isFinite(v) && v > 0.5) {
-                cachedVolts = v;
-            }
-        }
         Follower follower = Drivetrain.getInstance().getFollower();
         if (follower != null) {
             Pose p = follower.pose();
@@ -70,7 +54,7 @@ public abstract class AutoBase extends OpObject {
             panelsTelemetry.addData("headingDeg", String.format(Locale.US, "%.1f", Math.toDegrees(p.heading())));
         }
         panelsTelemetry.addData("state", getClass().getSimpleName());
-        panelsTelemetry.addData("batteryVolts", String.format(Locale.US, "%.2f", cachedVolts));
+        panelsTelemetry.addData("batteryVolts", String.format(Locale.US, "%.2f", Constants.getBatteryVolts()));
         panelsTelemetry.update();
     }
 
@@ -79,8 +63,9 @@ public abstract class AutoBase extends OpObject {
         stateMachine = null;
         entryState = null;
         Follower follower = Drivetrain.getInstance().getFollower();
-        if (follower != null) {
-            OpModeStorage.autonomousEndPose = follower.pose();
+        // * 沒按 START 就停止的話，定位還沒設起點，不可存
+        if (started && follower != null) {
+            OpModeStorage.lastPose = follower.pose();
         }
     }
 

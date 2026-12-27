@@ -44,6 +44,10 @@ public class TurretConfig {
     public double CR_KI = 0.0;              // power / (deg * s)
     public double CR_KD = 0.0;              // power / (deg / s)
     public double CR_KF = 0.0;              // 靜摩擦前饋（power）
+    // 目標速度前饋（power / (deg/s)）：底盤移動、旋轉時讓砲台跟得上目標；0 = 不使用
+    // ! 直接改這裡，不要寫進 Config.turretConfig：工具貼上整段 turretConfig 時會把它洗掉
+    // TODO: 量砲台滿功率轉速後填 1 / 轉速（例：360 deg/s → 0.0028）
+    public double CR_KV = 0.0;
 
     // =============================================
     // Fluent setters（依調適順序）

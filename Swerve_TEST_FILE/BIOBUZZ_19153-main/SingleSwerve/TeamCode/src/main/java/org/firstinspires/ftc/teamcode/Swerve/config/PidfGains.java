@@ -7,7 +7,8 @@ package org.firstinspires.ftc.teamcode.Swerve.config;
  *     kP：power / rad
  *     kI：power / (rad·s)
  *     kD：power / (rad/s)
- *     kF：power（靜摩擦前饋：誤差超過死區時，輸出再加 kF × sign(誤差)）
+ *     kF：power（靜摩擦前饋：誤差超過死區時，輸出再加 kF × |驅動功率| × sign(誤差)）
+ * ! 驅動功率 = 0 時 kF 沒有作用（包含 Test_4 的 runTurnOnly），只剩 kP / kI / kD
  *
  * 檔案分區：
  *   1. 欄位
