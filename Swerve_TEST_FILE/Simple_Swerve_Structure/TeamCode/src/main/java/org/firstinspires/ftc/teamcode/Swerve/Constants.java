@@ -90,7 +90,7 @@ public class Constants {
         // * 網頁「量 F 與轉速前饋」會算：四顆的「2 × 轉到半速（250°/s）的功率 − F」取平均，再用「邊走邊轉」確認
         // TODO: 換伺服或電壓要改；用網頁重新量 kServoFullSpeedPower
         public static final double kServoMaxRadPerSec = Math.toRadians(60.0) / 0.12;   // 單位 rad/s（≈ 8.7）
-        public static final double kServoFullSpeedPower = 0.301;                        // 單位 power，範圍 0 ~ 1
+        public static final double kServoFullSpeedPower = 0.318;                        // 單位 power，範圍 0 ~ 1
         public static final double kAnalogInputMaxVolts = 3.3;                  // 單位 V，Control Hub 類比輸入上限
 
         // 1-4 硬體寫入快取（analogMinVolts鎖死，不調）
@@ -134,8 +134,8 @@ public class Constants {
         // 用網頁「量起動功率」「量 kS、kV」量完抄回來
         // ! kS 沒量之前維持 0：Auto 最後幾公分、最後幾度，以及 heading hold 的小修正都可能推不動車
         // TODO: 填入前饋測試結果（kS 單位 power，範圍 0 ~ 1；kV 單位 power / (m/s)）
-        public static final double kDriveKsPower = 0.0;
-        public static final double kDriveKvPowerPerMps = 1.0 / kPhysicalMaxSpeedMetersPerSecond;
+        public static final double kDriveKsPower = 0.066;
+        public static final double kDriveKvPowerPerMps = 0.428;
         public static final double kMaxAchievableSpeedMps =
                 (1.0 - kDriveKsPower) / kDriveKvPowerPerMps;         // 單位 m/s，12 V 全功率可達速度
         public static final double kMinAchievableSpeedMps = 0.1;     // 單位 m/s，低電壓時的下限，避免除以 0
@@ -174,28 +174,28 @@ public class Constants {
                 /* 驅動反轉 */ true, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.004, 3.197,
                 /* fallbackOffsetDeg */ 134.7, "front_left_offset_rad",
-                new PidfGains(0.15, 0.0045, 0.09));
+                new PidfGains(0.171, 0.0016, 0.15));
 
         public static final PodConfig kFrontRightPod = new PodConfig("FR",
                 "rf", "rfTurn", "rfTurnEncoder",
                 /* 驅動反轉 */ false, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.002, 3.185,
                 /* fallbackOffsetDeg */ 178.2, "front_right_offset_rad",
-                new PidfGains(0.15, 0.0045, 0.09));
+                new PidfGains(0.148, 0.0054, 0.089));
 
         public static final PodConfig kBackLeftPod = new PodConfig("BL",
                 "lb", "lbTurn", "lbTurnEncoder",
                 /* 驅動反轉 */ true, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.006, 3.184,
                 /* fallbackOffsetDeg */ 148.1, "back_left_offset_rad",
-                new PidfGains(0.15, 0.0045, 0.09));
+                new PidfGains(0.207, 0.0048, 0.087));
 
         public static final PodConfig kBackRightPod = new PodConfig("BR",
                 "rb", "rbTurn", "rbTurnEncoder",
                 /* 驅動反轉 */ false, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.001, 3.192,
                 /* fallbackOffsetDeg */ 244.0, "back_right_offset_rad",
-                new PidfGains(0.15, 0.0045, 0.09));
+                new PidfGains(0.14, 0.0047, 0.094));
 
         // 2-6-1 四顆一起（順序 FL, FR, BL, BR）
         public static final PodConfig[] kAllPods = {
