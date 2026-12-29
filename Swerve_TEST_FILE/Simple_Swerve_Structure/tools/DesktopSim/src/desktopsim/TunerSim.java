@@ -14,16 +14,7 @@ import java.net.InetSocketAddress;
 
 /**
  * 調參網頁的練習模式：在電腦上跑真正的 SwerveTuner OpMode，車子換成模擬的
- *
- *   .\run.ps1 會一起打開（Hub 負責），也可以單獨開：.\run.ps1 tuner，再用瀏覽器開 http://localhost:8099
- *   網頁、HTTP、控制程式都跟實車同一份；只有馬達、伺服、感測器是模擬的
- *   ! 這裡調出來的數字不能抄回 Constants：模擬的伺服與馬達只是推測值
- *
- * 檔案分區：
- *   1. 常數與欄位
- *   2. 主程式
- *   3. 模擬用手推車、轉砲台
- *   4. 工具方法
+ * ! 這裡調出來的數字不能抄回 Constants：模擬的伺服與馬達只是推測值
  */
 public final class TunerSim extends SwerveTuner {
 
@@ -31,12 +22,11 @@ public final class TunerSim extends SwerveTuner {
     // 1. 常數與欄位
     // =====================================================================
 
-    private static final double kLoopSec = 0.012;        // 單位 s：模擬實車一圈的時間（約 83 Hz）
-    private static final long kInitMillis = 1500;        // 單位 ms：INIT 之後多久自動按 START
-    // * 自動調參要跑約 30 輪，檢查程式時用 -Dsim.speed=10 加快；平常都是 1（真實時間）
+    private static final double kLoopSec = 0.012;
+    private static final long kInitMillis = 1500;        // 單位 ms
     private static final double kSpeed = Double.parseDouble(System.getProperty("sim.speed", "1"));
     private static final int kPort = Integer.getInteger("sim.port", kHttpPort);
-    private static final int kHandPort = Integer.getInteger("sim.handPort", 8098);           // 「用手推車」的按鈕送到這裡（只收這台電腦的）
+    private static final int kHandPort = Integer.getInteger("sim.handPort", 8098);
 
     private final RobotPhysics physics = new RobotPhysics();
     private final SimHardware hardware = new SimHardware(physics, 1);
@@ -44,11 +34,8 @@ public final class TunerSim extends SwerveTuner {
     private final HandPush hand = new HandPush(physics);
 
     private TunerSim() {
-        // * 故意跟 Constants 差一點，「里程計裝在哪裡」那一步才有東西可以量
         hardware.trueXPodOffsetMm += 6.0;
         hardware.trueYPodOffsetMm -= 9.0;
-        // * 砲台也是：編碼器裝歪、一開始沒有朝正前方，「量正中間與兩端」才有東西可以量
-        // * 兩端跟實車一樣接近一整圈：360° 扣掉約 10° 轉不到的
         hardware.turretMountErrorDeg = 300.0;
         physics.turretMinRad = Math.toRadians(-175.0);
         physics.turretMaxRad = Math.toRadians(175.0);
@@ -96,7 +83,7 @@ public final class TunerSim extends SwerveTuner {
     }
 
     // =====================================================================
-    // 3. 模擬用手推車、轉砲台（網頁在練習模式才會出現這兩個按鈕）
+    // 3. 模擬用手推車、轉砲台
     // =====================================================================
 
     /** GET http://localhost:8098/push?forward=100 等等，見 HandPush */

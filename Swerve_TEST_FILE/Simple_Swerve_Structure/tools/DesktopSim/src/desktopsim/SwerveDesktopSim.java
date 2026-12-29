@@ -23,10 +23,13 @@ import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathFollower;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathSegment;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SampledPath;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
+import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -48,28 +51,7 @@ import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 
-/**
- * 電腦版 Swerve 模擬器：不接機器人，在瀏覽器裡開車、跑自動路線
- *
- * * 開車的程式就是 TeamCode 那一份（SwerveSubsystem、JoystickDrive、SegmentCommand…），沒有另外抄寫
- * * 這個檔案只做三件事：讓時間往前走、把按鍵交給程式、把結果送到網頁
- * * 三種模式：手動、自動（這個檔案的迴圈，可以拉滑桿）、Driver Hub（跑 TeamCode 裡整個 OpMode，見 DriverHub）
- *
- *   網頁 index.html（開車）、path.html（畫路線、調自動參數；選 Pedro 時見 PedroRoute）  ←HTTP→  這個檔案  →  TeamCode 的程式  →  SimHardware（假硬體）→  RobotPhysics（物理）
- *
- * 啟動方式見 run.ps1；不看畫面、只檢查數字用 PhysicsCheck
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 主程式與時間
- *   3. 每圈控制（跟實車 OpMode 的 Loop 一樣）
- *   4. 網頁指令
- *   5. 可調參數與故障
- *   6. 測試路線、畫的路線
- *   7. HTTP
- *   8. 送給網頁的資料
- *   9. 內部類別：AutoRun（跑一次路線）、SegmentResult、Route、Slider、Json
- */
+/** 電腦版 Swerve 模擬器：不接機器人，在瀏覽器裡開車、跑自動路線 */
 public final class SwerveDesktopSim {
 
     // =====================================================================
@@ -78,17 +60,17 @@ public final class SwerveDesktopSim {
 
     // 1-1 常數
     private static final int kDefaultPort = 8780;          // ! 不可用 8765：那是 tools/pidf_tuner 儀表板的 port
-    static final double kLoopSec = 0.012;                  // 單位 s：控制程式一圈多久
+    static final double kLoopSec = 0.012;                  // 控制程式一圈多久
     static final double kFieldInches = 144.0;
-    private static final double kInputLostSec = 0.5;       // 單位 s：網頁這麼久沒送搖桿 → 當作放開
-    private static final double kMaxCatchUpSec = 0.1;      // 單位 s：電腦卡住時最多補跑這麼久，不會一口氣暴衝
-    static final double kPushNewtons = 230.0;              // 「推一下」的力量與時間，大約推開 20 cm
+    private static final double kInputLostSec = 0.5;
+    private static final double kMaxCatchUpSec = 0.1;      // 電腦卡住時最多補跑這麼久
+    static final double kPushNewtons = 230.0;
     static final double kPushSec = 0.14;
-    private static final double kBlockSec = 1.5;           // 單位 s：「擋住」多久
-    private static final int kSampleCapacity = 2500;       // 圖表最多留幾筆（約 30 s）
+    private static final double kBlockSec = 1.5;           // 「擋住」多久
+    private static final int kSampleCapacity = 2500;
     static final Pose2d kTeleStart = pose(24, 16, 0);
     private static final int kAnimateLoops = 2;            // 畫路線的動畫：每幾圈記一點
-    private static final double kAnimateMaxSec = 60.0;     // 單位 s：動畫最長跑多久
+    private static final double kAnimateMaxSec = 60.0;     // 動畫最長跑多久
 
     // 1-2 車子：物理 → 假硬體 → 真正的控制程式
     // ! 順序不能換：SimHardware 會把控制程式的時鐘換成模擬時間，要在 swerve、drive 之前建立
@@ -105,18 +87,18 @@ public final class SwerveDesktopSim {
     private String crash = "";                             // 控制程式丟出例外時的文字
 
     // 1-4 手動
-    private double leftX, leftY, rightX;                   // FTC 搖桿：往前推 = 負、往右推 = 正
+    private double leftX, leftY, rightX;
     private long lastInputNanos = 0;
     private boolean fieldRelative = true;
-    private boolean pathCorrection = false;                // true = 跟 Swerve_PathTeleOp 一樣，偏了會走回路線
+    private boolean pathCorrection = false;                // true = 跟 Swerve_PathTeleOp 一樣
 
     // 1-5 自動
     private boolean autoMode = false;
     private Route route = kRoutes.get(0);
-    private String drawnText = "";                         // 「畫路線」網頁送來的路線，格式見 drawnRoute()
-    private final List<Route> routes = new ArrayList<>(kRoutes);   // 測試路線 + 最後一條「我畫的路線」
-    private final AutoGains gains = AutoGains.defaults();  // 網頁上的滑桿；按「開始」時才複製一份去用
-    private final PedroRoute.Params pedro = new PedroRoute.Params();   // 自動路徑網頁選 Pedro 時的滑桿
+    private String drawnText = "";
+    private final List<Route> routes = new ArrayList<>(kRoutes);
+    private final AutoGains gains = AutoGains.defaults();  // 網頁上的滑桿
+    private final PedroRoute.Params pedro = new PedroRoute.Params();
     private AutoRun auto = null;                           // null = 還沒開始
     private boolean stoppedByUser = false;
     private double[] pathXY = new double[0];               // 單位 m
@@ -132,28 +114,29 @@ public final class SwerveDesktopSim {
     // 1-6 干擾與故障
     private double pushUntilSec, pushX, pushY;             // 推：固定力量
     private double blockUntilSec, blockX, blockY;          // 擋：把車子按在這個位置
-    private final Map<String, double[]> faults = new TreeMap<>();   // 名稱 → 每顆輪子的值（整台車的只有 1 個值）
+    private final Map<String, double[]> faults = new TreeMap<>();
 
     // 1-6-1 砲台示意：單砲台一座、雙砲台兩座，各自的轉軸位置在網頁上拉
     // ! 要在 hardware 之後建立；Driver Hub 的程式自己有在轉砲台時，畫面改顯示它的那一座
-    private final TurretRig[] singleTurret = {new TurretRig(TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches)};
-    private final TurretRig[] dualTurret = {new TurretRig(3.5, 0.0), new TurretRig(-3.5, 0.0)};
+    private final TurretRig[] singleTurret = {new TurretRig(TurretConstants.kMain, TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches)};
+    private final TurretRig[] dualTurret = {new TurretRig(TurretConstants.kMain, 3.5, 0.0), new TurretRig(TurretConstants.kMain, -3.5, 0.0)};
     private TurretRig[] turrets = singleTurret;
-    // 藍方左、右半場的瞄準點 {x, y}（in）：程式裡還沒填時，用手冊尺寸算出來的位置；紅方由 AimTarget 轉 180° 算出來
-    private final double[] blueLeftGoal = goalOr(AimConstants.kBlueLeftGoalInches, 55.5, 59.0);
-    private final double[] blueRightGoal = goalOr(AimConstants.kBlueRightGoalInches, 88.5, 59.0);
+    private final double[] aimOffset = AimConstants.kAimOffsetInches.clone();
     private double pairGapInches = AimConstants.kPairGapInches;   // 雙砲台的兩條瞄準線要隔多遠
-    private double shownGapInches = Double.NaN;            // 這一圈實際隔多遠；NaN = 單砲台或沒在瞄準
-    private int leftTurret = 0;                            // 哪一座在左邊，見 AimTarget.pickLeft()
+    private double shownGapInches = Double.NaN;            // 這一圈實際隔多遠
+    private AimConstants.AimMode aimMode = AimConstants.kAimMode;
+    private double[] pairAims;                             // 雙砲台這一圈各瞄哪裡
+    private int leftTurret = 0;
+    private final AimTarget.RobotState robot = new AimTarget.RobotState();   // 程式以為車子在哪裡（in）
     private Alliance alliance = Alliance.BLUE;
-    private int half = 0;                                  // 程式以為車子在哪個半場，見 AimTarget.pickHalf()
+    private int half = 0;
 
     // 1-7 圖表資料：時間、要求車速、實際車速，再來每顆輪子、每座砲台「目標角度、實際角度」（deg）
     private final double[][] samples = new double[kSampleCapacity][];
-    private int sampleCount = 0;                           // 總共記了幾筆（取餘數就是位置）
+    private int sampleCount = 0;
 
     private final List<Slider> sliders = buildSliders();
-    private final List<Slider> pedroSliders = buildPedroSliders();   // 只給自動路徑網頁；index.html 會畫出 sliders 的每一根，所以分開放
+    private final List<Slider> pedroSliders = buildPedroSliders();   // 只給自動路徑網頁
 
     private SwerveDesktopSim() {
         routes.add(new Route("drawn", "我畫的路線", g -> drawnRoute(drawnText, g)));
@@ -168,7 +151,7 @@ public final class SwerveDesktopSim {
         Path webDir = Paths.get(args.length > 0 ? args[0] : "web").toAbsolutePath();
         int port = args.length > 1 ? Integer.parseInt(args[1]) : kDefaultPort;
 
-        if (System.getProperty("sim.assets") == null) {   // Swerve_Tuner 的網頁檔
+        if (System.getProperty("sim.assets") == null) {
             System.setProperty("sim.assets", webDir.resolve("../../../TeamCode/src/main/assets").normalize().toString());
         }
         SwerveDesktopSim sim = new SwerveDesktopSim();
@@ -178,7 +161,6 @@ public final class SwerveDesktopSim {
         for (String key : new String[]{"swapped", "pinpointDead", "podsUnplugged", "xPodReversed", "yPodReversed"}) {
             sim.faults.put(key, new double[1]);
         }
-        // * 一打開就是手動模式，電壓補償要跟 Swerve_TeleOp 一樣關掉
         sim.swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
         sim.place(kTeleStart);
         try {
@@ -189,7 +171,6 @@ public final class SwerveDesktopSim {
         }
         System.out.println("模擬器已啟動，用 Chrome / Edge 打開 http://localhost:" + port);
 
-        // * 畫面更新和模擬時間分開：過了多少真實時間，就補跑多少圈「固定長度」的控制迴圈
         long lastNanos = System.nanoTime();
         while (true) {
             Thread.sleep(4);
@@ -212,7 +193,7 @@ public final class SwerveDesktopSim {
     }
 
     // =====================================================================
-    // 3. 每圈控制（跟實車 OpMode 的 Loop 一樣）
+    // 3. 每圈控制
     // =====================================================================
 
     private void cycle() {
@@ -253,28 +234,35 @@ public final class SwerveDesktopSim {
         return Math.hypot(drive.vxMps, drive.vyMps);
     }
 
-    /** 砲台示意：車子開著就一直瞄準目標；跟 AimTarget 一樣用「程式以為的位置」，所以位置歪了會瞄歪；Pinpoint 斷線會停，接回來也要重設位置才再瞄準 */
+    /** 砲台示意：車子開著就一直瞄準目標 */
     private void stepTurrets() {
         boolean lost = hubMode ? !hardware.getPinpointStatus().equals("READY") : swerve.isPoseLost();
         boolean active = !lost && !isPoseBroken() && (!hubMode || hub.phase == DriverHub.Phase.RUNNING);   // INIT 時機器不能動
         if (hubMode && hub.isActive() && !hub.parked) return;   // ! OpMode 還在跑這一圈，見 TurretRig.step()
         Pose2d seen = hubMode ? hub.getSeenPose() : swerve.getPose();
         half = AimTarget.pickHalf(toInches(seen.getX()), half);
-        double[] goal = AimTarget.goalInHalf(alliance, half, blueLeftGoal, blueRightGoal);
-        // * 單砲台瞄正中央；雙砲台各瞄一點，兩條線才不會交叉
-        double[] aims = goal;
+        robot.xInches = toInches(seen.getX());
+        robot.yInches = toInches(seen.getY());
+        robot.headingRad = seen.getHeading();
+        robot.vxInPerSec = toInches(physics.vx);
+        robot.vyInPerSec = toInches(physics.vy);
+        robot.omegaRadPerSec = physics.omega;
+        AimConstants.AimMode mode = turrets.length == 2 && aimMode == AimConstants.AimMode.LINE ? AimConstants.AimMode.POINT : aimMode;
+        double[] point = AimTarget.aimPoint(mode, AimTarget.goalInHalf(alliance, half, aimOffset), robot.xInches, robot.yInches, robot.vxInPerSec, robot.vyInPerSec);
+        double[][] points = {point, point};
         shownGapInches = Double.NaN;
+        pairAims = null;
         if (active && turrets.length == 2) {
-            double[] a = turrets[0].pivotInches(seen), b = turrets[1].pivotInches(seen);
-            leftTurret = AimTarget.pickLeft(goal, a, b, leftTurret, pairGapInches);
-            aims = AimTarget.splitGoal(goal, a, b, leftTurret, pairGapInches);
-            shownGapInches = aims[4];
+            double[] a = robot.pivot(turrets[0].xInches, turrets[0].yInches), b = robot.pivot(turrets[1].xInches, turrets[1].yInches);
+            leftTurret = AimTarget.pickLeft(point, a, b, leftTurret, pairGapInches);
+            pairAims = AimTarget.splitGoal(point, a, b, leftTurret, pairGapInches);
+            points = new double[][]{{pairAims[0], pairAims[1], point[2], point[3]}, {pairAims[2], pairAims[3], point[2], point[3]}};
+            shownGapInches = pairAims[4];
         }
         for (int i = 0; i < turrets.length; i++) {
             TurretRig turret = turrets[i];
             if (active) {
-                turret.aimAt(DistanceUnit.INCH.toMeters(aims[2 * i]), DistanceUnit.INCH.toMeters(aims[2 * i + 1]),
-                        seen, physics.vx, physics.vy, physics.omega);
+                turret.aimAt(points[i], robot);
             } else {
                 turret.turnOff();
             }
@@ -290,7 +278,7 @@ public final class SwerveDesktopSim {
 
     /** true = Driver Hub 的程式自己有在轉砲台，畫面要顯示真的那一座 */
     private boolean isRealTurret() {
-        return hubMode && hub.isActive() && hardware.turretUsed;
+        return hubMode && hub.isActive() && (hardware.turretUsed || LiveTune.isOn());
     }
 
     private boolean isInputLost() {
@@ -324,7 +312,7 @@ public final class SwerveDesktopSim {
         return clamp(offMeters * 6000.0 - velocityMps * 400.0, -400.0, 400.0);
     }
 
-    /** 記一筆圖表資料；輪子沒有在追目標時，目標角度記成 NaN（圖上就不畫） */
+    /** 記一筆圖表資料 */
     private void record(double requestedMps) {
         double[] row = new double[15];
         row[0] = physics.tSec;
@@ -337,7 +325,7 @@ public final class SwerveDesktopSim {
         Arrays.fill(row, 11, 15, Double.NaN);
         if (isRealTurret()) {
             row[11] = hub.getTurretTargetDeg();
-            row[12] = Math.toDegrees(physics.turretAngleRad);
+            row[12] = Math.toDegrees(SwerveMath.angleWrapRad(physics.turretAngleRad));
         } else {
             for (int i = 0; i < turrets.length; i++) {
                 row[11 + 2 * i] = turrets[i].targetDeg;
@@ -347,7 +335,7 @@ public final class SwerveDesktopSim {
         samples[sampleCount++ % kSampleCapacity] = row;
     }
 
-    /** 程式要第 i 顆輪子轉到的角度（照程式自己的座標，零點歪掉時會跟實際差一截）；沒在追就是 NaN */
+    /** 程式要第 i 顆輪子轉到的角度 */
     private double targetDeg(int i) {
         SwerveModule module = module(i);
         if (module == null) return Double.NaN;
@@ -360,7 +348,7 @@ public final class SwerveDesktopSim {
                 : Double.NaN;
     }
 
-    /** 現在在控制第 i 顆輪子的程式；Driver Hub 模式下 OpMode 沒用到底盤時是 null */
+    /** 現在在控制第 i 顆輪子的程式 */
     private SwerveModule module(int i) {
         return hubMode ? hub.modules[i] : swerve.getModule(i);
     }
@@ -374,7 +362,7 @@ public final class SwerveDesktopSim {
     // 4. 網頁指令
     // =====================================================================
 
-    /** 執行一個指令；內容不對就丟例外（網頁會顯示文字） */
+    /** 執行一個指令 */
     private synchronized void command(String name, String text, int pod) {
         double value = text == null || text.isEmpty() ? 0.0 : Double.parseDouble(text);
         if (Double.isNaN(value) || Double.isInfinite(value)) throw new IllegalArgumentException("不是數字：" + text);
@@ -387,7 +375,7 @@ public final class SwerveDesktopSim {
             case "pause": paused = value != 0; crash = ""; break;
             case "step": paused = true; cycle(); break;
             case "playSpeed": playSpeed = clamp(value, 0.05, 8.0); break;
-            // 4-2 手動（跟 TeleOp 的 A、B、LB 一樣）
+            // 4-2 手動
             case "resetView": swerve.resetDriverForward(); drive.reset(); break;
             case "headingHold": drive.toggleHeadingHold(); break;
             case "fieldRelative": fieldRelative = !fieldRelative; drive.reset(); break;
@@ -406,8 +394,9 @@ public final class SwerveDesktopSim {
             // 4-4 干擾：1 = 往車子左邊推、-1 = 往右邊推
             case "push": push(value); break;
             case "block": block(); break;
-            // 4-5 砲台示意：1 = 單砲台、2 = 雙砲台；聯盟 0 = 藍方、1 = 紅方
+            // 4-5 砲台示意：1 = 單砲台、2 = 雙砲台
             case "turrets": turrets = value == 2 ? dualTurret : singleTurret; shownGapInches = Double.NaN; break;
+            case "aimMode": aimMode = AimConstants.AimMode.values()[(int) value]; break;
             case "alliance": alliance = value == 1 ? Alliance.RED : Alliance.BLUE; break;
             // 4-6 故障、滑桿
             case "clearFaults": clearFaults(); break;
@@ -417,7 +406,7 @@ public final class SwerveDesktopSim {
         }
     }
 
-    /** 一支手把一段，用「;」隔開：leftX,leftY,rightX,rightY,LT,RT,按鍵（第幾個 bit 見 setPad） */
+    /** 一支手把一段，用「;」隔開：leftX,leftY,rightX,rightY,LT,RT,按鍵 */
     private synchronized void setInput(String body) {
         String[] texts = body.trim().split(";");
         String[] parts = texts[0].split(",");
@@ -438,7 +427,6 @@ public final class SwerveDesktopSim {
         pad.right_stick_y = (float) clamp(v[3], -1, 1);
         pad.left_trigger = (float) clamp(v[4], 0, 1);
         pad.right_trigger = (float) clamp(v[5], 0, 1);
-        // * 順序跟瀏覽器的手把按鍵一樣（6、7 是 LT、RT，上面已經有了）
         int buttons = (int) v[6];
         pad.a = (buttons & 1) != 0;
         pad.b = (buttons & 1 << 1) != 0;
@@ -504,7 +492,7 @@ public final class SwerveDesktopSim {
         auto = null;
         pathError = "";
         pathXY = new double[0];
-        pathVersion++;             // 網頁看到版本變了，就會重抓路徑、清掉走過的路
+        pathVersion++;
         startPose = kTeleStart;
         if (autoMode) buildRoute(gains);
         place(startPose);
@@ -512,7 +500,7 @@ public final class SwerveDesktopSim {
 
     private void startAuto() {
         setAutoMode(true);
-        AutoGains used = copy(gains);   // * 跑到一半拉滑桿不影響這一次，再按「開始」才用新的值
+        AutoGains used = copy(gains);
         List<PathSegment> segments = buildRoute(used);
         if (segments.isEmpty()) return;
         place(startPose);
@@ -535,7 +523,6 @@ public final class SwerveDesktopSim {
     }
 
     private void place(Pose2d target) {
-        // * 路線會碰到場地邊時（例如 Swerve_PoseAuto 的測試起點 0, 0）先不算牆壁
         physics.fieldMeters = isInsideField(target) ? DistanceUnit.INCH.toMeters(kFieldInches) : 0.0;
         pushUntilSec = blockUntilSec = 0.0;
         stoppedByUser = false;
@@ -581,10 +568,10 @@ public final class SwerveDesktopSim {
     // 5. 可調參數與故障
     // =====================================================================
 
-    /** 網頁上所有滑桿；網頁照這張表畫，要增減只改這裡 */
+    /** 網頁上所有滑桿 */
     private List<Slider> buildSliders() {
         List<Slider> list = new ArrayList<>();
-        // 5-1 速度百分比（跟 TeleOp 十字鍵一樣）
+        // 5-1 速度百分比
         list.add(new Slider("speed", "drivePercent", "平移速度", "%", OIConstants.kSpeedMinPercent, 100, 10,
                 drive::getDriveSpeedPercent, v -> drive.changeDriveSpeedPercent(v - drive.getDriveSpeedPercent()),
                 "kDriveSpeedStartPercent", ""));
@@ -616,7 +603,7 @@ public final class SwerveDesktopSim {
                 () -> gains.maxLateralAccelMps2, v -> gains.maxLateralAccelMps2 = v,
                 "kMaxLateralAccelMps2", "彎道往外滑 → 減"));
 
-        // 5-4 物理假設（不是調參，是「如果實車長這樣會怎樣」）
+        // 5-4 物理假設
         list.add(new Slider("assume", "massKg", "車重", "kg", 6, 19, 0.5, () -> physics.massKg, v -> {
             physics.inertiaKgM2 *= v / physics.massKg;   // 車子變重，轉動也跟著變難
             physics.massKg = v;
@@ -633,29 +620,31 @@ public final class SwerveDesktopSim {
                 () -> physics.servoBreakaway[0], v -> Arrays.fill(physics.servoBreakaway, v),
                 "", "轉向伺服低於這個功率不會動"));
         list.add(new Slider("assume", "servoFullPower", "伺服全速功率", "功率", 0.1, 1, 0.01,
-                () -> physics.servoFullPower, v -> physics.servoFullPower = v,
+                () -> physics.servoFullPower[0], v -> Arrays.fill(physics.servoFullPower, v),
                 "", "到這個功率就轉最快；輪子比實車慢就調小，比實車快就調大"));
         list.add(new Slider("assume", "batteryVolts", "電池電壓", "V", 9, 14, 0.1, () -> physics.batteryOpenVolts,
                 v -> physics.batteryOpenVolts = v, "", "沒有出力時的電壓"));
         list.add(new Slider("assume", "loopMs", "控制迴圈", "ms", 5, 60, 1, () -> loopSec * 1000.0,
                 v -> loopSec = v / 1000.0, "", "越慢反應越遲鈍"));
 
-        // 5-5 砲台示意：藍方的兩個瞄準點、雙砲台的線距、每座砲台的轉軸離車子中心多遠
-        addGoalSliders(list, "goalLeft", "左半場", blueLeftGoal, AimConstants.kBlueLeftGoalInches);
-        addGoalSliders(list, "goalRight", "右半場", blueRightGoal, AimConstants.kBlueRightGoalInches);
-        list.add(new Slider("target", "pairGap", "雙砲台線距", "in", 1, 10, 0.5, () -> pairGapInches, v -> pairGapInches = v,
-                "kPairGapInches", "越大越不會相撞，但越靠近開口邊緣"));
+        // 5-5 砲台示意：瞄準點、雙砲台的線距、每座砲台的轉軸離車子中心多遠
+        list.add(new Slider("target", "aimIn", "瞄準點往裡面", "in", -12, 12, 0.1, () -> aimOffset[0], v -> aimOffset[0] = v,
+                "kAimOffsetInches", "往場地中央；四個籃框一起移"));
+        list.add(new Slider("target", "aimLeft", "瞄準點往左", "in", -12, 12, 0.1, () -> aimOffset[1], v -> aimOffset[1] = v,
+                "kAimOffsetInches", "站在車子那邊、面對籃框的左邊"));
+        list.add(new Slider("target", "pairGap", "雙砲台線距", "in", 0, 10, 0.5, () -> pairGapInches, v -> pairGapInches = v,
+                "kPairGapInches", "越大越不會相撞，但越靠近開口邊緣；0 = 兩座都瞄正中央，要輪流射"));
         addOffsetSliders(list, "turret1", "turret", "", singleTurret[0]);
         addOffsetSliders(list, "turret2", "turretA", "A ", dualTurret[0]);
         addOffsetSliders(list, "turret2", "turretB", "B ", dualTurret[1]);
         return list;
     }
 
-    /** 自動路徑網頁選 Pedro 時的參數；0 ~ 1、一格 1 的會畫成開關 */
+    /** 自動路徑網頁選 Pedro 時的參數 */
     private List<Slider> buildPedroSliders() {
         List<Slider> list = new ArrayList<>();
-        list.add(new Slider("pedro", "pedroMaxSpeed", "最高車速", "in/s", 20, 100, 1, () -> pedro.maxSpeedInPerSec,
-                v -> pedro.maxSpeedInPerSec = v, "kMaxSpeedInPerSec", "車子實際能跑多快：照量到的填，調大不會變快"));
+        list.add(new Slider("pedro", "pedroMaxSpeed", "最高車速", "in/s", 20, toInches(DriveConstants.kMaxAchievableSpeedMps), 1, () -> pedro.maxSpeedInPerSec,
+                v -> pedro.maxSpeedInPerSec = v, "kMaxSpeedInPerSec", "照測試量到的填；100% = 全功率的理論最高速"));
         list.add(new Slider("pedro", "pedroDecel", "自然減速度", "in/s²", 15, 150, 1, () -> pedro.naturalDecelInPerSec2,
                 v -> pedro.naturalDecelInPerSec2 = v, "kNaturalDecelInPerSec2", "放掉油門後慢下來多快：衝過頭 → 減；太早慢下來 → 加"));
         list.add(new Slider("pedro", "pedroTranslationP", "平移 P", "/in", 0.02, 0.6, 0.01, () -> pedro.translationP,
@@ -673,21 +662,6 @@ public final class SwerveDesktopSim {
         list.add(new Slider("pedro", "pedroCosineScale", "偏太多先停下修正", "", 0, 1, 1, () -> pedro.cosineScale ? 1 : 0,
                 v -> pedro.cosineScale = v >= 0.5, "kCosineScale", "偏離超過容許值 2 倍時，先不前進"));
         return list;
-    }
-
-    /** saved = 程式裡的值；NaN = 還沒填，網頁會提醒寫進去 */
-    private static void addGoalSliders(List<Slider> list, String key, String name, double[] goal, double[] saved) {
-        for (int i = 0; i < 2; i++) {
-            int axis = i;
-            Slider slider = new Slider("target", key + "XY".charAt(i), name + " " + "xy".charAt(i), "in", 0, kFieldInches, 0.5,
-                    () -> goal[axis], v -> goal[axis] = v, "", "");
-            slider.savedValue = saved[i];
-            list.add(slider);
-        }
-    }
-
-    private static double[] goalOr(double[] saved, double xInches, double yInches) {
-        return Double.isNaN(saved[0]) || Double.isNaN(saved[1]) ? new double[]{xInches, yInches} : saved.clone();
     }
 
     private static void addOffsetSliders(List<Slider> list, String group, String key, String name, TurretRig turret) {
@@ -755,12 +729,11 @@ public final class SwerveDesktopSim {
     // 6. 測試路線（場地座標：in / deg；PhysicsCheck 也跑同一份）
     // =====================================================================
 
-    // * 前 7 條的名稱與形狀跟 tools/auto_tuner 相同；速度上限不一定相同，比時間之前先看一下
     static final List<Route> kRoutes = Arrays.asList(
-            new Route("line24", "直線 24 in", g -> new PathBuilder(24, 16, 0, g).line(48, 16)),
-            new Route("line60", "直線 60 in", g -> new PathBuilder(24, 16, 0, g).line(84, 16).speed(1.5)),
+            new Route("line24", "直線 61 cm", g -> new PathBuilder(24, 16, 0, g).line(48, 16)),
+            new Route("line60", "直線 152 cm", g -> new PathBuilder(24, 16, 0, g).line(84, 16).speed(1.5)),
             new Route("turn90", "原地轉 90°", g -> new PathBuilder(24, 24, 0, g).turn(90)),
-            new Route("line24x180", "直線 24 in，邊走邊轉 180°", g -> new PathBuilder(24, 16, 0, g).line(48, 16, 180)),
+            new Route("line24x180", "直線 61 cm，邊走邊轉 180°", g -> new PathBuilder(24, 16, 0, g).line(48, 16, 180)),
             new Route("scurve", "S 曲線（貝茲）", g -> new PathBuilder(24, 12, 0, g)
                     .curve(new double[][]{{60, 12}, {24, 36}}, 60, 36).speed(1.2)),
             new Route("zigzag", "折線，不停車", g -> new PathBuilder(24, 16, 0, g)
@@ -779,7 +752,7 @@ public final class SwerveDesktopSim {
                     .line(84, 34).headingAt(new double[][]{{0.25, -56}, {0.75, 34}})),
             new Route("backForth", "前進再直接後退（折返不停穩）", g -> new PathBuilder(24, 16, 0, g)
                     .line(60, 16).passThrough().line(24, 16)),
-            new Route("turnMidway", "直線 48 in，走到 20% ~ 60% 時轉 90°", g -> new PathBuilder(24, 16, 0, g)
+            new Route("turnMidway", "直線 122 cm，走到 20% ~ 60% 時轉 90°", g -> new PathBuilder(24, 16, 0, g)
                     .line(72, 16).headingAt(new double[][]{{0.2, 0}, {0.6, 90}})),
             new Route("lap", "繞一圈回到原點，再原地轉 90°", g -> new PathBuilder(24, 16, 0, g)
                     .line(48, 16).passThrough().line(48, 40).passThrough()
@@ -788,10 +761,7 @@ public final class SwerveDesktopSim {
     /** 「畫路線」文字裡，哪些開頭代表新的一段 */
     private static final List<String> kShapeWords = Arrays.asList("line", "curve", "spline", "arc", "turn");
 
-    /**
-     * 「畫路線」網頁送來的文字 → PathBuilder；一行一個 PathBuilder 方法，後面全是數字
-     * 例如「start 8 64 0」、「curve 48 64 48 88」（控制點、再來終點）、「then 0.5」（動作只留等待秒數）
-     */
+    /** 「畫路線」網頁送來的文字 → PathBuilder */
     static PathBuilder drawnRoute(String text, AutoGains gains) {
         if (text.trim().isEmpty()) throw new IllegalArgumentException("還沒有畫路線，請先按「畫路線」");
         PathBuilder builder = null;
@@ -838,13 +808,19 @@ public final class SwerveDesktopSim {
 
     private void startServer(Path webDir, int port) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
-        // 7-1 網頁與場地圖
+        // 7-1 網頁、場地圖、兩頁共用的車子畫法、開機動畫
         server.createContext("/", ex -> send(ex, 200, "text/html; charset=utf-8",
                 Files.readAllBytes(webDir.resolve("index.html"))));
         server.createContext("/field.png", ex -> send(ex, 200, "image/png",
                 Files.readAllBytes(webDir.resolve("field.png"))));
         server.createContext("/path", ex -> send(ex, 200, "text/html; charset=utf-8",
                 Files.readAllBytes(webDir.resolve("path.html"))));
+        server.createContext("/car.js", ex -> send(ex, 200, "text/javascript; charset=utf-8",
+                Files.readAllBytes(webDir.resolve("car.js"))));
+        server.createContext("/boot.js", ex -> send(ex, 200, "text/javascript; charset=utf-8",
+                Files.readAllBytes(webDir.resolve("boot.js"))));
+        server.createContext("/boot.bin.gz", ex -> send(ex, 200, "application/octet-stream",
+                Files.readAllBytes(webDir.resolve("boot.bin.gz"))));
         // 7-2 開網頁時抓一次：滑桿、路線、尺寸
         handle(server, "/api/info", (query, body) -> infoJson());
         // 7-3 每 33 ms：送手把（格式見 setInput），拿回狀態與 since 之後的圖表資料
@@ -858,6 +834,8 @@ public final class SwerveDesktopSim {
                     (int) clamp(Double.parseDouble(query.getOrDefault("i", "0")), 0, 3));
             return "{\"ok\":true}";
         });
+        // 7-4-0 即時調整：/api/live?k=名稱&v=值
+        handle(server, "/api/live", (query, body) -> live(query.get("k"), query.get("v")));
         // 7-4-1 Swerve_Tuner：啟動中心問要不要改接這台車，還有「替我推」按鈕
         handle(server, "/api/tuner", (query, body) -> "{\"on\":" + hub.isTunerOnline() + "}");
         server.createContext("/push", ex -> {
@@ -867,15 +845,14 @@ public final class SwerveDesktopSim {
         });
         // 7-5 路徑：pathVersion 變了才抓
         handle(server, "/api/path", (query, body) -> pathJson());
-        // 7-6 畫路線：preview 只算給網頁看；animate 在背景跑一次給網頁播；drawn 把車子放到起點，等使用者按「開始」
-        //     網址加 ?engine=pedro 就改用 Pedro；兩種都用網頁上現在的滑桿值
+        // 7-6 畫路線：preview 只算給網頁看
         handle(server, "/api/preview", (query, body) -> isPedro(query) ? pedroPreviewJson(body) : previewJson(body));
         handle(server, "/api/animate", (query, body) -> animateJson(body, isPedro(query)));
         handle(server, "/api/drawn", (query, body) -> {
             useDrawnRoute(body);
             return "{\"ok\":true}";
         });
-        // 7-7 把拉過的滑桿寫進常數檔：/api/constants?group=turn、auto（Constants）、pedro（PedroConstants）或 target（SubsystemConstants）
+        // 7-7 把拉過的滑桿寫進常數檔：/api/constants?group=turn、auto（Constants）、pedro或 target
         // ! 會改檔案，只收這個網頁自己送的 POST（別的網站也能對 localhost 送要求）
         Path teamcode = webDir.resolve("../../../TeamCode/src/main/java/org/firstinspires/ftc/teamcode").normalize();
         server.createContext("/api/constants", ex -> {
@@ -886,8 +863,15 @@ public final class SwerveDesktopSim {
             String text = "{\"ok\":false,\"error\":\"只能從模擬器的網頁使用\"}";
             if (mine) {
                 try {
-                    text = writeConstants(teamcode, parseQuery(ex.getRequestURI().getRawQuery()).getOrDefault("group", ""));
-                } catch (IOException | IllegalArgumentException e) {
+                    Map<String, String> query = parseQuery(ex.getRequestURI().getRawQuery());
+                    String group = query.getOrDefault("group", "");
+                    if (group.equals("live")) {
+                        List<ConstantsWriter.Edit> edits = ConstantsWriter.parse(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                        text = ConstantsWriter.reply(teamcode, edits, query.containsKey("check"));
+                    } else {
+                        text = writeConstants(teamcode, group);
+                    }
+                } catch (IOException | IllegalArgumentException | JSONException e) {
                     status = 400;
                     text = new Json().put("ok", false).put("error", "沒有寫入：" + e.getMessage()).toString();
                 }
@@ -915,8 +899,7 @@ public final class SwerveDesktopSim {
             }
         } else if (!changed.isEmpty() && group.equals("target")) {
             // ! 只寫改過的：模擬器開著的時候，可能已經把現場量的另一個點抄進檔案了
-            String[][] all = {{"goalLeft", "kBlueLeftGoalInches", point(blueLeftGoal)},
-                    {"goalRight", "kBlueRightGoalInches", point(blueRightGoal)}, {"pairGap", "kPairGapInches", number(pairGapInches)}};
+            String[][] all = {{"aim", "kAimOffsetInches", "{" + number(aimOffset[0]) + ", " + number(aimOffset[1]) + "}"}, {"pairGap", "kPairGapInches", number(pairGapInches)}};
             for (String[] one : all) {
                 if (changed.stream().noneMatch(s -> s.key.startsWith(one[0]))) continue;
                 edits.add(new ConstantsWriter.Edit("subsystem/SubsystemConstants.java", "AimConstants", one[1], one[2]));
@@ -928,13 +911,9 @@ public final class SwerveDesktopSim {
                         slider.isSwitch() ? String.valueOf(value != 0) : number(value)));
             }
         }
-        ConstantsWriter.write(teamcode, edits);
-        for (Slider slider : changed) slider.savedValue = slider.getter.getAsDouble();   // 之後的「原本」就是剛寫進去的值
-        return new Json().put("ok", true).put("count", edits.size()).toString();
-    }
-
-    private static String point(double[] xy) {
-        return "{" + number(xy[0]) + ", " + number(xy[1]) + "}";
+        List<String> changes = ConstantsWriter.write(teamcode, edits);
+        for (Slider slider : changed) slider.savedValue = slider.getter.getAsDouble();
+        return new Json().put("ok", true).put("changes", changes).toString();
     }
 
     /** 最多 4 位小數，不留尾端的 0 */
@@ -986,18 +965,19 @@ public final class SwerveDesktopSim {
     private synchronized String infoJson() {
         List<Json> sliderList = new ArrayList<>(), routeList = new ArrayList<>(), tune = new ArrayList<>();
         for (Slider slider : sliders) sliderList.add(slider.toJson());
-        // 自動路徑網頁的參數：自寫的 5 個跟模擬器共用同一份，所以要連現在的值一起給
         for (Slider slider : sliders) if (slider.group.equals("auto")) tune.add(slider.toJson().put("value", slider.getter.getAsDouble()));
         for (Slider slider : pedroSliders) tune.add(slider.toJson().put("value", slider.getter.getAsDouble()));
         for (Route r : routes) routeList.add(new Json().put("id", r.id).put("label", r.label));
         List<Json> opModes = new ArrayList<>();
         for (DriverHub.Entry e : hub.entries) opModes.add(new Json().put("name", e.name).put("group", e.group).put("auto", e.autonomous));
         return new Json().put("sliders", sliderList).put("routes", routeList).put("opModes", opModes).put("tune", tune)
+                .put("hubUrl", System.getProperty("sim.hubUrl", ""))   // 啟動中心
                 .put("fieldIn", kFieldInches)
                 .put("wheelBaseIn", toInches(DriveConstants.kWheelBaseMeters))
                 .put("trackIn", toInches(DriveConstants.kTrackWidthMeters))
                 .put("robotIn", toInches(2 * RobotPhysics.kRobotHalfMeters))
-                .put("turretEndDeg", TurretRig.kEndDeg).put("turretReadyDeg", TurretConstants.kReadyToleranceDeg)
+                .put("turretEndDeg", TurretConstants.kType == TurretConstants.Type.CR ? TurretRig.kEndDeg : Double.NaN)   // null = 沒有轉不到的地方
+                .put("turretReadyDeg", TurretConstants.kReadyToleranceDeg)
                 .put("aimLineHalfIn", AimConstants.kLineHalfInches).put("ballIn", AimConstants.kBallInches)
                 .put("maxMps", DriveConstants.kPhysicalMaxSpeedMetersPerSecond)
                 .put("achievableMps", DriveConstants.kMaxAchievableSpeedMps)
@@ -1016,7 +996,7 @@ public final class SwerveDesktopSim {
         return pathVersion + hub.pathVersion;
     }
 
-    /** 用車上同一份 PathBuilder 算出來的路線；寫錯時丟例外，網頁會顯示原因 */
+    /** 用車上同一份 PathBuilder 算出來的路線 */
     private synchronized String previewJson(String text) {
         PathBuilder builder = drawnRoute(text, gains);
         Json reply = new Json().put("shapes", shapePoints(text, gains)).put("heads", endHeadingsDeg(text, gains));
@@ -1025,7 +1005,7 @@ public final class SwerveDesktopSim {
         List<PathSegment> segments;
         try {
             segments = builder.build();
-        } catch (RuntimeException e) {   // 例如車頭要突然跳：形狀沒錯，照樣送回去讓人拖著改
+        } catch (RuntimeException e) {
             return reply.put("ok", false).put("error", String.valueOf(e.getMessage())).toString();
         }
         for (PathSegment segment : segments) {
@@ -1040,7 +1020,7 @@ public final class SwerveDesktopSim {
         return "pedro".equals(query.get("engine"));
     }
 
-    /** 同一條路線換成 Pedro：形狀、車頭都是 Pedro 自己算的；steps = 每個 addStep() 的 Java 寫法。時間要跑過才知道 */
+    /** 同一條路線換成 Pedro：形狀、車頭都是 Pedro 自己算的 */
     private synchronized String pedroPreviewJson(String text) {
         checkHubIdle();
         Json reply = new Json();
@@ -1053,7 +1033,7 @@ public final class SwerveDesktopSim {
             }
             return reply.put("ok", true).put("shapes", route.shapes).put("heads", route.headsDeg)
                     .put("segments", list).put("steps", steps).toString();
-        } catch (RuntimeException e) {   // 圓弧、原地轉：用自寫的形狀畫虛線，讓人看得到、改得掉
+        } catch (RuntimeException e) {
             return reply.put("ok", false).put("error", String.valueOf(e.getMessage()))
                     .put("shapes", shapePoints(text, gains)).put("heads", endHeadingsDeg(text, gains)).toString();
         }
@@ -1072,14 +1052,14 @@ public final class SwerveDesktopSim {
         double lateralCm = 0, errorCm = 0, errorDeg = 0;   // 都取最差的那一段
         if (isPedro) {
             PedroRoute.Run run = PedroRoute.withParams(pedro, algorithm ->
-                    new PedroRoute(text).drive(algorithm, kLoopSec, kAnimateLoops, kAnimateMaxSec));
+                    new PedroRoute(text).drive(algorithm, alliance, kLoopSec, kAnimateLoops, kAnimateMaxSec));
             points = run.points;
             done = run.finished && run.timeouts == 0;
             lateralCm = run.lateralCm;
             errorCm = run.errorCm;
             errorDeg = run.errorDeg;
         } else {
-            AutoRun run = driveDrawn(text, points, gains);
+            AutoRun run = driveDrawn(text, points, gains, alliance);
             done = run.state == AutoRun.State.DONE;
             for (SegmentResult result : run.results) {
                 if (result.command.getFollower().getResult() == PathFollower.Result.SEGMENT_TIMEOUT) done = false;
@@ -1093,32 +1073,49 @@ public final class SwerveDesktopSim {
                 .put("stepSec", kAnimateLoops * kLoopSec).put("points", points).toString();
     }
 
-    /** 另外拿一台車把畫的路線跑完，不會動到畫面上那台；points = 每 kAnimateLoops 圈一點：x、y (in)、車頭 (deg，連續值)、車速 (m/s) */
-    static AutoRun driveDrawn(String text, List<double[]> points, AutoGains gains) {
+    /** 另外拿一台車把畫的路線跑完，不會動到畫面上那台 */
+    static AutoRun driveDrawn(String text, List<double[]> points, AutoGains gains, Alliance alliance) {
         PathBuilder builder = drawnRoute(text, gains);
         List<PathSegment> segments = builder.build();
         LongSupplier clock = SwerveModule.nanoClock;
         try {
-            RobotPhysics physics = new RobotPhysics();   // 沒有牆：會超出場地時，網頁已經用紅色標出來
+            RobotPhysics physics = new RobotPhysics();
             SimHardware hardware = new SimHardware(physics, 1);
             SwerveSubsystem swerve = new SwerveSubsystem(hardware);
             swerve.setVoltageCompensation(DriveConstants.kAutoVoltageCompensation);
             placeRobot(physics, hardware, swerve, builder.getStartPose());
             AutoRun run = new AutoRun(swerve, physics, segments, gains);
+            TurretRig turret = new TurretRig(new AimTarget(swerve, alliance));
+            turret.step(kLoopSec);                       // 先算一次，第一點才有瞄準結果
             for (int loop = 0; ; loop++) {
                 boolean last = !run.isRunning() || run.elapsedSec > kAnimateMaxSec;
                 if (last || loop % kAnimateLoops == 0) {
-                    points.add(new double[]{toInches(physics.x), toInches(physics.y),
-                            Math.toDegrees(physics.headingRad), Math.hypot(physics.vx, physics.vy)});
+                    points.add(filmRow(physics, turret));
                 }
                 if (last) return run;
                 swerve.periodic();
                 run.step(kLoopSec);
+                turret.step(kLoopSec);
                 hardware.advance(kLoopSec);
             }
         } finally {
             SwerveModule.nanoClock = clock;
         }
+    }
+
+    /** 動畫的一點：x、y (in)、車頭 (deg)、車速 (m/s)，四顆輪子各「方向 (deg)、輪速 (m/s)」（FL、FR、BL、BR），砲台：轉軸 x、y (in)、角度 (deg)、還差幾度、離瞄準點 (cm)、球會被車速帶走多遠 x、y (in) */
+    static double[] filmRow(RobotPhysics physics, TurretRig turret) {
+        double[] row = new double[19];
+        row[0] = toInches(physics.x);
+        row[1] = toInches(physics.y);
+        row[2] = Math.toDegrees(physics.headingRad);
+        row[3] = Math.hypot(physics.vx, physics.vy);
+        for (int i = 0; i < 4; i++) {
+            row[4 + 2 * i] = Math.toDegrees(physics.wheelAngleRad[i]);
+            row[5 + 2 * i] = physics.wheelMps[i];
+        }
+        System.arraycopy(turret.filmValues(), 0, row, 12, 7);
+        return row;
     }
 
     /** 每 5 cm 一點：x、y (in)、車頭 (deg)、速度上限 (m/s) */
@@ -1133,27 +1130,23 @@ public final class SwerveDesktopSim {
         return points;
     }
 
-    /**
-     * 畫的每一段走完時車頭朝哪 (deg，-180 ~ 180)；寫錯時只有錯的那一段之前的
-     * * 做法：只留到那一段，用同一份 PathBuilder 再算一次，最後停下來的角度就是答案
-     */
+    /** 畫的每一段走完時車頭朝哪 (deg，-180 ~ 180) */
     static List<Double> endHeadingsDeg(String text, AutoGains gains) {
         List<Double> headings = new ArrayList<>();
         String[] lines = text.trim().split("\\R");
         for (int end = 2; end <= lines.length; end++) {
-            // 下一行是新的形狀，或已經沒有下一行 → 這一段到此為止
             if (end < lines.length && !kShapeWords.contains(lines[end].trim().split(" ")[0])) continue;
             try {
                 List<PathSegment> segments = drawnRoute(String.join("\n", Arrays.copyOf(lines, end)), gains).build();
                 headings.add(Math.toDegrees(segments.get(segments.size() - 1).targetPose.getHeading()));
             } catch (RuntimeException e) {
-                break;   // 錯誤原因由 previewJson() 回報
+                break;
             }
         }
         return headings;
     }
 
-    /** 畫的每一段各自的點（不停車的段在 segments 裡會合成一條，網頁分不出滑鼠按到哪一段）；原地轉 = 空的 */
+    /** 畫的每一段各自的點 */
     static List<List<double[]>> shapePoints(String text, AutoGains gains) {
         List<List<double[]>> shapes = new ArrayList<>();
         String from = "";   // 這一段的起點「x y」
@@ -1196,7 +1189,7 @@ public final class SwerveDesktopSim {
                 .put("pinpoint", hardware.getPinpointStatus())
                 .put("driveScale", base == null ? Double.NaN : base.getLastDriveScale());
 
-        // 8-2 四顆輪子（順序是程式的 FL、FR、BL、BR；pos = 實際接到哪一顆）
+        // 8-2 四顆輪子
         List<Json> wheels = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
             int wheel = hardware.wiredTo[i];
@@ -1217,28 +1210,67 @@ public final class SwerveDesktopSim {
                 .put("robot", robot).put("wheels", wheels).put("tele", teleJson()).put("auto", autoJson())
                 .put("hub", hubJson()).put("turret", turretJson())
                 .put("values", values).put("faults", faultValues).put("pathVersion", shownPathVersion())
+                .put("live", liveJson())
                 .put("samples", samplesSince(sinceSec)).toString();
     }
 
-    /** real = 顯示的是 OpMode 自己的砲台；distCm = 轉軸到目標 */
+    /** 正在跑的 OpMode 開放即時調整的數字 */
+    private JSONObject liveJson() {
+        try {
+            return hubMode && hub.isActive() ? LiveTune.snapshot() : null;
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** 即時調整：有哪些 */
+    private synchronized String live(String key, String value) {
+        if ("pose".equals(key)) {
+            String[] parts = value.split(",");
+            if (parts.length != 3) throw new IllegalArgumentException("位置要 3 個數字");
+            double edge = toInches(RobotPhysics.kRobotHalfMeters);   // 不能擺進牆裡
+            hub.placeCar(clamp(Double.parseDouble(parts[0]), edge, kFieldInches - edge),
+                    clamp(Double.parseDouble(parts[1]), edge, kFieldInches - edge), Double.parseDouble(parts[2]));
+        } else if (key != null) {
+            LiveTune.set(key, value);
+        }
+        try {
+            return LiveTune.describe().toString();
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** real = 顯示的是 OpMode 自己的砲台 */
     private Json turretJson() {
         List<Json> list = new ArrayList<>();
         if (isRealTurret()) {
             list.add(new Json().put("x", TurretConstants.kOffsetXInches).put("y", TurretConstants.kOffsetYInches)
-                    .put("deg", Math.toDegrees(physics.turretAngleRad)).put("targetDeg", hub.getTurretTargetDeg())
+                    .put("deg", Math.toDegrees(SwerveMath.angleWrapRad(physics.turretAngleRad))).put("targetDeg", hub.getTurretTargetDeg())
                     .put("distCm", Double.NaN));
         } else {
             for (TurretRig turret : turrets) {
                 list.add(new Json().put("x", turret.xInches).put("y", turret.yInches)
                         .put("deg", turret.getAngleDeg()).put("targetDeg", turret.targetDeg)
                         .put("aim", new double[]{turret.aimXInches, turret.aimYInches})
-                        .put("distCm", 100 * turret.distanceMeters));
+                        .put("distCm", DistanceUnit.INCH.toCm(turret.distanceInches)));
             }
         }
         return new Json().put("real", isRealTurret()).put("list", list)
-                .put("red", alliance == Alliance.RED).put("half", half).put("gapIn", shownGapInches)
-                .put("goalLeft", AimTarget.goalInHalf(alliance, -1, blueLeftGoal, blueRightGoal))
-                .put("goalRight", AimTarget.goalInHalf(alliance, 1, blueLeftGoal, blueRightGoal));
+                .put("red", alliance == Alliance.RED).put("half", half).put("gapIn", shownGapInches).put("mode", aimMode.ordinal()).put("chord", chordNow())
+                .put("goalLeft", AimTarget.goalInHalf(alliance, -1, aimOffset)).put("goalRight", AimTarget.goalInHalf(alliance, 1, aimOffset))
+                .put("openings", Arrays.asList(AimTarget.openingInHalf(alliance, -1), AimTarget.openingInHalf(alliance, 1)));
+    }
+
+    /** 選「最長線」時，現在那條線的兩端 {近端 x, y, 遠端 x, y} */
+    private double[] chordNow() {
+        if (aimMode != AimConstants.AimMode.CHORD) return new double[0];
+        double[] line = AimTarget.chordPoint(AimTarget.goalInHalf(alliance, shotHalf(), aimOffset), new double[]{toInches(physics.x), toInches(physics.y)});
+        return Arrays.copyOfRange(line, 2, 6);
+    }
+
+    private int shotHalf() {
+        return half == 0 ? -1 : half;
     }
 
     private Json teleJson() {
@@ -1366,7 +1398,7 @@ public final class SwerveDesktopSim {
 
     // 9-2 一段的成績：全部用「車子真正的位置」算，不是程式自己認為的位置
     static final class SegmentResult {
-        private static final double kAccelFilterSec = 0.03;   // 單位 s：加速度的平滑時間
+        private static final double kAccelFilterSec = 0.03;   // 加速度的平滑時間
         final SegmentCommand command;
         double overshootCm, lateralCm, errorCm, errorDeg, trackDeg, maxMps, maxAccelMps2, maxDecelMps2;
         private double lastMps = -1.0, accelMps2 = 0.0;
@@ -1376,7 +1408,7 @@ public final class SwerveDesktopSim {
         }
 
         void update(RobotPhysics physics, double dtSec) {
-            // 9-2-1 離終點多遠；過頭 = 沿行進方向超過終點多少
+            // 9-2-1 離終點多遠
             PathSegment segment = command.segment;
             double dx = physics.x - segment.targetPose.getX(), dy = physics.y - segment.targetPose.getY();
             double endRad = segment.path.getEndTangentRad();
@@ -1386,7 +1418,6 @@ public final class SwerveDesktopSim {
             errorCm = 100 * Math.hypot(dx, dy);
             errorDeg = Math.toDegrees(SwerveMath.angleWrapRad(physics.headingRad - segment.targetPose.getHeading()));
             lateralCm = Math.max(lateralCm, 100 * Math.abs(command.getFollower().getLateralErrorMeters()));
-            // 途中車頭離「走到這裡該朝的方向」最多差多少；原地轉一開始本來就差很多，不算
             if (!segment.isTurn()) {
                 trackDeg = Math.max(trackDeg, Math.abs(Math.toDegrees(command.getFollower().getHeadingTrackErrorRad())));
             }
@@ -1422,11 +1453,11 @@ public final class SwerveDesktopSim {
         }
     }
 
-    // 9-4 網頁上的一根滑桿；constantName = 要抄回 Constants 的名稱
+    // 9-4 網頁上的一根滑桿
     private static final class Slider {
         final String group, key, label, unit, constantName, hint;
         final double min, max, step;
-        double savedValue;                                 // 程式裡的值：一開始是 Constants，寫進程式後換成新的
+        double savedValue;
         final DoubleSupplier getter;
         final DoubleConsumer setter;
 

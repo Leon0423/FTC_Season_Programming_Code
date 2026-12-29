@@ -4,18 +4,18 @@ package org.firstinspires.ftc.teamcode.arch.op;
  * 一個機構（手臂、滾輪、夾爪…）：繼承它，再掛到 OpMode 上，就會跟底盤一起每圈執行
  *
  * <pre>
- *   public class Intake extends OpBehavior {
+ *   public class Arm extends OpBehavior {
  *       private DcMotor motor;
  *       public void Init()  {
- *           motor = m_object.hardwareMap.tryGet(DcMotor.class, "intake");   // 找不到會是 null，不會當掉
- *           if (motor == null) m_object.reportHardwareWarning("Intake", "找不到 intake 馬達");
+ *           motor = m_object.hardwareMap.tryGet(DcMotor.class, "arm");   // 找不到會是 null，不會當掉
+ *           if (motor == null) m_object.reportHardwareWarning("Arm", "找不到 arm 馬達");
  *       }
  *       public void Start() { }
  *       public void Loop()  { if (motor != null) motor.setPower(m_object.gamepad2.right_trigger); }
  *       public void Stop()  { if (motor != null) motor.setPower(0); }
  *   }
  *   // 在 Swerve_TeleOp 或自動的 Init() 裡加一行：
- *   RegisterBehavior(new Intake());
+ *   RegisterBehavior(new Arm());
  * </pre>
  *
  * 已經寫好的機構在 subsystem/（進球、飛輪、砲台、瞄準、Limelight），用法見 SubsystemConstants
@@ -32,7 +32,7 @@ package org.firstinspires.ftc.teamcode.arch.op;
  *   6. ! Stop() 裡要檢查 null：INIT 找不到硬體而中斷時，Stop() 仍可能被呼叫
  *   7. ! 硬體名稱不能跟底盤的重複（lf、rf、lb、rb、*Turn、*TurnEncoder、pinpoint）
  *   8. 只有「手動和自動全部都要用」才用全域機構，而且要寫在機構類別裡，不要寫在 OpMode 的 Init()：
- *        static { OpObject.RegisterGlobalBehavior(new Intake()); }
+ *        static { OpObject.RegisterGlobalBehavior(new Arm()); }
  *        ! 全域機構的 Init() 一當掉，手動和兩種自動都不能用，所以找硬體一定要用 tryGet
  */
 public abstract class OpBehavior {

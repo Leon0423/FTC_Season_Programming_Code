@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** 電腦模擬用的假 Android 類別：列出這次編譯出來的所有類別（真正的 OpObject 用它找全域機構，DriverHub 用它找 OpMode） */
+/** 電腦模擬用的假 Android 類別：列出這次編譯出來的所有類別 */
 public final class DexFile {
     private final List<String> names;
 

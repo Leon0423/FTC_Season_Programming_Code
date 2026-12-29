@@ -47,7 +47,6 @@ public final class OpModeDriver {
         return opMode.opModeThreadFinished;
     }
 
-    /** OpMode 丟出來的錯誤；沒有就是 null */
     public Throwable getError() {
         return opMode.exception != null ? opMode.exception : opMode.noClassDefFoundError;
     }

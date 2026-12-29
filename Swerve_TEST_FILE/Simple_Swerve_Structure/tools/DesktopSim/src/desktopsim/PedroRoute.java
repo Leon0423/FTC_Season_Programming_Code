@@ -21,6 +21,8 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
 import org.firstinspires.ftc.teamcode.Swerve.pedro.PedroConstants;
+import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -30,17 +32,7 @@ import java.util.function.LongSupplier;
 
 /**
  * 「自動路徑」網頁選 Pedro 時用的：畫的路線 → 真的 Pedro 路徑、Java 寫法，並用車上同一份 PedroConstants 跑一次
- *
- * * 單位跟 Pedro 一樣是 in / rad；網頁送來的角度是 deg，只在 readPieces() 換算
  * ! Pedro 的設定是整個程式共用的 static，所以只能透過 withParams() 暫時換掉，用完一定還原
- *
- * 檔案分區：
- *   1. Params：網頁可以調的 9 個值
- *   2. 欄位與建構子
- *   3. 文字 → 路徑
- *   4. 跑一次（流程跟 Swerve_Autonomous 一樣）
- *   5. 工具方法
- *   6. 內部類別：Step、Piece、Shape、Run、SimLocalizer
  */
 final class PedroRoute {
 
@@ -88,7 +80,7 @@ final class PedroRoute {
     // 2. 欄位與建構子
     // =====================================================================
 
-    private static final double kMinSpanIn = 1.0;   // 一段的起點和終點至少要離這麼遠
+    private static final double kMinSpanIn = 1.0;
 
     final Pose start;
     final List<Step> steps = new ArrayList<>();
@@ -100,7 +92,7 @@ final class PedroRoute {
         List<Piece> pieces = readPieces(text);
         start = pieces.remove(0).end;
 
-        // 2-1 一段一段做；不停車的跟下一段合成同一條 Path
+        // 2-1 一段一段做
         Vector2D from = start.toVector2D();
         double headingDeg = Math.toDegrees(start.heading());
         List<Path> joined = new ArrayList<>();
@@ -141,7 +133,7 @@ final class PedroRoute {
     // 3. 文字 → 路徑
     // =====================================================================
 
-    /** 格式見 SwerveDesktopSim.drawnRoute()；第一個是起點 */
+    /** 格式見 SwerveDesktopSim.drawnRoute() */
     private static List<Piece> readPieces(String text) {
         List<Piece> pieces = new ArrayList<>();
         for (String line : text.trim().split("\\R")) {
@@ -162,7 +154,7 @@ final class PedroRoute {
                     piece.headValues = v;
                     break;
                 case "speed": piece.speedMps = v[0]; break;
-                case "passThrough": piece.passThrough = true; break;   // Pedro 沒有「經過速度」，數字略過
+                case "passThrough": piece.passThrough = true; break;
                 case "then": piece.hasAction = true; piece.pauseSec = v[0]; break;
                 default: throw new IllegalArgumentException("看不懂：" + line);
             }
@@ -170,7 +162,7 @@ final class PedroRoute {
         return pieces;
     }
 
-    /** 一段 → Path 與它的 Java 寫法；兩個寫在一起，改的時候才不會只改到一邊 */
+    /** 一段 → Path 與它的 Java 寫法 */
     private static Shape shape(Piece piece, Vector2D from, double fromDeg, String name) {
         // 3-1 形狀
         List<Pose> poses = new ArrayList<>();
@@ -193,13 +185,12 @@ final class PedroRoute {
                 code += ".linear(" + radCode(fromDeg) + ", " + radCode(v[0]) + ")";
                 break;
             case "headingAt": {
-                // * 規則跟自寫的 headingAt() 一樣：從上一段的角度開始，最後一個位置之後維持不變
                 PiecewiseInterpolator pieces = Interpolator.piecewise();
                 String kInterpolator = "com.pedropathing.paths.interpolator.Interpolator";
                 code += ".heading(" + kInterpolator + ".piecewise()";
                 double at = 0.0, deg = fromDeg;
                 for (int i = 0; i < v.length; i += 2) {
-                    if (v[i] == 0.0 && i == 0) {   // 0 成就指定角度 = 一開始就要是這個角度
+                    if (v[i] == 0.0 && i == 0) {
                         deg = v[1];
                         continue;
                     }
@@ -243,10 +234,7 @@ final class PedroRoute {
         return new Shape(path, code);
     }
 
-    /**
-     * 想要的車速 (m/s) → Pedro 的 maxPathSpeed；1 = 沒有限速（有填車速時最多 0.99，限速才不會不見）
-     * * 不是直接相除：Pedro 前進功率的 kV 故意設得比實際需要的大，填 0.4 大約就有最高速的 6 成
-     */
+    /** 想要的車速 (m/s) → Pedro 的 maxPathSpeed */
     private static double speedRatio(double mps) {
         if (Double.isInfinite(mps)) return 1.0;
         double power10 = PedroConstants.foresightConfig.coast.get().calculate(10, 10);
@@ -271,15 +259,15 @@ final class PedroRoute {
     }
 
     // =====================================================================
-    // 4. 跑一次（流程跟 Swerve_Autonomous 一樣）
+    // 4. 跑一次
     // =====================================================================
 
-    /** 另外拿一台車跑完，不會動到畫面上那台；車子的位置、誤差都是物理裡真正的位置 */
-    Run drive(Algorithm algorithm, double loopSec, int loopsPerPoint, double maxSec) {
+    /** 另外拿一台車跑完，不會動到畫面上那台 */
+    Run drive(Algorithm algorithm, Alliance alliance, double loopSec, int loopsPerPoint, double maxSec) {
         LongSupplier clock = SwerveModule.nanoClock;
         try {
             // 4-1 放在起點：假 Pinpoint 一開始回報的就是真正的位置，跟起點一致
-            RobotPhysics physics = new RobotPhysics();   // 沒有牆：會超出場地時，網頁已經用紅色標出來
+            RobotPhysics physics = new RobotPhysics();
             physics.place(DistanceUnit.INCH.toMeters(start.x()), DistanceUnit.INCH.toMeters(start.y()), start.heading());
             SimHardware hardware = new SimHardware(physics, 1);
             hardware.resync();
@@ -289,8 +277,10 @@ final class PedroRoute {
                 hardware.advance(loopSec);
             }
             follower.setPose(start);
+            TurretRig turret = new TurretRig(new AimTarget(follower, alliance));
+            turret.step(loopSec);                        // 先算一次，第一點才有瞄準結果
 
-            // 4-2 走路徑 → 停留 → 下一段；逾時就停車、跳下一段
+            // 4-2 走路徑 → 停留 → 下一段
             Run run = new Run();
             int index = 0;
             double stateSec = 0.0, sec = 0.0, holdSec = 0.0, t = 0.0;
@@ -300,7 +290,7 @@ final class PedroRoute {
                 Vector2D at = Vector2D.cartesian(DistanceUnit.METER.toInches(physics.x), DistanceUnit.METER.toInches(physics.y));
                 boolean last = index >= steps.size() || sec > maxSec;
                 if (last || loop % loopsPerPoint == 0) {
-                    run.points.add(new double[]{at.x(), at.y(), Math.toDegrees(physics.headingRad), Math.hypot(physics.vx, physics.vy)});
+                    run.points.add(SwerveDesktopSim.filmRow(physics, turret));
                 }
                 if (last) {
                     run.finished = index >= steps.size();
@@ -309,14 +299,13 @@ final class PedroRoute {
                 follower.update(loopSec);
                 Step step = steps.get(index);
                 if (!pausing) {
-                    // 離路線多遠；最後 0.1% 是在終點附近修正，不算
                     t = step.path.curve.closestParameter(at, t);
                     if (t < 0.999) run.lateralCm = Math.max(run.lateralCm, toCm(at.distance(step.path.curve.get(t))));
                     // ! 「在終點附近太久就算到點」Pedro 是用真實時間算的，這裡一眨眼就跑完好幾秒，所以改用模擬時間自己算
                     holdSec = follower.holding() ? holdSec + loopSec : 0.0;
                     boolean arrived = !follower.isBusy()
                             || holdSec * 1000 > PedroConstants.foresightConfig.timeoutConstraint.get();
-                    if (arrived || stateSec > 2.0 + step.path.curve.length() / 10.0) {   // 逾時的算法跟 Swerve_Autonomous 的 Step 一樣
+                    if (arrived || stateSec > 2.0 + step.path.curve.length() / 10.0) {
                         if (!arrived) {
                             run.timeouts++;
                             follower.stop();
@@ -336,6 +325,7 @@ final class PedroRoute {
                     pausing = false;
                     stateSec = holdSec = t = 0.0;
                 }
+                turret.step(loopSec);
                 hardware.advance(loopSec);
                 sec += loopSec;
                 stateSec += loopSec;
@@ -349,7 +339,7 @@ final class PedroRoute {
     // 5. 工具方法
     // =====================================================================
 
-    /** 維持上一段的角度時會有很長的小數，留 1 位就好；路徑與程式碼用同一個值 */
+    /** 維持上一段的角度時會有很長的小數，留 1 位就好 */
     private static double tidyDeg(double deg) {
         return Math.round(deg * 10) / 10.0;
     }
@@ -378,7 +368,7 @@ final class PedroRoute {
     // 6. 內部類別
     // =====================================================================
 
-    /** Swerve_Autonomous 的一個 addStep()；lastPiece = 畫的第幾段（從 0 開始），動作寫在那一段 */
+    /** Swerve_Autonomous 的一個 addStep() */
     static final class Step {
         final Path path;
         final String code;
@@ -395,7 +385,7 @@ final class PedroRoute {
         }
     }
 
-    /** 畫的一段；mids = 中間點 x、y 交替 */
+    /** 畫的一段 */
     private static final class Piece {
         final String shape;
         final double[] mids;
@@ -422,10 +412,7 @@ final class PedroRoute {
         }
     }
 
-    /**
-     * 讀假 Pinpoint 的定位器，換算跟 Pedro 的 PinpointLocalizer 一樣
-     * * 不用 PedroConstants.createLocalizer()：它建立時會真的停 0.5 s 等 IMU 校正，每拉一次滑桿模擬器就會卡一下
-     */
+    /** 讀假 Pinpoint 的定位器，換算跟 Pedro 的 PinpointLocalizer 一樣 */
     private static final class SimLocalizer implements Localizer {
         private final GoBildaPinpointDriver pinpoint;
         private MotionState state;
@@ -462,9 +449,9 @@ final class PedroRoute {
         }
     }
 
-    /** 跑一次的結果；誤差都取最差的那一段 */
+    /** 跑一次的結果 */
     static final class Run {
-        final List<double[]> points = new ArrayList<>();   // x、y (in)、車頭 (deg)、車速 (m/s)
+        final List<double[]> points = new ArrayList<>();
         double lateralCm, errorCm, errorDeg;
         int timeouts;
         boolean finished;

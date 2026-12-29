@@ -24,6 +24,7 @@ import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathSegment;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
 import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
 import org.firstinspires.ftc.teamcode.Swerve.core.tuning.SwerveTuner;
+import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
@@ -42,21 +43,7 @@ import java.util.concurrent.TimeUnit;
 
 import dalvik.system.DexFile;
 
-/**
- * 取代 Driver Hub：列出 TeamCode 裡所有 OpMode，選一個按 INIT / START / STOP，在模擬的車子上跑
- *
- * * 跑的就是裝到車上的那一份 OpMode，INIT / START / STOP 的流程也是 SDK 自己的（OpModeDriver）
- * * OpMode 每圈結束都會呼叫 telemetry.update()，在那裡等模擬走一步，控制程式與物理才會同步
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 列出 OpMode
- *   3. INIT / START / STOP
- *   4. 每圈
- *   5. 程式的座標 ↔ 畫面上的場地
- *   6. 從 OpMode 裡找出輪子與路線（畫圖用）
- *   7. 內部類別：Entry、Tuner、HubTelemetry
- */
+/** 取代 Driver Hub：列出 TeamCode 裡所有 OpMode，選一個按 INIT / START / STOP，在模擬的車子上跑 */
 final class DriverHub implements OpModeServices {
 
     // =====================================================================
@@ -66,41 +53,39 @@ final class DriverHub implements OpModeServices {
     enum Phase { IDLE, INIT, RUNNING, STOPPING }
 
     // 1-1 常數
-    private static final double kAutoSec = 30.0;           // 單位 s：自動時間到就停，跟 Driver Hub 的計時器一樣
-    private static final double kStuckSec = 2.0;           // 單位 s：按 STOP 之後這麼久還沒停 = 程式卡住
-    private static final long kLoopWaitMs = 20;            // 單位 ms：等 OpMode 跑完一圈最多多久，超過就先讓時間往前走
-    private static final double kSamePlaceMeters = 0.15;   // 單位 m：程式以為的位置離車子這麼近 = 本來就接得上
+    private static final double kAutoSec = 30.0;           // 自動時間到就停
+    private static final double kStuckSec = 2.0;
+    private static final long kLoopWaitMs = 20;
+    private static final double kSamePlaceMeters = 0.15;
     private static final double kSamePlaceRad = Math.toRadians(10.0);
-    // * Swerve_Tuner 的網頁服務：8099 是啟動中心的，練習模式用 8097，這裡再換一個才不會搶
     static final int kTunerPort = Integer.getInteger("sim.hubTunerPort", 8095);
-    // * 調參最多往前開 3 m、往左 1.5 m：放在角落，畫面上才看得到全程
     private static final Pose2d kTunerPlace = SwerveDesktopSim.pose(18, 30, 0);
-    private static final double kTurretEndRad = Math.toRadians(175.0);   // 單位 rad：砲台兩端的擋塊，跟練習模式一樣
+    private static final double kTurretEndRad = Math.toRadians(175.0);   // 砲台兩端的擋塊
 
     // 1-2 硬體
     private final RobotPhysics physics;
     private final SimHardware hardware;
-    private final Pose2d defaultPlace;                     // 程式的起點在場地外時，車子放這裡
+    private final Pose2d defaultPlace;
     final HandPush hand;                                   // 調參網頁的「替我推」
     final List<Entry> entries = findOpModes();
 
-    // 1-3 正在跑的 OpMode；停了之後畫面文字與錯誤還留著，下次 INIT 才清掉
+    // 1-3 正在跑的 OpMode
     volatile Phase phase = Phase.IDLE;
     Entry entry;                                           // null = 還沒 INIT 過
-    double phaseSec;                                       // 單位 s：進入這個階段多久
+    double phaseSec;                                       // 進入這個階段多久
     volatile String text = "";                             // telemetry
     String error = "", notice = "";
     private OpMode opMode;
     private OpModeDriver driver;
-    private boolean aligned;                               // true = Init() 跑完，車子已經放好
-    boolean parked;                                        // true = OpMode 做完一圈，停在 telemetry.update() 等
+    private boolean aligned;                               // true = Init() 跑完
+    boolean parked;                                        // true = OpMode 做完一圈
     private volatile boolean stopWanted;                   // OpMode 自己要求停止
-    private Semaphore arrived, go;                         // 每次 INIT 都換新的，上一個卡住的 OpMode 才不會干擾
+    private Semaphore arrived, go;
 
     // 1-4 程式的座標 → 場地：先轉 frameRad，再平移
-    private double frameRad, frameX, frameY;               // 單位 rad、m
+    private double frameRad, frameX, frameY;
 
-    // 1-5 從 OpMode 裡找到的東西；找不到是 null 或空的，圖上就不畫
+    // 1-5 從 OpMode 裡找到的東西
     final SwerveModule[] modules = new SwerveModule[4];
     SwerveSubsystem swerve;
     private JoystickDrive joystick;
@@ -115,7 +100,6 @@ final class DriverHub implements OpModeServices {
         this.hardware = hardware;
         this.defaultPlace = defaultPlace;
         hand = new HandPush(physics);
-        // * STOP 之後 OpMode 會連續讀 Pinpoint 等車子停穩；真的 I2C 讀一次約 1 ms，這裡也要花時間，模擬才來得及往前走
         hardware.onPinpointRead = () -> {
             if (phase != Phase.STOPPING) return;
             try {
@@ -191,13 +175,13 @@ final class DriverHub implements OpModeServices {
         parked = false;
     }
 
-    /** 車子放回預設位置；只有沒在跑的時候可以 */
+    /** 車子放回預設位置 */
     void resetPlace() {
         if (phase != Phase.IDLE) throw new IllegalStateException("先按 STOP，再把車子放回起點");
         frameRad = frameX = frameY = 0.0;
         pathXY = new double[0];
         pathVersion++;
-        SwerveSubsystem.savePose(null);   // 重新開始一場：不清掉的話，手動會接到上一次自動結束的位置與朝向
+        SwerveSubsystem.savePose(null);
         hardware.moveTo(defaultPlace.getX(), defaultPlace.getY(), defaultPlace.getHeading());
     }
 
@@ -217,7 +201,7 @@ final class DriverHub implements OpModeServices {
         if (!isTuner()) return;
         physics.turretMinRad = Double.NEGATIVE_INFINITY;
         physics.turretMaxRad = Double.POSITIVE_INFINITY;
-        resetPlace();   // 調參時沒有牆，車子可能停在場地外
+        resetPlace();
     }
 
     /** 錯誤訊息 + 出錯的是 TeamCode 哪一行 */
@@ -242,12 +226,12 @@ final class DriverHub implements OpModeServices {
         if (isTuner()) hand.step(dtSec);
         driver.update(gamepad1, gamepad2);
 
-        // 4-1 放行，等它做完這一圈；上一圈就沒做完的（在 sleep、在算路線）不等，時間照樣走
+        // 4-1 放行，等它做完這一圈
         long waitMs = parked ? kLoopWaitMs : 0;
         if (parked) go.release();
         parked = waitForLoop(waitMs);
         if (phase == Phase.STOPPING && parked) {
-            go.release();   // 按 STOP 的瞬間剛好停進來的
+            go.release();
             parked = false;
         }
 
@@ -313,17 +297,12 @@ final class DriverHub implements OpModeServices {
     // 5. 程式的座標 ↔ 畫面上的場地
     // =====================================================================
 
-    /**
-     * INIT 做完後決定車子放哪裡：
-     *   接得上（自動 → 手動）           → 不動，位置誤差照實顯示
-     *   程式的起點在場地裡              → 把車子搬到那裡，就像人把車子擺在起點
-     *   程式的起點在場地外（例如 0, 0） → 自動放回預設位置、手動留在原地，畫面跟著平移，路線才看得到
-     */
+    /** INIT 做完後決定車子放哪裡 */
     private void align() {
         Pose2d start = hardware.getPinpointPose();
         if (isTuner()) {
             place(start, kTunerPlace);
-            physics.fieldMeters = 0.0;   // 沒有牆，跟練習模式一樣：撞到牆量出來的數字會錯
+            physics.fieldMeters = 0.0;
             physics.turretMinRad = -kTurretEndRad;
             physics.turretMaxRad = kTurretEndRad;
             findParts();
@@ -336,6 +315,7 @@ final class DriverHub implements OpModeServices {
             boolean inside = isInsideField(start);
             place(start, inside ? start : entry.autonomous ? defaultPlace
                     : new Pose2d(physics.x, physics.y, physics.headingRad));
+            if (!inside && !entry.autonomous && LiveTune.isOn()) placeCar(toInches(physics.x), toInches(physics.y), Math.toDegrees(physics.headingRad));
         }
         findParts();
     }
@@ -347,6 +327,18 @@ final class DriverHub implements OpModeServices {
         double cos = Math.cos(frameRad), sin = Math.sin(frameRad);
         frameX = place.getX() - (start.getX() * cos - start.getY() * sin);
         frameY = place.getY() - (start.getX() * sin + start.getY() * cos);
+    }
+
+    /** 把車子搬到場地上的這裡（單位 in、deg），程式也知道 */
+    void placeCar(double xInches, double yInches, double headingDeg) {
+        LiveTune.set("pose", xInches + "," + yInches + "," + headingDeg);
+        double x = DistanceUnit.INCH.toMeters(xInches), y = DistanceUnit.INCH.toMeters(yInches);
+        hardware.moveTo(x, y, Math.toRadians(headingDeg));
+        frameRad = frameX = frameY = 0.0;   // 程式的座標從此就是場地座標
+    }
+
+    private static double toInches(double meters) {
+        return DistanceUnit.METER.toInches(meters);
     }
 
     private static boolean isInsideField(Pose2d pose) {
@@ -424,9 +416,9 @@ final class DriverHub implements OpModeServices {
         if (object instanceof Turret) turret = (Turret) object;
         if (object instanceof AimTarget) aim = (AimTarget) object;
         if (object instanceof SegmentCommand) commands.add((SegmentCommand) object);
-        // 6-3 繼續往欄位裡找；只看 TeamCode 與 Pedro 的類別
+        // 6-3 繼續往欄位裡找
         for (Class<?> type = object.getClass(); type != null; type = type.getSuperclass()) {
-            if (type == Tuner.class) continue;   // 它的欄位都在 SwerveTuner 裡
+            if (type == Tuner.class) continue;
             if (!type.getName().startsWith("org.firstinspires.ftc.teamcode") && !type.getName().startsWith("com.pedropathing")) return;
             for (Field field : type.getDeclaredFields()) {
                 if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
@@ -440,7 +432,7 @@ final class DriverHub implements OpModeServices {
         }
     }
 
-    /** OpMode 的砲台要轉到哪裡 (deg)；不知道是 NaN，圖上不畫。調參時常常是直接給功率，沒有目標 */
+    /** OpMode 的砲台要轉到哪裡 (deg) */
     double getTurretTargetDeg() {
         if (turret == null || isTuner() || phase != Phase.RUNNING) return Double.NaN;
         // ! 沒有目標時 getTargetDeg() 還是上一次的角度，要看 Turret 現在的模式才知道有沒有在瞄準
@@ -452,14 +444,13 @@ final class DriverHub implements OpModeServices {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
-        // shortcut: FIELD_ANGLE 只看 Pinpoint 有沒有連線；目前沒有 OpMode 用到，要用時改看 AimTarget.hasHeading()
         boolean aiming = mode.equals("ROBOT_ANGLE")
                 || mode.equals("FIELD_ANGLE") && hardware.getPinpointStatus().equals("READY")
                 || mode.equals("AUTO_AIM") && aim != null && aim.hasSolution();
         return aiming ? turret.getTargetDeg() : Double.NaN;
     }
 
-    /** 這一圈程式要求的車速 (m/s)；不知道（Pedro、測試 OpMode）是 NaN，圖上不畫 */
+    /** 這一圈程式要求的車速 (m/s) */
     double getRequestedMps() {
         if (phase != Phase.RUNNING) return 0.0;
         if (joystick != null) return Math.hypot(joystick.vxMps, joystick.vyMps);
@@ -481,13 +472,13 @@ final class DriverHub implements OpModeServices {
 
         Entry(Class<?> type, String name, String group, boolean autonomous) {
             this.type = type;
-            this.name = name.isEmpty() ? type.getSimpleName() : name;   // 跟 Driver Hub 一樣：沒寫名稱就用類別名稱
+            this.name = name.isEmpty() ? type.getSimpleName() : name;
             this.group = group;
             this.autonomous = autonomous;
         }
     }
 
-    /** 真正的 Swerve_Tuner，只換掉 port；它好幾圈才更新一次畫面文字，所以改在每圈最前面對時 */
+    /** 真正的 Swerve_Tuner，只換掉 port */
     static final class Tuner extends SwerveTuner {
         @Override
         protected void beforeLoop() {
@@ -518,11 +509,9 @@ final class DriverHub implements OpModeServices {
             myGo = go;
         }
 
-        // shortcut: LinearOpMode 靠它自己呼叫 telemetry.update() 對時；迴圈裡沒寫 update() 的會空轉，車子照樣動但控制圈數不準
         @Override
         public boolean update() {
             boolean sent = super.update();
-            // * 一般 OpMode 只算 SDK 在每圈最後呼叫的那次，自己在 loop() 裡多呼叫幾次不會變慢
             boolean loopEnd = !tuner && (linear || StackWalker.getInstance().walk(
                     frames -> frames.limit(6).anyMatch(f -> f.getMethodName().equals("internalPostUserCode"))));
             if (loopEnd) waitForNextLoop();

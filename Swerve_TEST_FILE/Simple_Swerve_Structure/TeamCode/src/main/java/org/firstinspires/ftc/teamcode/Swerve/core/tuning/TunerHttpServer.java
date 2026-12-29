@@ -22,24 +22,8 @@ import java.util.concurrent.Executors;
 
 /**
  * 極簡 HTTP 伺服器（調參 OpMode 用），回應是 JSON 或調參網頁
- *
- * * 最重要的要求：不管別的連線怎麼卡，STOP 都要馬上送得到
- *   - 每條連線交給執行緒池裡的一條執行緒，慢的連線不會擋住別人
- *   - 最多同時 kMaxOpenConnections 條；滿了就關掉最舊的，新的一定進得來
- *   - 連上來卻 kIdleTimeoutMs 沒送資料 → 關掉（瀏覽器預先開的空連線、Wi-Fi 斷線剩下的半條連線）
- *   - 一條連線最久 kConnectionLimitMs：對方不收資料時寫入會一直卡住，只能從外面關掉它
- *
  * ! Handler 在「HTTP 執行緒」被呼叫，而且可能同時有好幾條：
  * ! 不可以在裡面直接操作硬體，要把命令丟給 OpMode 主迴圈執行
- *
- * 檔案分區：
- *   1. 介面與回應類別
- *   2. 欄位
- *   3. 建構子
- *   4. 啟動 / 停止
- *   5. 接受連線與連線數管理
- *   6. 處理一個請求
- *   7. 工具方法
  */
 public class TunerHttpServer {
 
@@ -47,7 +31,7 @@ public class TunerHttpServer {
     // 1. 介面與回應類別
     // =====================================================================
 
-    /** 請求處理器：回傳要送回去的回應；丟出 IllegalArgumentException / JSONException 會變成 400 */
+    /** 請求處理器：回傳要送回去的回應 */
     public interface Handler {
         Response handle(String method, String path, Map<String, String> query, String body)
                 throws Exception;
@@ -69,7 +53,7 @@ public class TunerHttpServer {
             return new Response(200, "application/json", json.getBytes(StandardCharsets.UTF_8));
         }
 
-        /** 網頁檔案；contentType 例如 "text/html" */
+        /** 網頁檔案 */
         public static Response file(String contentType, byte[] content) {
             return new Response(200, contentType, content);
         }
@@ -86,15 +70,15 @@ public class TunerHttpServer {
 
     private static final int kMaxOpenConnections = 10;    // 同時開著的連線數上限
     private static final int kWorkerThreads = 12;         // ! 要比連線上限多：全部連線都卡住時，新連線仍有執行緒可用
-    private static final int kIdleTimeoutMs = 500;        // 單位 ms：等不到下一個位元組的上限
-    private static final int kRequestLimitMs = 2000;      // 單位 ms：收完整個請求的上限（防一個字一個字慢慢送）
-    private static final int kConnectionLimitMs = 10_000; // 單位 ms：一條連線的總時限（含送出結果）
+    private static final int kIdleTimeoutMs = 500;        // 等不到下一個位元組的上限
+    private static final int kRequestLimitMs = 2000;
+    private static final int kConnectionLimitMs = 10_000; // 一條連線的總時限
     private static final int kMaxLineBytes = 8192;        // 單行標頭上限
     private static final int kMaxBodyBytes = 64 * 1024;   // 請求內容上限
 
     private final int port;
     private final Handler handler;
-    private final List<Connection> open = new ArrayList<>();   // 舊的在前面；讀寫都要 synchronized (open)
+    private final List<Connection> open = new ArrayList<>();   // 舊的在前面
     private ServerSocket serverSocket;
     private ExecutorService workers;
     private volatile boolean running = false;
@@ -115,21 +99,20 @@ public class TunerHttpServer {
     /** 綁定連接埠並在背景開始接受連線 */
     public void start() throws IOException {
         serverSocket = new ServerSocket();
-        serverSocket.setReuseAddress(true);   // * OpMode 重開時可以馬上再綁同一個 port
+        serverSocket.setReuseAddress(true);
         serverSocket.bind(new InetSocketAddress(port));
-        serverSocket.setSoTimeout(kIdleTimeoutMs);   // accept 定時醒來，順便清掉超過總時限的連線
+        serverSocket.setSoTimeout(kIdleTimeoutMs);
         workers = Executors.newFixedThreadPool(kWorkerThreads, task -> daemonThread(task, "TunerHttp"));
         running = true;
         daemonThread(this::acceptLoop, "TunerHttpAccept").start();
     }
 
-    /** 關閉伺服器與所有連線（OpMode 結束時一定要呼叫，不然下次會綁不到 port） */
+    /** 關閉伺服器與所有連線 */
     public void stop() {
         running = false;
         try {
             if (serverSocket != null) serverSocket.close();
         } catch (IOException ignored) {
-            // 關閉失敗不影響 OpMode 結束
         }
         // ! 執行緒卡在讀寫 socket 時，只有關掉 socket 才叫得醒，shutdownNow() 沒有用
         synchronized (open) {
@@ -147,7 +130,7 @@ public class TunerHttpServer {
     private static final class Connection {
         final Socket socket;
         final long openedNanos = System.nanoTime();
-        volatile boolean serving = false;   // true = 請求已經收完，正在處理或送結果
+        volatile boolean serving = false;   // true = 請求已經收完
 
         Connection(Socket socket) {
             this.socket = socket;
@@ -170,7 +153,6 @@ public class TunerHttpServer {
             try {
                 socket.close();
             } catch (IOException ignored) {
-                // 已經關了
             }
         }
     }
@@ -181,9 +163,8 @@ public class TunerHttpServer {
             try {
                 socket = serverSocket.accept();
             } catch (SocketTimeoutException e) {
-                // 這段時間沒人連線：往下清理舊連線
             } catch (IOException e) {
-                continue;   // stop() 關掉 serverSocket 時會走到這裡，while 條件會結束迴圈
+                continue;
             }
             closeExpired();
             if (socket == null) continue;
@@ -201,7 +182,7 @@ public class TunerHttpServer {
         }
     }
 
-    /** 連線滿了：先關「連上來卻沒在送資料」裡最舊的；都有在送就關最舊的 */
+    /** 連線滿了：先關「連上來卻沒在送資料」裡最舊的 */
     private void makeRoom() {
         Connection victim = open.get(0);
         for (Connection connection : open) {
@@ -239,7 +220,6 @@ public class TunerHttpServer {
             connection.socket.setSoTimeout(kIdleTimeoutMs);
             handleConnection(connection);
         } catch (IOException | RuntimeException ignored) {
-            // 對方斷線、逾時或被 makeRoom() 關掉：丟掉這條連線就好
         } finally {
             closeAndForget(connection);
         }
@@ -311,7 +291,6 @@ public class TunerHttpServer {
         try {
             response = handler.handle(method, path, query, body);
         } catch (IllegalArgumentException | JSONException | StackOverflowError e) {
-            // * StackOverflowError：JSON 括號包太多層
             response = Response.error(400, "內容有錯：" + e.getMessage());
         } catch (Exception e) {
             response = Response.error(500, e.toString());
@@ -319,10 +298,7 @@ public class TunerHttpServer {
         writeResponse(out, response);
     }
 
-    /**
-     * ! 電腦同時開著的其他網站也能對這個位址送要求，會讓車子動：只收自己網頁送的
-     * 網址用 IP 或 localhost 才算（別人的網域可以偷偷指到這裡）；沒有 Origin = 不是別的網頁送的
-     */
+    /** ! 電腦同時開著的其他網站也能對這個位址送要求，會讓車子動：只收自己網頁送的 */
     private static boolean isOwnPage(String host, String origin) {
         boolean direct = host.isEmpty() || host.matches("(localhost|[0-9.]+)(:[0-9]+)?");
         return direct && (origin.isEmpty() || origin.equals("http://" + host));
@@ -349,12 +325,12 @@ public class TunerHttpServer {
         return thread;
     }
 
-    /** 收請求花太久就放棄這條連線（對方每次都送一點點時，單次讀取的逾時擋不住） */
+    /** 收請求花太久就放棄這條連線 */
     private static void checkRequestTime(Connection connection) throws IOException {
         if (connection.ageMs() > kRequestLimitMs) throw new IOException("request too slow");
     }
 
-    /** 讀一行（到 \n 為止，去掉 \r），連線關閉回傳 null */
+    /** 讀一行，連線關閉回傳 null */
     private static String readLine(InputStream in, Connection connection) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         int b;
@@ -368,7 +344,7 @@ public class TunerHttpServer {
         return buffer.toString("UTF-8");
     }
 
-    /** Content-Length 文字 → 數字；不是數字回傳 -1 */
+    /** Content-Length 文字 → 數字 */
     private static int parseLength(String text) {
         try {
             return Integer.parseInt(text);
@@ -386,7 +362,6 @@ public class TunerHttpServer {
                 String value = eq >= 0 ? URLDecoder.decode(pair.substring(eq + 1), "UTF-8") : "";
                 out.put(key, value);
             } catch (Exception ignored) {
-                // 格式錯的參數直接忽略
             }
         }
     }

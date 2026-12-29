@@ -3,54 +3,56 @@ package org.firstinspires.ftc.teamcode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.PanelsView;
+import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
 import org.firstinspires.ftc.teamcode.arch.op.OpObject;
 import org.firstinspires.ftc.teamcode.arch.utils.Debug;
+import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.Flywheel;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
+import org.firstinspires.ftc.teamcode.subsystem.ShotLog;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants.AimMode;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.IntakeConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+
 /**
- * 手動：底盤 + 進球 + 飛輪 + 砲台，全部用 gamepad1；gamepad2 只有現場微調瞄準點
+ * 手動：底盤 + 進球 + 飛輪 + 砲台
  *
  * <pre>
- *   按鍵              條件                      結果                              程式
- *   ────────────────────────────────────────────────────────────────────────────────
- *   X / B             只在 INIT                 選藍方 / 紅方                     InitLoop
- *   X                 按下瞬間（START 之後）    開 / 關路線修正                   3-4
- *                     只有 Swerve_PathTeleOp 有
- *   LT                按超過一半（最優先）      吸球                              3-3
- *   RT                按超過一半，LT 沒按       飛輪、砲台準備好才送球            3-2、3-3
- *   LB                按住，LT、RT 沒按         吐球                              3-3
- *   都沒按            LT、RT、LB 都沒按         滾輪慢轉，球不會掉出來            3-3
- *   不用按            每圈                      飛輪依距離調轉速、砲台自動瞄準    3-1
- *   左搖桿 / 右搖桿   推超過死區                平移 / 旋轉                       3-5
- *   A                 按下瞬間                  目前車頭 = 駕駛的前方             3-4
- *   B                 按下瞬間（START 之後）    開 / 關車頭鎖定                   3-4
- *   Y                 按下瞬間                  場地視角 / 車頭視角               3-4
- *   十字鍵 ↓          按下瞬間                  速度紀錄歸零                      3-4
- *   十字鍵 ← / →      按下瞬間                  平移速度 -/+；按住 RB 改旋轉速度  3-4
- *   手把 2 十字鍵     按下瞬間（START 之後）    瞄準點往 遠 / 近 / 左 / 右 移     3-4
+ *   手把 1
+ *   左 / 右搖桿     平移 / 旋轉
+ *   LT              吸球（最優先）
+ *   RT              射球：飛輪、砲台準備好才送球，最多等 kShootMaxWaitSec
+ *   LB              吐球
+ *   A               目前車頭 = 駕駛的前方
+ *   B               車頭鎖定 開 / 關（INIT 時：選紅方）
+ *   X               路線修正 開 / 關，只有 Swerve_PathTeleOp 有（INIT 時：選藍方）
+ *   Y               場地視角 / 車頭視角
+ *   十字鍵 ← / →    平移速度 -/+；按住 RB 改旋轉速度
+ *   十字鍵 ↓        速度紀錄歸零
+ *
+ *   手把 2
+ *   十字鍵          瞄準點往 裡 / 外 / 左 / 右 移
+ *   X               換瞄法：瞄點 → 瞄線 → 最長線
+ *   Y               實測 開始 / 結束
+ *   LB / RB、A      實測中：轉速 - / +、記下這一筆（車子要停著）
  * </pre>
- *
- * 看流程：Loop() 從上往下讀就是每一圈做的事，條件都直接寫在裡面
- * * 進球、飛輪、砲台在這裡只是「下命令」，馬達由各機構自己的 Loop() 寫入（同一圈，緊接在這個 Loop() 之後）
- *
- * 檔案分區：
- *   1. 欄位
- *   2. INIT 與 START
- *   3. 每圈流程（Loop）
- *   4. 結束
- *   5. Telemetry
  */
 @TeleOp(name = "Swerve_TeleOp", group = "Swerve")
 public class Swerve_TeleOp extends OpObject {
@@ -61,18 +63,19 @@ public class Swerve_TeleOp extends OpObject {
 
     // 1-1 小參數（鎖死，不調）
     private static final double kTriggerPressed = 0.5;     // 板機按超過一半才算
-    private static final double kShootMaxWaitSec = 0.7;    // 單位 s：RT 按住這麼久還沒準備好就直接射
-    private static final double kStillMps = 0.05;          // 單位 m/s：比這慢算停著（量加速時間用）
-    private static final double kLaunchMps = 1.8;          // 單位 m/s：量「從停著加速到這個速度」花多久
-    private static final double kNudgeInches = 0.5;        // 單位 in：手把 2 十字鍵按一下，瞄準點移多少
+    private static final double kShootMaxWaitSec = 0.7;    // RT 按住這麼久還沒準備好就直接射
+    private static final double kStillMps = 0.05;          // 比這慢算停著
+    private static final double kLaunchMps = 1.8;          // 量「從停著加速到這個速度」花多久
+    private static final double kTestRpmStep = 25.0;       // 手把 2 LB / RB 按一下
+    private static final double kNudgeInches = 0.5;        // 手把 2 十字鍵按一下
 
     // 1-2 底盤
     private SwerveSubsystem swerve;
     private final JoystickDrive drive = new JoystickDrive();
     private boolean fieldRelative = true;      // true = 場地視角
     private double driverForwardRad = 0.0;     // 搖桿往前對應的場地方向
-    protected boolean pathCorrection = false;  // true = 這個 OpMode 有路線修正（只有 Swerve_PathTeleOp）
-    private boolean pathCorrectionOn = true;   // 有路線修正時，按 X 開 / 關；每次 INIT 都從「開」開始
+    protected boolean pathCorrection = false;  // true = 這個 OpMode 有路線修正
+    private boolean pathCorrectionOn = true;
 
     // 1-3 機構
     private AimTarget aim;
@@ -80,7 +83,6 @@ public class Swerve_TeleOp extends OpObject {
     private Flywheel flywheel;
     private Intake intake;
 
-    // * static：比賽中途重按 INIT，選過的聯盟還在（重開 App 才會回到藍方）
     private static Alliance alliance = Alliance.BLUE;
 
     // 1-4 射球
@@ -89,10 +91,21 @@ public class Swerve_TeleOp extends OpObject {
 
     // 1-5 速度紀錄（只給畫面看）
     private double maxSpeedMps = 0.0;
-    private double lastLaunchSec = 0.0;                           // 最近一次 0 → kLaunchMps 花多久；0 = 還沒跑到
+    private double lastLaunchSec = 0.0;
     private double bestLaunchSec = 0.0;                           // 歸零之後最快的一次
-    private boolean launching = false;                            // true = 這次是從停著起步，還沒到 kLaunchMps
+    private boolean launching = false;                            // true = 這次是從停著起步
     private final ElapsedTime launchTimer = new ElapsedTime();    // 開始推搖桿之後多久
+
+    // 1-6 即時調整
+    private boolean autoAimOn = true;                             // false = 砲台停住
+    private int flywheelMode = 0;                                 // 0 = 依距離，1 = 固定轉速，2 = 關
+    private double fixedRpm = FlywheelConstants.kNoTargetRpm;
+    private final double[] turretGains = {TurretConstants.kP, TurretConstants.kD, TurretConstants.kF, TurretConstants.kV,
+            TurretConstants.kDeadbandDeg, TurretConstants.kMaxPower};
+    private final double[] flywheelGains = {FlywheelConstants.kP, FlywheelConstants.kF};
+
+    // 1-7 實測
+    private ShotLog shots;
 
     // =====================================================================
     // 2. INIT 與 START
@@ -100,33 +113,39 @@ public class Swerve_TeleOp extends OpObject {
 
     @Override
     public void Init() {
-        // 2-1 底盤（位置 / 朝向設成自動結束的位置或 TeleOpStartConstants）
+        // 2-1 底盤
         swerve = new SwerveSubsystem(hardwareMap);
         swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
 
         // 2-2 機構：掛上之後每圈自動執行，找不到硬體只會警告、不會當掉
         aim = new AimTarget(swerve, alliance);
-        turret = new Turret(aim);
-        flywheel = new Flywheel(aim);
+        turret = new Turret(aim, TurretConstants.kMain);
+        flywheel = new Flywheel(turret);
         intake = new Intake();
         RegisterBehavior(aim);        // ! 要第一個掛，砲台和飛輪才會用到這一圈的瞄準結果
         RegisterBehavior(turret);
         RegisterBehavior(flywheel);
         RegisterBehavior(intake);
 
+        shots = new ShotLog(swerve, aim, turret, flywheel);
+        registerLiveTune();
+        shots.show("");
         PanelsView.start();
     }
 
     @Override
     public void InitLoop() {
+        LiveTune.apply();
+
         // 2-3 X = 藍方、B = 紅方
         // ! Start + B 是 Driver Station 指定手把的組合鍵，不能當成選紅方
         if (gamepad1.x) alliance = Alliance.BLUE;
         if (gamepad1.b && !gamepad1.start) alliance = Alliance.RED;
+        aim.setAlliance(alliance);   // 決定瞄準哪一側的籃框
 
         // 2-4 按 START 前就看得到問題：Pinpoint 沒接、輪子沒存零點、電池偏低
-        // * OpObject 關掉了 autoClear，這裡要自己先 clear
         swerve.periodic();
+        if (LiveTune.isWatched()) LiveTune.publish(liveView());
         telemetry.clear();
         String unsavedPods = swerve.getUnsavedPods();
         if (!unsavedPods.isEmpty()) {
@@ -148,12 +167,9 @@ public class Swerve_TeleOp extends OpObject {
 
     @Override
     public void Start() {
-        // 2-5 INIT 選好的聯盟：決定瞄準哪一側的目標
-        aim.setAlliance(alliance);
-
-        // 2-6 駕駛的前方
+        // 2-5 駕駛的前方
         if (!swerve.wasStartPoseFromAuto()) {
-            driverForwardRad = swerve.getHeading();   // 沒跑自動：不知道車子在場地哪裡，用現在的車頭
+            driverForwardRad = swerve.getHeading();
         } else if (alliance == Alliance.BLUE) {
             driverForwardRad = Math.toRadians(TeleOpStartConstants.kBlueForwardHeadingDeg);
         } else {
@@ -161,12 +177,12 @@ public class Swerve_TeleOp extends OpObject {
         }
         drive.setDriverForward(driverForwardRad);
 
-        // 2-7 限制器與計時重新開始
+        // 2-6 限制器與計時重新開始
         drive.reset();
         feeding = false;
         shootTimer.reset();
         launchTimer.reset();
-        launching = true;   // 按 START 時搖桿已經推著，第一次起步也要記到
+        launching = true;
     }
 
     // =====================================================================
@@ -175,32 +191,59 @@ public class Swerve_TeleOp extends OpObject {
 
     @Override
     public void Loop() {
-        // 3-0 先讀感測器（Pinpoint、編碼器、電壓），後面用的都是這一圈的值
-        swerve.periodic();
+        swerve.periodic();   // ! 要在最前面：後面用的都是這一圈的感測器值
+        shots.recordIfAsked();
+        LiveTune.apply();
 
+        boolean testing = shots.isTesting();
         boolean ltPressed = gamepad1.left_trigger > kTriggerPressed;
         boolean rtPressed = gamepad1.right_trigger > kTriggerPressed;
+        updateShooter(testing);
+        updateFeeding(ltPressed, rtPressed);
+        updateIntake(ltPressed, rtPressed);
+        handleDriverButtons();
+        handleTestButtons(testing);
+        updateDrive();
+        updateSpeedRecord();
 
-        // ───────────── 3-1 自動執行：飛輪、砲台（不用按鍵）─────────────
-        if (aim.hasDistance()) {
+        if (LiveTune.isWatched()) LiveTune.publish(liveView()); // 有開電腦網頁才送
+        if (Debug.isLogCycle()) updateTelemetry();              // 10 Hz
+    }
+
+    /** 飛輪與砲台：不用按鍵，每圈自動 */
+    private void updateShooter(boolean testing) {
+        if (testing) {
+            flywheel.spinAt(shots.getTestRpm());                // 實測中：用正在試的轉速
+        } else if (flywheelMode == 2) {
+            flywheel.stopWheel();                               // 即時調整選「關」
+        } else if (flywheelMode == 1) {
+            flywheel.spinAt(fixedRpm);                          // 即時調整選「固定轉速」
+        } else if (aim.hasDistance()) {
             flywheel.spinByDistance();                          // 知道距離 → 查表決定轉速
         } else {
             flywheel.spinAt(FlywheelConstants.kNoTargetRpm);    // 不知道距離 → 固定轉速
         }
-        turret.autoAim();                                       // 沒有目標或 Pinpoint 斷線時，砲台自己會停住
+        if (autoAimOn || testing) {
+            turret.autoAim();
+        } else {
+            turret.turnOff();                                   // 即時調整選「停住」
+        }
+    }
 
-        // ───────────── 3-2 RT 射球：什麼時候可以開始送球 ─────────────
+    /** 什麼時候可以開始送球；開始之後要放開 RT 才會停 */
+    private void updateFeeding(boolean ltPressed, boolean rtPressed) {
         if (!rtPressed || ltPressed) {
-            feeding = false;                                    // 放開 RT 或按下 LT → 下次重新檢查
+            feeding = false;
             shootTimer.reset();
-        } else if (flywheel.isAtSpeed() && turret.isAtTarget()) {
-            feeding = true;                                     // 飛輪到速、砲台對準 → 馬上送
+        } else if (flywheel.isAtSpeed() && turret.isAtTarget(TurretConstants.kReadyToleranceDeg)) {
+            feeding = true;
         } else if (shootTimer.seconds() > kShootMaxWaitSec) {
             feeding = true;                                     // 等太久 → 照樣送
         }
-        // * feeding 變成 true 之後，要放開 RT 才會變回 false：每射一球飛輪都會掉速，一直重查會送一下停一下
+    }
 
-        // ───────────── 3-3 進球：LT > RT > LB > 都沒按 ─────────────
+    /** 進球：LT > RT > LB > 都沒按 */
+    private void updateIntake(boolean ltPressed, boolean rtPressed) {
         if (ltPressed) {
             intake.setMode(Intake.Mode.INTAKE);                 // LT：吸球
         } else if (rtPressed && feeding) {
@@ -212,66 +255,10 @@ public class Swerve_TeleOp extends OpObject {
         } else {
             intake.setMode(Intake.Mode.IDLE);                   // 都沒按：滾輪慢轉
         }
+    }
 
-        // ───────────── 3-4 設定用按鍵（都只在按下的瞬間算一次）─────────────
-        // * A：目前車頭 = 駕駛的前方
-        // ! Start + A 是 Driver Station 指定手把的組合鍵，不能當成重設
-        if (gamepad1.aWasPressed() && !gamepad1.start) {
-            Pose2d pose = swerve.getPose();
-            if (swerve.isHeadingBroken()) {
-                // 斷線過，朝向已經不準：駕駛把車頭擺正後按 A，朝向改回「前方」
-                swerve.resetOdometry(new Pose2d(pose.getX(), pose.getY(), driverForwardRad));
-            } else {
-                // 平常：只換搖桿的前方，不改車子的朝向，砲台才不會瞄歪
-                driverForwardRad = pose.getHeading();
-                // 里程輪斷線過：按 A 代表確認過了，砲台恢復瞄準
-                if (swerve.isPoseBroken()) swerve.resetOdometry(pose);
-            }
-            drive.setDriverForward(driverForwardRad);
-            drive.reset();   // ! 座標換了，記住的速度與鎖定方向都要清掉，不然車子會往舊方向衝
-        }
-
-        // * B：車頭鎖定 開 / 關
-        if (gamepad1.bWasPressed() && !gamepad1.start) {
-            drive.toggleHeadingHold();
-        }
-
-        // * Y：場地視角 / 車頭視角
-        if (gamepad1.yWasPressed()) {
-            fieldRelative = !fieldRelative;
-            drive.reset();
-        }
-
-        // * X：路線修正 開 / 關（關掉就跟 Swerve_TeleOp 一樣；再打開時從當下的位置重新開始，最多 0.6 s 後生效）
-        if (pathCorrection && gamepad1.xWasPressed()) {
-            pathCorrectionOn = !pathCorrectionOn;
-        }
-
-        // * 十字鍵 ↓：速度紀錄歸零
-        if (gamepad1.dpadDownWasPressed()) {
-            maxSpeedMps = 0.0;
-            lastLaunchSec = 0.0;
-            bestLaunchSec = 0.0;
-            resetMaxLoopMs();
-        }
-
-        // * 十字鍵 → / ←：平移速度 ± 一格；按住 RB 時改成旋轉速度
-        double speedStepPercent = 0.0;
-        if (gamepad1.dpadRightWasPressed()) speedStepPercent += OIConstants.kSpeedStepPercent;
-        if (gamepad1.dpadLeftWasPressed()) speedStepPercent -= OIConstants.kSpeedStepPercent;
-        if (gamepad1.right_bumper) {
-            drive.changeTurnSpeedPercent(speedStepPercent);
-        } else {
-            drive.changeDriveSpeedPercent(speedStepPercent);
-        }
-
-        // * 手把 2 十字鍵：微調現在瞄的 CELL（面對開口看，↑ 遠、↓ 近）；數字顯示在畫面上，抄回 AimConstants 才會永久保留
-        if (gamepad2.dpadUpWasPressed()) aim.nudge(kNudgeInches, 0);
-        if (gamepad2.dpadDownWasPressed()) aim.nudge(-kNudgeInches, 0);
-        if (gamepad2.dpadLeftWasPressed()) aim.nudge(0, kNudgeInches);
-        if (gamepad2.dpadRightWasPressed()) aim.nudge(0, -kNudgeInches);
-
-        // ───────────── 3-5 底盤：搖桿 → 速度 → 四顆輪子 ─────────────
+    /** 底盤：搖桿 → 速度 → 四顆輪子 */
+    private void updateDrive() {
         // ! Pinpoint 斷線時朝向停在舊值，鎖車頭會以為一直沒修好而讓車子自轉不停，所以先解除
         if (swerve.isPoseLost()) drive.resetHeadingHold();
 
@@ -290,24 +277,98 @@ public class Swerve_TeleOp extends OpObject {
         swerve.drive(drive.vxMps, drive.vyMps, drive.omegaRadPerSec, fieldRelative,
                 drive.getControlDtSec());
 
-        // * 接續自動的位置時要繼續存：比賽中途當掉或按到 STOP，重按 INIT 位置還是對的
         if (swerve.wasStartPoseFromAuto()) swerve.savePoseForTeleOp();
+    }
 
-        // ───────────── 3-6 速度紀錄與畫面 ─────────────
+    /** 最高速與起步加速時間 */
+    private void updateSpeedRecord() {
         double speedMps = swerve.getSpeedMps();
         maxSpeedMps = Math.max(maxSpeedMps, speedMps);
-        // * 從推搖桿開始算，輪子轉向的時間也算進去；中途放開搖桿就不算這次
         // ! Pinpoint 斷線時車速會變成 0，不能當成停著，不然接回來會記到假的超快成績
         if (swerve.isPoseLost() || (drive.vxMps == 0.0 && drive.vyMps == 0.0)) {
             launching = !swerve.isPoseLost() && speedMps < kStillMps;   // 沒推搖桿：停著才能開始下一次
             launchTimer.reset();
         } else if (launching && speedMps >= kLaunchMps) {
-            launching = false;                                  // 跑到了 → 記下時間，這次結束
+            launching = false;
             lastLaunchSec = launchTimer.seconds();
             if (bestLaunchSec == 0.0 || lastLaunchSec < bestLaunchSec) bestLaunchSec = lastLaunchSec;
         }
+    }
 
-        if (Debug.isLogCycle()) updateTelemetry();              // 10 Hz
+    /** 手把 1：都只在按下的瞬間算一次 */
+    private void handleDriverButtons() {
+        // A：目前車頭 = 駕駛的前方
+        // ! Start + A 是 Driver Station 指定手把的組合鍵，不能當成重設
+        if (gamepad1.aWasPressed() && !gamepad1.start) {
+            Pose2d pose = swerve.getPose();
+            if (swerve.isHeadingBroken()) {
+                swerve.resetOdometry(new Pose2d(pose.getX(), pose.getY(), driverForwardRad));
+            } else {
+                driverForwardRad = pose.getHeading();
+                if (swerve.isPoseBroken()) swerve.resetOdometry(pose);
+            }
+            drive.setDriverForward(driverForwardRad);
+            drive.reset();   // ! 座標換了，記住的速度與鎖定方向都要清掉，不然車子會往舊方向衝
+        }
+
+        // B：車頭鎖定
+        if (gamepad1.bWasPressed() && !gamepad1.start) {
+            drive.toggleHeadingHold();
+        }
+
+        // Y：場地視角 / 車頭視角
+        if (gamepad1.yWasPressed()) {
+            fieldRelative = !fieldRelative;
+            drive.reset();
+        }
+
+        // X：路線修正
+        if (pathCorrection && gamepad1.xWasPressed()) {
+            pathCorrectionOn = !pathCorrectionOn;
+        }
+
+        // 十字鍵 ↓：速度紀錄歸零
+        if (gamepad1.dpadDownWasPressed()) {
+            maxSpeedMps = 0.0;
+            lastLaunchSec = 0.0;
+            bestLaunchSec = 0.0;
+            resetMaxLoopMs();
+        }
+
+        // 十字鍵 ← / →：速度
+        double speedStepPercent = 0.0;
+        if (gamepad1.dpadRightWasPressed()) speedStepPercent += OIConstants.kSpeedStepPercent;
+        if (gamepad1.dpadLeftWasPressed()) speedStepPercent -= OIConstants.kSpeedStepPercent;
+        if (gamepad1.right_bumper) {
+            drive.changeTurnSpeedPercent(speedStepPercent);
+        } else {
+            drive.changeDriveSpeedPercent(speedStepPercent);
+        }
+    }
+
+    /** 手把 2 */
+    private void handleTestButtons(boolean testing) {
+        // 十字鍵：微調瞄準點
+        if (gamepad2.dpadUpWasPressed()) AimTarget.nudge(kNudgeInches, 0);
+        if (gamepad2.dpadDownWasPressed()) AimTarget.nudge(-kNudgeInches, 0);
+        if (gamepad2.dpadLeftWasPressed()) AimTarget.nudge(0, kNudgeInches);
+        if (gamepad2.dpadRightWasPressed()) AimTarget.nudge(0, -kNudgeInches);
+
+        // Y、LB / RB、A：實測
+        // ! 每個鍵都要每圈讀掉，不然沒在實測時按的，會留到開始實測才算
+        double rpmStep = 0.0;
+        if (gamepad2.rightBumperWasPressed()) rpmStep += kTestRpmStep;
+        if (gamepad2.leftBumperWasPressed()) rpmStep -= kTestRpmStep;
+        boolean record = gamepad2.aWasPressed() && !gamepad2.start;
+        if (gamepad2.yWasPressed()) shots.setTesting(!testing);
+        if (testing && rpmStep != 0.0) shots.setTestRpm(shots.getTestRpm() + rpmStep);
+        if (testing && record) shots.record();
+
+        // X：換瞄法
+        if (gamepad2.xWasPressed() && !testing) {
+            AimMode[] modes = AimMode.values();
+            AimTarget.setAimMode(modes[(AimTarget.getAimMode().ordinal() + 1) % modes.length]);
+        }
     }
 
     // =====================================================================
@@ -316,8 +377,8 @@ public class Swerve_TeleOp extends OpObject {
 
     @Override
     public void Stop() {
-        // * 進球、飛輪、砲台由 OpObject 停，這裡只停底盤
         PanelsView.stop();
+        LiveTune.end();
         if (swerve != null) {
             swerve.stopModules();
         }
@@ -329,13 +390,17 @@ public class Swerve_TeleOp extends OpObject {
 
     /** 只在 Debug.isLogCycle() 時呼叫：OpObject 已先 clear，SDK 會在 loop() 結束後自動 update */
     private void updateTelemetry() {
-        // 5-1 機構（飛輪轉速、砲台角度由各機構自己顯示）
+        // 5-0 實測
+        shots.addTelemetry(telemetry);
+
+        // 5-1 機構
         telemetry.addData("聯盟", alliance == Alliance.BLUE ? "藍" : "紅");
         telemetry.addData("進球", intake.getMode() + (feeding ? "（送球中）" : ""));
         if (!aim.hasDistance()) {
-            telemetry.addLine("! 不知道目標距離，飛輪用固定轉速：檢查 AimConstants 的目標座標與 Pinpoint");
+            telemetry.addLine("! 不知道目標距離，飛輪用固定轉速：檢查 Pinpoint");
         } else {
-            telemetry.addData("瞄準點（手把 2 十字鍵移）", "藍方 " + AimTarget.describeGoals());
+            telemetry.addData("瞄準點（手把 2 十字鍵移）", "kAimOffsetInches = " + AimTarget.describeOffset());
+            telemetry.addData("瞄法（手把 2 X 換）", kAimNames[AimTarget.getAimMode().ordinal()]);
         }
 
         // 5-2 底盤
@@ -362,5 +427,167 @@ public class Swerve_TeleOp extends OpObject {
         }
         swerve.addTelemetry(telemetry);
         PanelsView.publish(swerve, Math.hypot(drive.vxMps, drive.vyMps), null);
+    }
+
+    // =====================================================================
+    // 6. 即時調整（電腦網頁上的滑桿與按鈕）
+    // =====================================================================
+
+    private static final String[] kAimNames = {"瞄點", "瞄線", "最長線"};   // 順序跟 AimMode 一樣
+
+    /** 每一行 = 網頁上的一個滑桿或一排按鈕 */
+    private void registerLiveTune() {
+        LiveTune.begin();
+        // 6-1 瞄準
+        LiveTune.choice("瞄準", "autoAim", "砲台", new String[]{"停住", "自動瞄準"}, () -> autoAimOn ? 1 : 0, v -> autoAimOn = v == 1);
+        LiveTune.choice("瞄準", "aimMode", "瞄法", kAimNames, () -> AimTarget.getAimMode().ordinal(), v -> AimTarget.setAimMode(AimMode.values()[(int) v]))
+                .constant("AimConstants", "kAimMode", AimConstants.kAimMode, AimMode.values());
+        aimSlider("aimIn", "往裡面", 0);   // 場地中央那一邊
+        aimSlider("aimLeft", "往左", 1);     // 面對籃框的左邊
+
+        // 6-2 飛輪
+        LiveTune.choice("飛輪", "flywheelMode", "轉速", new String[]{"依距離", "固定", "關"}, () -> flywheelMode, v -> flywheelMode = (int) v);
+        LiveTune.number("飛輪", "rpmOffset", "依距離時再加", "RPM", -500, 500, 25, Flywheel::getRpmOffset, Flywheel::setRpmOffset)
+                .constant("FlywheelConstants", "kRpmOffset", FlywheelConstants.kRpmOffset).hint("射太短 → 加；射太遠 → 減");
+        LiveTune.number("飛輪", "fixedRpm", "固定轉速", "RPM", 0, 6000, 25, () -> fixedRpm, v -> fixedRpm = v)
+                .hint("轉速選「固定」才會用；找出這個距離剛好會進的轉速");
+
+        // 6-3 進球
+        LiveTune.number("進球", "shootPower", "射球時送球輪", "功率", 0.2, 1, 0.05, () -> Intake.Mode.SHOOT.feederPower,
+                v -> intake.setPower(Intake.Mode.SHOOT, Intake.Mode.SHOOT.rollerPower, v))
+                .constant("IntakeConstants", "kShootFeederPower", IntakeConstants.kShootFeederPower).hint("越小，每顆球隔越久");
+        LiveTune.number("進球", "intakePower", "吸球滾輪", "功率", 0.2, 1, 0.05, () -> Intake.Mode.INTAKE.rollerPower,
+                v -> intake.setPower(Intake.Mode.INTAKE, v, Intake.Mode.INTAKE.feederPower))
+                .constant("IntakeConstants", "kIntakeRollerPower", IntakeConstants.kIntakeRollerPower);
+        LiveTune.number("進球", "idlePower", "平常慢轉", "功率", 0, 1, 0.05, () -> Intake.Mode.IDLE.rollerPower,
+                v -> intake.setPower(Intake.Mode.IDLE, v, Intake.Mode.IDLE.feederPower))
+                .constant("IntakeConstants", "kIdleRollerPower", IntakeConstants.kIdleRollerPower).hint("球會掉出來 → 加");
+
+        // 6-4 模式
+        LiveTune.choice("模式", "alliance", "聯盟", new String[]{"藍方", "紅方"}, () -> alliance.ordinal(), v -> {
+            alliance = Alliance.values()[(int) v];
+            aim.setAlliance(alliance);
+        });
+        LiveTune.choice("模式", "fieldRelative", "視角", new String[]{"車頭", "場地"}, () -> fieldRelative ? 1 : 0, v -> {
+            if (fieldRelative == (v == 1)) return;
+            fieldRelative = v == 1;
+            drive.reset();
+        });
+        LiveTune.choice("模式", "headingHold", "鎖車頭", new String[]{"關", "開"}, () -> drive.isHeadingHoldEnabled() ? 1 : 0, v -> {
+            if (drive.isHeadingHoldEnabled() != (v == 1)) drive.toggleHeadingHold();
+        });
+        if (pathCorrection) {
+            LiveTune.choice("模式", "pathCorrection", "路線修正", new String[]{"關", "開"}, () -> pathCorrectionOn ? 1 : 0, v -> pathCorrectionOn = v == 1);
+        }
+        LiveTune.number("模式", "drivePercent", "平移速度", "%", OIConstants.kSpeedMinPercent, OIConstants.kSpeedMaxPercent, OIConstants.kSpeedStepPercent,
+                drive::getDriveSpeedPercent, v -> drive.changeDriveSpeedPercent(v - drive.getDriveSpeedPercent()));
+        LiveTune.number("模式", "turnPercent", "旋轉速度", "%", OIConstants.kSpeedMinPercent, OIConstants.kSpeedMaxPercent, OIConstants.kSpeedStepPercent,
+                drive::getTurnSpeedPercent, v -> drive.changeTurnSpeedPercent(v - drive.getTurnSpeedPercent()));
+
+        // 6-5 細調：平常用調參網頁自動調，這裡只給臨時微調
+        gainSlider("turretP", "砲台 P", 5, 0.02, turretGains, 0, "TurretConstants", "kP", TurretConstants.kP);
+        gainSlider("turretD", "砲台 D", 0.5, 0.005, turretGains, 1, "TurretConstants", "kD", TurretConstants.kD);
+        gainSlider("turretF", "砲台 F", 0.3, 0.005, turretGains, 2, "TurretConstants", "kF", TurretConstants.kF);
+        gainSlider("turretV", "砲台 V", 0.3, 0.005, turretGains, 3, "TurretConstants", "kV", TurretConstants.kV);
+        gainSlider("turretDeadbandDeg", "砲台死區", 5, 0.1, turretGains, 4, "TurretConstants", "kDeadbandDeg", TurretConstants.kDeadbandDeg);
+        gainSlider("turretMaxPower", "砲台功率上限", 1, 0.05, turretGains, 5, "TurretConstants", "kMaxPower", TurretConstants.kMaxPower);
+        gainSlider("flywheelP", "飛輪 P", 500, 5, flywheelGains, 0, "FlywheelConstants", "kP", FlywheelConstants.kP);
+        gainSlider("flywheelF", "飛輪 F", 25, 0.02, flywheelGains, 1, "FlywheelConstants", "kF", FlywheelConstants.kF);
+
+        // 6-6 車子在場地哪裡：在網頁的場地圖上拖車子
+        LiveTune.action("pose", 3, v -> placeRobot(v[0], v[1], v[2]));
+
+        // 6-7 實測
+        LiveTune.choice("實測", "testing", "實測", new String[]{"關", "開"}, () -> shots.isTesting() ? 1 : 0, v -> shots.setTesting(v == 1));
+        LiveTune.number("實測", "testRpm", "轉速", "RPM", 0, 6000, 1, shots::getTestRpm, shots::setTestRpm);
+        LiveTune.action("shotAdd", 1, v -> shots.askRecord());
+        LiveTune.action("shotRemove", 1, v -> {   // v = 第幾號
+            shots.remove((int) v[0]);
+            shots.show("刪掉第 " + (int) v[0] + " 號，按「復原」可以拿回來");
+        });
+        LiveTune.action("shotUndo", 1, v -> {
+            shots.undo();
+            shots.show("拿回來了");
+        });
+        LiveTune.action("shotClear", 1, v -> {
+            shots.clear();
+            shots.show("重新開始，舊的檔案另外留著");
+        });
+        LiveTune.action("shotUse", 1, v -> shots.useFit());
+        LiveTune.action("shotApply", 1, v -> {
+            if (!shots.apply()) return;
+            flywheelMode = 0;
+            autoAimOn = true;
+        });
+        LiveTune.action("shotReset", 1, v -> ShotLog.resetToConstants());
+    }
+
+    private static void aimSlider(String key, String label, int axis) {
+        LiveTune.number("瞄準", key, label, "in", -12, 12, 0.1, () -> AimTarget.getAimOffset(axis), v -> AimTarget.setAimOffset(axis, v))
+                .constant("AimConstants", "kAimOffsetInches", AimConstants.kAimOffsetInches[axis]);
+    }
+
+    private void gainSlider(String key, String label, double max, double step, double[] gains, int index, String where, String constant, double saved) {
+        LiveTune.number("細調", key, label, "", 0, max, step, () -> gains[index], v -> {
+            gains[index] = v;
+            if (gains == turretGains) {
+                turret.setGains(gains[0], gains[1], gains[2], gains[3]);
+                turret.setLimits(gains[4], gains[5]);
+            } else flywheel.setPidf(gains[0], gains[1]);
+        }).constant(where, constant, saved);
+    }
+
+    /**
+     * 告訴程式車子現在在場地的哪裡（單位 in、deg）
+     * ! 只跑手動、沒接自動時，程式以為車子在 TeleOpStartConstants 的位置（預設是場地角落），不先擺好就會瞄錯地方
+     */
+    private void placeRobot(double xInches, double yInches, double headingDeg) {
+        double headingRad = Math.toRadians(headingDeg);
+        if (!swerve.isHeadingBroken()) {
+            driverForwardRad = SwerveMath.angleWrapRad(driverForwardRad + headingRad - swerve.getHeading());
+        }
+        swerve.resetOdometry(new Pose2d(DistanceUnit.INCH.toMeters(xInches), DistanceUnit.INCH.toMeters(yInches), headingRad));
+        shots.markPlaced();
+        drive.setDriverForward(driverForwardRad);
+        drive.reset();
+    }
+
+    /** 網頁畫圖用的數字 */
+    private Map<String, double[]> liveView() {
+        Map<String, double[]> view = new HashMap<>();
+        Pose2d pose = swerve.getPose();
+        double x = DistanceUnit.METER.toInches(pose.getX()), y = DistanceUnit.METER.toInches(pose.getY());
+        view.put("pose", new double[]{x, y, Math.toDegrees(pose.getHeading()), swerve.getSpeedMps(), swerve.isPoseLost() ? 1 : 0, swerve.isPoseBroken() ? 1 : 0});
+        double[] wheels = new double[8];   // 每顆輪子：角度、功率
+        for (int i = 0; i < 4; i++) {
+            wheels[2 * i] = Math.toDegrees(swerve.getModule(i).getAngleRad());
+            wheels[2 * i + 1] = swerve.getModule(i).getLastDrivePower();
+        }
+        view.put("wheels", wheels);
+        view.put("turret", turretView(turret));
+        view.put("flywheel", new double[]{flywheel.getTargetRpm(), flywheel.isConnected() ? flywheel.getCurrentRpm() : Double.NaN});
+        int half = AimTarget.pickHalf(x, aim.getHalf());
+        double[] offset = {AimTarget.getAimOffset(0), AimTarget.getAimOffset(1)};
+        double[] left = AimTarget.goalInHalf(alliance, -1, offset), right = AimTarget.goalInHalf(alliance, 1, offset);
+        double[] leftOpening = AimTarget.openingInHalf(alliance, -1), rightOpening = AimTarget.openingInHalf(alliance, 1);
+        view.put("goals", new double[]{left[0], left[1], right[0], right[1], half});
+        view.put("openings", new double[]{leftOpening[0], leftOpening[1], rightOpening[0], rightOpening[1]});
+        view.put("fit", shots.fitHere());
+        view.put("shotState", new double[]{shots.isApplied() && flywheelMode == 0 && autoAimOn ? 1 : 0, shots.isInstalled() ? 1 : 0});
+        view.put("chord", AimTarget.getAimMode() != AimMode.CHORD || !aim.hasSolution() ? new double[0]
+                : Arrays.copyOfRange(AimTarget.chordPoint(half < 0 ? left : right, new double[]{x, y}), 2, 6));
+        view.put("size", new double[]{DistanceUnit.METER.toInches(DriveConstants.kWheelBaseMeters), DistanceUnit.METER.toInches(DriveConstants.kTrackWidthMeters),
+                DriveConstants.kPhysicalMaxSpeedMetersPerSecond, AimConstants.kLineHalfInches});
+        return view;
+    }
+
+    /** 一座砲台：{轉軸 x, y, 現在幾度, 目標幾度, 差幾度算瞄準, 卡住, 瞄準點 x, y, 離瞄準點多遠, 球被車速帶走多遠 x, y}（in、deg） */
+    private static double[] turretView(Turret turret) {
+        boolean aiming = turret.isAiming();
+        double[] point = turret.getTarget().getPoint(), drift = turret.getTarget().getDrift();
+        return new double[]{turret.getConfig().offsetXInches, turret.getConfig().offsetYInches, turret.getAngleDeg(),
+                aiming ? turret.getTargetDeg() : Double.NaN, TurretConstants.kReadyToleranceDeg, turret.isBlocked() ? 1 : 0,
+                aiming ? point[0] : Double.NaN, aiming ? point[1] : Double.NaN, aiming ? turret.getTarget().getDistanceInches() : Double.NaN,
+                aiming ? drift[0] : 0.0, aiming ? drift[1] : 0.0};
     }
 }

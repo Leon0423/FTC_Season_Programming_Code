@@ -100,6 +100,8 @@ if ($LASTEXITCODE -ne 0) { throw '編譯失敗，請看上面的錯誤訊息' }
 # 3. 執行
 $javaArgs = @('-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', "$out;$classPath", "desktopsim.$($mainClasses[0])")
 $assets = Join-Path $main 'assets'
+# 實測記錄存在這裡；檢查時不指定，才不會動到使用者的記錄
+if ($Mode -in 'web', 'all') { $javaArgs = @("-Dsim.data=$(Join-Path $here 'data')") + $javaArgs }
 if ($Mode -eq 'web') {
     Write-Host '編譯完成，啟動模擬器（Ctrl+C 結束）'
     $javaArgs += (Join-Path $here 'web'), $Port

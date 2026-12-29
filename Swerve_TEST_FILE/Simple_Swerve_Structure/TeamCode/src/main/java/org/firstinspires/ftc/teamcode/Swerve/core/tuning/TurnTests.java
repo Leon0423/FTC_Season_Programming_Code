@@ -11,18 +11,7 @@ import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
 import java.util.Arrays;
 import java.util.Locale;
 
-/**
- * 轉向的三種測試（整台車不會動，只有輪子原地轉）
- *   Ramp  不跑 PID，功率從 0 慢慢加大：量起動功率（算 F）；sweep 會繼續加，看功率與轉速的關係
- *   Pid   四顆輪子照順序轉到指定角度，看 P / D / F 好不好
- *   Spin  目標一直等速轉，看輪子落後多少：檢查 kServoFullSpeedPower
- *
- * 檔案分區：
- *   1. 共同：欄位名稱、記一筆
- *   2. Pid
- *   3. Ramp
- *   4. Spin
- */
+/** 轉向的兩種測試 */
 final class TurnTests {
 
     // =====================================================================
@@ -53,13 +42,12 @@ final class TurnTests {
     static final class Pid extends TunerTest {
 
         // 2-1 卡住保護（鎖死，不調）：功率夠大卻沒在轉 → 中止，並說是哪一顆
-        // * 不能更高：TurnController 對不動的輪子最多只會加到 F + 0.3 左右
-        private static final double kStuckPower = 0.35;           // 單位 power：正常的輪子到這個功率一定會轉
-        private static final double kStuckSec = 0.4;              // 單位 s
-        private static final double kStuckMoveRad = Math.toRadians(1.5);   // 單位 rad
+        private static final double kStuckPower = 0.35;           // 正常的輪子到這個功率一定會轉
+        private static final double kStuckSec = 0.4;
+        private static final double kStuckMoveRad = Math.toRadians(1.5);
 
-        private final double[] stepRad;                           // 單位 rad：每一步的目標
-        private final double[] stepEndSec;                        // 單位 s：每一步結束的時間
+        private final double[] stepRad;                           // 每一步的目標
+        private final double[] stepEndSec;                        // 每一步結束的時間
         private final PidfGains[] newGains;
         private final double[] anchorRad = new double[4];         // 上一次「有在動」的角度
         private final double[] anchorSec = new double[4];         // 上一次「有在動」的時間
@@ -86,7 +74,6 @@ final class TurnTests {
 
         @Override
         void begin() {
-            // * 增益跟測試在同一個命令裡套用，結果記到的一定是實際使用的增益
             host.applyTurnGains(newGains);
             for (int i = 0; i < 4; i++) anchorRad[i] = host.modules[i].getAngleRad();
         }
@@ -100,7 +87,7 @@ final class TurnTests {
             return findStuckPod(tSec);
         }
 
-        /** 功率夠大卻一直沒轉的那一顆；都正常回傳 null */
+        /** 功率夠大卻一直沒轉的那一顆 */
         private String findStuckPod(double tSec) {
             for (int i = 0; i < 4; i++) {
                 double angleRad = host.modules[i].getAngleRad();
@@ -121,23 +108,23 @@ final class TurnTests {
     }
 
     // =====================================================================
-    // 3. Ramp：功率慢慢加大，量起動功率；sweep 會繼續加到最大
+    // 3. Ramp：功率慢慢加大，量起動功率
     // =====================================================================
 
     static final class Ramp extends TunerTest {
 
         // 3-1 鎖死的小參數（不調）
-        private static final double kGapSec = 0.5;                // 單位 s：正轉與反轉之間停多久
-        private static final double kAnchorSec = 0.1;             // 單位 s：一開始這段時間用來記起點角度
-        private static final double kQuietRad = Math.toRadians(1.0);   // 單位 rad：轉不到這麼多 = 還沒動（編碼器雜訊）
-        private static final double kMoveRad = Math.toRadians(3.0);    // 單位 rad：轉超過這麼多 = 確定動了
-        private static final double kGiveUpPower = 0.8;           // 單位 power：到這裡還不動就放棄那一顆，避免一直堵轉
+        private static final double kGapSec = 0.5;                // 正轉與反轉之間停多久
+        private static final double kAnchorSec = 0.1;             // 一開始這段時間用來記起點角度
+        private static final double kQuietRad = Math.toRadians(1.0);
+        private static final double kMoveRad = Math.toRadians(3.0);    // 轉超過這麼多 = 確定動了
+        private static final double kGiveUpPower = 0.8;           // 到這裡還不動就放棄那一顆
 
         private final boolean sweep;
-        private final double powerPerSec;                         // 單位 power / s
-        private final double rampSec;                             // 單位 s：單一方向的時間
-        private final double[][] startPower = new double[2][4];   // [0 正轉, 1 反轉][pod]：起動功率，NaN = 沒轉
-        private final double[] anchorRad = new double[4];         // 這個方向開始時的角度（取平均，減少編碼器雜訊）
+        private final double powerPerSec;
+        private final double rampSec;                             // 單一方向的時間
+        private final double[][] startPower = new double[2][4];
+        private final double[] anchorRad = new double[4];
         private final int[] anchorCount = new int[4];             // 平均了幾筆
         private final double[] quietPower = new double[4];        // 還沒動之前的最後一個功率
 
@@ -165,7 +152,6 @@ final class TurnTests {
                 double angleRad = host.modules[i].getAngleRad();
                 double[] found = startPower[direction];
                 if (gap || tSec < kAnchorSec) {
-                    // 還沒開始推（或正反轉之間）：把現在的角度當起點
                     // ! 正反轉之間前半段輪子還在滑，那時的角度不能算進平均
                     if (gap && tSec < rampSec + kGapSec - kAnchorSec) anchorCount[i] = 0;
                     if (anchorCount[i] == 0) anchorRad[i] = angleRad;
@@ -174,12 +160,11 @@ final class TurnTests {
                             + SwerveMath.angleWrapRad(angleRad - anchorRad[i]) / anchorCount[i]);
                     quietPower[i] = 0.0;
                 } else if (Double.isNaN(found[i])) {
-                    // * 記「還沒動之前」的功率，不是「轉滿 3°」時的功率，不然會高估
                     double signedRad = SwerveMath.angleWrapRad(angleRad - anchorRad[i]);
                     double movedRad = Math.abs(signedRad);
                     // ! 正功率時角度要變大；相反的話 PID 會越推越遠，一定要先停下來
                     if (movedRad > kMoveRad && signedRad * (direction == 0 ? 1 : -1) < 0) {
-                        return host.podNames[i] + " 回授方向相反：正功率時角度變小。先處理編碼器方向，不要調 PID";
+                        return host.podNames[i] + " 的角度方向反了，再測也沒用：回「伺服方向與電壓」，照那一顆卡片上寫的檢查";
                     }
                     if (movedRad < kQuietRad) quietPower[i] = Math.abs(host.modules[i].getLastTurnPower());
                     if (movedRad > kMoveRad) found[i] = quietPower[i];
@@ -208,55 +193,82 @@ final class TurnTests {
     }
 
     // =====================================================================
-    // 4. Spin：目標等速轉，看輪子落後多少
+    // 4. EncoderWatch：即時的電壓範圍、圈數、回授方向
     // =====================================================================
 
-    /**
-     * {"rateDps":250, "sec":2.5}：先正轉再反轉，各 sec 秒
-     * * 邊走邊轉時輪子的目標會一直在動，這時靠 kServoFullSpeedPower 的前饋跟上：
-     * * 落後（正的）= 前饋給太少，超前（負的）= 給太多；算法見網頁 index.html 的「計算」區
-     */
-    static final class Spin extends TunerTest {
-        private static final double kPauseSec = 0.6;              // 單位 s：正轉與反轉之間停多久
-        private static final double kLostRad = Math.toRadians(120.0);   // 單位 rad：落後這麼多就是跟不上了
+    static final class EncoderWatch {
 
-        private final double rateRadPerSec;
-        private final double spinSec;
-        private final double[] targetRad = new double[4];         // 每顆從自己現在的角度開始轉
+        // 4-1 鎖死的小參數（不調）
+        private static final double kSeamVolts = 1.6;
+        private static final double kSpanVolts = 3.2;          // 一整圈大約多少
+        private static final double kMoveVolts = 0.15;
+        private static final double kStepRatio = 1.5;
+        private static final double kNoiseVolts = 0.004;       // 編碼器雜訊
+        private static final double kDecideVolts = 0.3;        // 累積這麼多才判斷回授方向
+        private static final double kPushPower = 0.1;          // 出力超過這個才算有在推
+        private static final double kStillSec = 0.8;           // 推這麼久都沒動 = 沒反應
 
-        Spin(SwerveTuner host, JSONObject json) {
-            super(host, "spin", false, json, "tSec,rateDps,FL_lagDeg,FR_lagDeg,BL_lagDeg,BR_lagDeg,"
-                    + "FL_power,FR_power,BL_power,BR_power");
-            rateRadPerSec = Math.toRadians(readRange(json, "rateDps", 60.0, 350.0, 250.0));
-            spinSec = readRange(json, "sec", 1.5, 5.0, 2.5);
-            totalSec = 2.0 * spinSec + kPauseSec;
+        double volts, minVolts, maxVolts;
+        double upTurns, downTurns;                             // 單位 圈
+        private double lowest, highest;                        // 單位 V，看過最極端的一筆
+        private double lastVolts = Double.NaN, stepVolts;      // 上一筆
+        private double movedVolts, stillSec, responseVolts;
+
+        EncoderWatch() {
+            reset();
         }
 
-        @Override
-        void begin() {
-            for (int i = 0; i < 4; i++) targetRad[i] = host.modules[i].getAngleRad();
+        void reset() {
+            minVolts = maxVolts = Double.NaN;
+            lowest = Double.MAX_VALUE;
+            highest = -Double.MAX_VALUE;
+            upTurns = downTurns = movedVolts = stillSec = responseVolts = stepVolts = 0.0;
         }
 
-        @Override
-        String step(double tSec) {
-            boolean pause = tSec >= spinSec && tSec < spinSec + kPauseSec;
-            double rate = pause ? 0.0 : tSec < spinSec ? rateRadPerSec : -rateRadPerSec;
-            double[] row = new double[10];
-            row[0] = tSec;
-            row[1] = Math.toDegrees(rate);
-            for (int i = 0; i < 4; i++) {
-                SwerveModule module = host.modules[i];
-                targetRad[i] = SwerveMath.angleWrapRad(targetRad[i] + rate * host.loopSec);
-                double errorRad = SwerveMath.angleWrapRad(targetRad[i] - module.getAngleRad());
-                if (Math.abs(errorRad) > kLostRad || module.isTurnStalled()) {
-                    return host.podNames[i] + " 跟不上目標：先把 P / D / F 調好，或檢查伺服供電";
-                }
-                module.runTurnOnly(targetRad[i]);
-                row[2 + i] = Math.toDegrees(errorRad) * Math.signum(rate);   // 正的 = 落後
-                row[6 + i] = module.getLastTurnPower();
+        /** 每圈一次（主迴圈） */
+        void update(SwerveModule module, double loopSec) {
+            volts = module.getEncoderVolts();
+            double delta = Double.isNaN(lastVolts) ? 0.0 : volts - lastVolts;
+            lastVolts = volts;
+
+            // 4-2 最低、最高
+            // ! 經過接縫時偶爾會有一筆突波：變化比平常大很多的那一筆不算，不然 maxV 會量得太大
+            double size = Math.abs(delta), step = size < kSeamVolts ? size : Math.abs(size - kSpanVolts);
+            if (step <= kStepRatio * stepVolts + kNoiseVolts) {
+                if (volts < lowest) {
+                    if (lowest != Double.MAX_VALUE) minVolts = lowest;
+                    lowest = volts;
+                } else if (!(volts >= minVolts)) minVolts = volts;
+                if (volts > highest) {
+                    if (highest != -Double.MAX_VALUE) maxVolts = highest;
+                    highest = volts;
+                } else if (!(volts <= maxVolts)) maxVolts = volts;
             }
-            addRow(row);
-            return null;
+            stepVolts += 0.1 * (step - stepVolts);
+
+            // 4-3 圈數：移動夠多才累加，停著時的雜訊不會越加越多
+            movedVolts += size < kSeamVolts ? delta : delta - Math.signum(delta) * kSpanVolts;
+            boolean moved = Math.abs(movedVolts) > kMoveVolts;
+            if (moved) {
+                if (movedVolts > 0) upTurns += movedVolts / kSpanVolts;
+                else downTurns -= movedVolts / kSpanVolts;
+            }
+
+            // 4-4 回授：正功率時角度要變大
+            double power = module.getLastTurnPower();
+            if (moved) stillSec = 0.0;
+            if (Math.abs(power) < kPushPower) {
+                if (stillSec <= kStillSec) stillSec = 0.0;
+            } else if (moved) {
+                responseVolts += SwerveMath.clamp(movedVolts, -kDecideVolts, kDecideVolts) * (module.isServoReversed() ? -1 : 1) * Math.signum(power);
+                responseVolts = SwerveMath.clamp(responseVolts, -2 * kDecideVolts, 2 * kDecideVolts);   // 修好之後很快就會變回對的
+            } else stillSec += loopSec;
+            if (moved) movedVolts = 0.0;
+        }
+
+        /** ok = 正功率角度變大 */
+        String feedback() {
+            return stillSec > kStillSec ? "still" : responseVolts > kDecideVolts ? "ok" : responseVolts < -kDecideVolts ? "wrong" : "";
         }
     }
 }

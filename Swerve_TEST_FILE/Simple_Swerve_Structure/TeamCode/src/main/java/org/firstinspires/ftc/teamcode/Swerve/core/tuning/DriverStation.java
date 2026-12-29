@@ -23,6 +23,7 @@ import org.firstinspires.ftc.robotcore.internal.opmode.OpModeMeta;
 import org.firstinspires.ftc.robotcore.internal.opmode.RegisteredOpModes;
 import org.firstinspires.ftc.robotcore.internal.opmode.TelemetryImpl;
 import org.firstinspires.ftc.robotcore.internal.ui.GamepadUser;
+import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -38,28 +39,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * 調參網頁裡的 Driver Hub：在電腦上選 OpMode，按 INIT / START / STOP、用手把開「真的機器」
- *
- *   App 一打開就在背景等，不用先跑任何 OpMode；電腦的啟動中心（DesktopSim 的 Hub）會自己連過來
- *   真的 Driver Hub 可以同時連著：兩邊都能按 STOP
- *
- *   HTTP API：
- *     GET  /api/info               有哪些 OpMode
- *     POST /api/tick?now=毫秒      手把；回答是目前狀態。! 這就是心跳：太久沒送就停車
- *     POST /api/init?name=名稱、/api/start?name=名稱、/api/stop
- *     POST /api/leave              網頁關掉了：只停網頁自己啟動的，真的 Driver Hub 啟動的不動
- *
  * ! 這裡能讓車子動：連得到機器人 Wi-Fi 的電腦都能用，跟 Panels 一樣
  * ! 比賽時要用真的 Driver Hub
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 啟動 / 關閉
- *   3. HTTP 請求處理（HTTP 執行緒）
- *   4. INIT / START / STOP
- *   5. 手把與心跳
- *   6. 斷線保護
- *   7. OpMode 狀態與畫面文字（SDK 的執行緒）
- *   8. 工具方法
  */
 public final class DriverStation implements OpModeManagerNotifier.Notifications {
 
@@ -71,11 +52,11 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
 
     // 1-1 常數
     private static final String TAG = "WebDriverStation";
-    static final int kPort = 8100;                       // 8099 是 Swerve_Tuner 的網頁
-    private static final double kReleaseSec = 0.5;       // 單位 s：這麼久沒收到網頁，搖桿當作放開
-    private static final double kLostSec = 2.0;          // 單位 s：這麼久沒收到網頁，停掉它啟動的 OpMode
-    private static final double kAutoSec = 30.0;         // 單位 s：自動時間到就停，跟模擬的 Driver Hub 一樣
-    private static final long kWatchMs = 50;             // 單位 ms：多久檢查一次斷線
+    static final int kPort = 8100;
+    private static final double kReleaseSec = 0.5;       // 這麼久沒收到網頁
+    private static final double kLostSec = 2.0;          // 這麼久沒收到網頁
+    private static final double kAutoSec = 30.0;         // 自動時間到就停
+    private static final long kWatchMs = 50;             // 多久檢查一次斷線
 
     // ! SDK 只用弱參考記住監聽者，這裡不留著會被回收
     private static DriverStation current;
@@ -89,11 +70,11 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
         return thread;
     });
 
-    // 1-3 正在跑的 OpMode；! HTTP、SDK、背景三種執行緒都會改，全部要 synchronized (this)
+    // 1-3 正在跑的 OpMode
     private Phase phase = Phase.IDLE;
     private String name = "";
     private boolean autonomous;
-    private String mine = "";                            // 網頁按過 INIT 或 START 的那一個，網頁斷線就要停；"" = 沒有
+    private String mine = "";                            // 網頁按過 INIT 或 START 的那一個
     private long phaseNanos;
     private String error = "", notice = "";
     private volatile String text = "";                   // telemetry
@@ -144,6 +125,7 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
 
     private TunerHttpServer.Response handle(String method, String path, Map<String, String> query, String body) throws Exception {
         if (method.equals("GET") && path.equals("/api/info")) return TunerHttpServer.Response.ok(infoJson().toString());
+        if (method.equals("GET") && path.equals("/api/live")) return TunerHttpServer.Response.ok(LiveTune.describe().toString());
         if (!method.equals("POST")) return TunerHttpServer.Response.error(404, "沒有這個網址");
         try {
             switch (path) {
@@ -151,6 +133,7 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
                 case "/api/init": init(query.get("name")); break;
                 case "/api/start": start(query.get("name")); break;
                 case "/api/stop": stop(""); break;
+                case "/api/live": LiveTune.set(query.get("k"), query.get("v")); break;
                 case "/api/leave": leave(); break;
                 default: return TunerHttpServer.Response.error(404, "沒有這個網址");
             }
@@ -170,18 +153,16 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
     }
 
     private synchronized JSONObject stateJson() throws JSONException {
-        // * SDK 的錯誤（例如 Robot Configuration 找不到裝置）也要看得到
         String shownError = error.isEmpty() ? RobotLog.getGlobalErrorMsg() : error;
         return new JSONObject().put("ok", true).put("phase", phase.name()).put("ready", phase == Phase.INIT).put("name", name)
                 .put("sec", secondsSince(phaseNanos)).put("text", text).put("notice", notice).put("error", shownError)
-                .put("warning", RobotLog.getGlobalWarningMessage().message);
+                .put("warning", RobotLog.getGlobalWarningMessage().message)
+                .put("live", LiveTune.snapshot());   // null = 這個 OpMode 沒有開放即時調整（JSON 裡就沒有這一項）
     }
 
     // =====================================================================
     // 4. INIT / START / STOP
     // =====================================================================
-
-    // * 用的是 SDK 收到真的 Driver Hub 指令時呼叫的同一組方法，它們可以從任何執行緒呼叫
 
     private synchronized void init(String wanted) {
         if (phase != Phase.IDLE) throw new IllegalStateException("先按 STOP，才能 INIT 另一個");
@@ -230,11 +211,10 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
     // 5. 手把與心跳
     // =====================================================================
 
-    /** 兩支手把：leftX,leftY,rightX,rightY,LT,RT,按鍵，中間用「;」隔開；空的 = 沒人在用手把 */
+    /** 兩支手把：leftX,leftY,rightX,rightY,LT,RT,按鍵，中間用「;」隔開 */
     private synchronized void tick(String now, String body) throws RobotCoreException, ReflectiveOperationException {
         Gamepad[] pads = new Gamepad[2];
         String[] texts = body.trim().split(";");
-        // * 兩支都看得懂才送，不會只更新一半
         for (int i = 0; i < pads.length && i < texts.length; i++) {
             if (!texts[i].isEmpty()) pads[i] = parsePad(texts[i], GamepadUser.from(i + 1));
         }
@@ -254,10 +234,7 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
         holding[index] = pressed;
     }
 
-    /**
-     * ! 沒有真的 Driver Hub 連著時，SDK 每圈會多等 0.5 s，手把和 STOP 都會慢半拍；收到一次心跳就恢復正常
-     * 心跳帶著電腦的時間：SDK 會用它校正 Control Hub 的時鐘，跟真的 Driver Hub 一樣
-     */
+    /** ! 沒有真的 Driver Hub 連著時，SDK 每圈會多等 0.5 s，手把和 STOP 都會慢半拍；收到一次心跳就恢復正常 */
     private static void wakeEventLoop(EventLoopManager events, String now) throws RobotCoreException {
         if (now == null || NetworkConnectionHandler.getInstance().isPeerConnected()) return;
         Heartbeat heartbeat = new Heartbeat();
@@ -285,7 +262,6 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
         pad.right_stick_y = v[3];
         pad.left_trigger = v[4];
         pad.right_trigger = v[5];
-        // * 順序跟瀏覽器的手把按鍵一樣（6、7 是 LT、RT，上面已經有了）
         pad.a = (buttons & 1) != 0;
         pad.b = (buttons & 1 << 1) != 0;
         pad.x = (buttons & 1 << 2) != 0;
@@ -331,8 +307,6 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
     // 7. OpMode 狀態與畫面文字（SDK 的執行緒）
     // =====================================================================
 
-    // * 真的 Driver Hub 啟動的 OpMode 也會走到這裡，網頁上一樣看得到
-
     @Override
     public synchronized void onOpModePreInit(OpMode opMode) {
         if (isStopRobot(opMode)) {
@@ -343,7 +317,6 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
         OpModeMeta meta = RegisteredOpModes.getInstance().getOpModeMetadata(name);
         autonomous = meta != null && meta.flavor == OpModeMeta.Flavor.AUTONOMOUS;
         error = notice = text = "";
-        // * 換成會多抄一份給網頁的 Telemetry；真的 Driver Hub 照樣收得到
         if (opMode.telemetry.getClass() == TelemetryImpl.class) opMode.telemetry = new CopiedTelemetry(opMode);
         setPhase(Phase.INIT);
     }
@@ -362,7 +335,6 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
         setPhase(Phase.IDLE);
     }
 
-    /** 沒有在跑程式時，SDK 自己會跑一個讓車子停著的 OpMode */
     private static boolean isStopRobot(OpMode opMode) {
         return opMode instanceof OpModeManagerImpl.DefaultOpMode;
     }
@@ -387,14 +359,14 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
         return (System.nanoTime() - nanos) / 1e9;
     }
 
-    /** SDK 沒有公開它；機器還在啟動時是 null */
+    /** SDK 沒有公開它 */
     private EventLoopManager eventLoopManager() throws ReflectiveOperationException {
         Field field = OpModeManagerImpl.class.getDeclaredField("eventLoopManager");
         field.setAccessible(true);
         return (EventLoopManager) field.get(manager);
     }
 
-    /** OpMode 丟出來的錯誤（SDK 沒有公開）；沒有就是 null */
+    /** OpMode 丟出來的錯誤（SDK 沒有公開） */
     private static Throwable thrownBy(OpMode opMode) {
         try {
             for (String fieldName : new String[]{"exception", "noClassDefFoundError"}) {

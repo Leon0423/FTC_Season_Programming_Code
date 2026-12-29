@@ -11,29 +11,15 @@ import org.firstinspires.ftc.teamcode.Swerve.pedro.PedroConstants;
 import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
-import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * 瞄準計算：從車子的位置與速度，算出目標的距離（給 Flywheel）與砲台角度（給 Turret）
- *
- * 不碰任何硬體，車子的位置從建構子傳進來的底盤讀：
- *   手動、自寫自動  new AimTarget(swerve, 聯盟)
- *   Pedro 自動      new AimTarget(follower, 聯盟)
- *
- * * 每圈先跑 OpMode.Loop()（底盤讀位置），再跑這裡，所以用的是這一圈的位置，不會慢一圈
+ * 瞄準計算：從車子的位置與速度，算出每座砲台要轉幾度（給 Turret）、離多遠（給 Flywheel）
  * ! 要比 Turret、Flywheel 先 RegisterBehavior
- *
- * 單位：距離 in、角度 rad（逆時針為正）
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 建構子
- *   3. 選擇目標
- *   4. 結果
- *   5. 生命週期
- *   6. 內部計算
  */
 public class AimTarget extends OpBehavior {
 
@@ -41,30 +27,29 @@ public class AimTarget extends OpBehavior {
     // 1. 欄位
     // =====================================================================
 
-    // 1-1 車子的位置從哪裡來（兩個只會有一個不是 null）
+    // 1-1 車子的位置從哪裡來
     private final SwerveSubsystem swerve;
     private final Follower follower;
     private Alliance alliance;
 
-    // 1-2 自己指定的目標（單位 in）；NaN = 用下面的 blueLeftGoal / blueRightGoal
+    // 1-2 瞄哪裡（單位 in）
     private double customXInches = Double.NaN;
     private double customYInches = Double.NaN;
-    private int half = 0;                // 車子在哪個半場：-1 = x < 72，+1 = x > 72，0 = 還不知道
-    // * static：現場用手把微調過的瞄準點，重按 INIT 還在；重開 App 才回到 AimConstants 的值
-    private static final double[] blueLeftGoal = AimConstants.kBlueLeftGoalInches.clone();
-    private static final double[] blueRightGoal = AimConstants.kBlueRightGoalInches.clone();
+    private int half = 0;
+    private static final double[] aimOffset = AimConstants.kAimOffsetInches.clone();   // 四個籃框共用
+    private static AimConstants.AimMode aimMode = AimConstants.kAimMode;
+    private static double[] aimPath = AimConstants.kAimPath.clone();
+    private boolean testing = false;     // true = 實測中：就瞄設定的那一點
 
-    // 1-3 這一圈車子的狀態（場地座標）
-    private double robotXInches, robotYInches, robotHeadingRad;
-    private double robotVxInPerSec, robotVyInPerSec, robotOmegaRadPerSec;
-
-    // 1-4 結果
+    // 1-3 這一圈車子的狀態
+    private final RobotState robot = new RobotState();
     private boolean hasSolution = false;
     private boolean hasHeading = false;
     private boolean hasDistance = false;
-    private double distanceInches = 0.0;
-    private double turretRad = 0.0;
-    private double turretRateRadPerSec = 0.0;
+
+    // 1-4 每座砲台一份結果
+    private final List<TurretAim> turrets = new ArrayList<>();
+    private int leftTurret = 0;
 
     // =====================================================================
     // 2. 建構子
@@ -84,147 +69,102 @@ public class AimTarget extends OpBehavior {
         this.alliance = alliance;
     }
 
+    /** 多一座砲台：回傳它專屬的結果，之後每圈自動更新 */
+    public TurretAim addTurret(TurretConfig config) {
+        TurretAim turret = new TurretAim(config);
+        turrets.add(turret);
+        return turret;
+    }
+
     // =====================================================================
-    // 3. 選擇目標
+    // 3. 設定：聯盟、瞄法、偏移量
     // =====================================================================
 
-    /** 換聯盟（手動在 INIT 按 X / B 選，所以建構之後還會變） */
     public void setAlliance(Alliance alliance) {
         this.alliance = alliance;
     }
 
-    /** 改成瞄準場地上的一點（單位 in，不分聯盟）；砲台與飛輪距離都會跟著換 */
+    public Alliance getAlliance() {
+        return alliance;
+    }
+
+    public static void setAimMode(AimConstants.AimMode mode) {
+        aimMode = mode;
+    }
+
+    public static AimConstants.AimMode getAimMode() {
+        return aimMode;
+    }
+
+    /** 瞄準點離開口正中央多遠，四個籃框共用（單位 in） */
+    public static double getAimOffset(int axis) {
+        return aimOffset[axis];
+    }
+
+    public static void setAimOffset(int axis, double inches) {
+        aimOffset[axis] = inches;
+    }
+
+    /** 現場微調：瞄準點往裡面（場地中央）、往左移（單位 in，面對開口看） */
+    public static void nudge(double inInches, double leftInches) {
+        aimOffset[0] += inInches;
+        aimOffset[1] += leftInches;
+    }
+
+    /** 微調後的數字，可以直接抄回 AimConstants.kAimOffsetInches */
+    public static String describeOffset() {
+        return String.format(Locale.US, "{%.2f, %.2f}", aimOffset[0], aimOffset[1]);
+    }
+
+    public static void setAimPath(double[] path) {
+        aimPath = path.clone();
+    }
+
+    public static double[] getAimPath() {
+        return aimPath.clone();
+    }
+
+    /** 實測用：true = 就瞄「開口正中央 + 偏移量」那一點，不管瞄法與 kAimPath */
+    public void setTesting(boolean testing) {
+        this.testing = testing;
+    }
+
+    /** 改成瞄準場地上的一點（單位 in，不分聯盟） */
     public void aimAtPoint(double xInches, double yInches) {
         customXInches = xInches;
         customYInches = yInches;
     }
 
-    /** 恢復瞄準 CELL（預設）：AimConstants 的值，加上現場微調過的量 */
+    /** 恢復瞄準籃框（預設） */
     public void aimAtGoal() {
         customXInches = customYInches = Double.NaN;
-    }
-
-    /** 車子在哪個半場（-1 = 左、+1 = 右）；half = 上一圈的結果，0 = 還不知道。模擬器也用這一個 */
-    public static int pickHalf(double robotXInches, int half) {
-        double pastInches = robotXInches - AimConstants.kFieldInches / 2;
-        if (half != 0 && Math.abs(pastInches) <= AimConstants.kHalfSwitchInches) return half;
-        return pastInches < 0 ? -1 : 1;
-    }
-
-    /** 這個聯盟在這個半場的瞄準點 {x, y}；給的是藍方的左、右兩點，紅方 = 整個場地轉 180° */
-    public static double[] goalInHalf(Alliance alliance, int half, double[] blueLeft, double[] blueRight) {
-        if (alliance == Alliance.BLUE) return half < 0 ? blueLeft : blueRight;
-        // ! 轉 180° 之後左右也對調：紅方左半場的點，是從藍方右半場的點轉過來的
-        double[] blue = half < 0 ? blueRight : blueLeft;
-        return new double[]{AimConstants.kFieldInches - blue[0], AimConstants.kFieldInches - blue[1]};
-    }
-
-    /** 現場微調：把現在瞄的那個 CELL 的瞄準點往遠處、往左移（單位 in，面對開口看）；兩個 CELL 分開記 */
-    public void nudge(double farInches, double leftInches) {
-        if (half != 0) nudgeGoal(alliance, half, blueLeftGoal, blueRightGoal, farInches, leftInches);
-    }
-
-    /** nudge() 的計算：直接改藍方那一點。遠 = 往場地中央，跟車頭、聯盟都無關 */
-    public static void nudgeGoal(Alliance alliance, int half, double[] blueLeft, double[] blueRight,
-                                 double farInches, double leftInches) {
-        boolean isLeftGoal = (alliance == Alliance.BLUE) == (half < 0);
-        double[] goal = isLeftGoal ? blueLeft : blueRight;
-        double sign = isLeftGoal ? 1.0 : -1.0;   // 右邊的 CELL 開口朝另一面，遠與左都相反
-        goal[0] += sign * farInches;
-        goal[1] += sign * leftInches;
-    }
-
-    /** 微調後的數字，可以直接抄回 AimConstants */
-    public static String describeGoals() {
-        return String.format(Locale.US, "左 {%.1f, %.1f}  右 {%.1f, %.1f}",
-                blueLeftGoal[0], blueLeftGoal[1], blueRightGoal[0], blueRightGoal[1]);
-    }
-
-    /**
-     * 雙砲台：從車子往目標看，哪一座在左邊（+1 = a、-1 = b）；left = 上一圈的結果，0 = 還不知道
-     * a、b = 兩座轉軸在場地上的位置 {x, y}（單位 in）
-     *
-     * * 兩座幾乎前後排成一直線時，左右會因為車子小晃動一直變：先維持原本的分法，直到兩條瞄準線真的要交叉
-     */
-    public static int pickLeft(double[] goal, double[] a, double[] b, int left, double gapInches) {
-        double dx = goal[0] - (a[0] + b[0]) / 2, dy = goal[1] - (a[1] + b[1]) / 2;
-        double aLeftInches = ((a[1] - b[1]) * dx - (a[0] - b[0]) * dy) / Math.max(1e-6, Math.hypot(dx, dy));
-        if (left != 0 && Math.abs(aLeftInches) <= AimConstants.kPairSwitchInches
-                && !isCrossed(a, b, splitGoal(goal, a, b, left, gapInches))) return left;
-        return aLeftInches >= 0 ? 1 : -1;
-    }
-
-    /** true = 兩條瞄準線交叉；aim = splitGoal() 的結果 */
-    private static boolean isCrossed(double[] a, double[] b, double[] aim) {
-        double[] aimA = {aim[0], aim[1]}, aimB = {aim[2], aim[3]};
-        return isLeftOf(a, aimA, b) != isLeftOf(a, aimA, aimB) && isLeftOf(b, aimB, a) != isLeftOf(b, aimB, aimA);
-    }
-
-    /** true = 從 from 往 to 看，point 在左邊 */
-    private static boolean isLeftOf(double[] from, double[] to, double[] point) {
-        return (to[0] - from[0]) * (point[1] - from[1]) - (to[1] - from[1]) * (point[0] - from[0]) > 0;
-    }
-
-    /**
-     * 雙砲台各自的瞄準點 {a 的 x, a 的 y, b 的 x, b 的 y, 兩條瞄準線在目標處隔多遠}（單位 in）
-     *
-     * * 左邊那座瞄左、右邊那座瞄右，兩條線各在一側，所以不會交叉
-     * * 從側面射時開口看起來變窄，要沿著線拉得更開才隔得一樣遠；拉到線的兩端還不夠時，隔的距離會變小
-     * ! 隔的距離小於 kBallInches 時球可能相撞，不要兩座同時射
-     * ! 這是在目標處的距離：一座在另一座正後面時，剛射出去那一段俯視是疊在一起的，移瞄準點分不開，要把車頭轉開
-     * 目前車上只有一座砲台，只有模擬器用到；裝了第二座再接進 Loop
-     */
-    public static double[] splitGoal(double[] goal, double[] a, double[] b, int left, double gapInches) {
-        double dx = goal[0] - (a[0] + b[0]) / 2, dy = goal[1] - (a[1] + b[1]) / 2;
-        double distance = Math.hypot(dx, dy);
-        double across = distance < AimConstants.kMinAimDistanceInches ? 1.0 : dx / distance;   // 線上 1 in 看起來有多寬
-        double offset = Math.min(AimConstants.kLineHalfInches, gapInches / 2 / Math.abs(across));
-        double aOffset = across < 0 ? -left * offset : left * offset;
-        return new double[]{goal[0], goal[1] + aOffset, goal[0], goal[1] - aOffset, 2 * offset * Math.abs(across)};
     }
 
     // =====================================================================
     // 4. 結果
     // =====================================================================
 
-    /** true = 已經算出瞄準結果；目標座標還沒填，或位置不能相信（Pinpoint 斷線）時是 false */
+    /** true = 已經算出瞄準結果 */
     public boolean hasSolution() {
         return hasSolution;
     }
 
-    /** true = 車頭方向可以相信（里程輪線掉了也還是 true） */
+    /** true = 車頭方向可以相信 */
     boolean hasHeading() {
         return hasHeading;
     }
 
-    /** true = 算出過距離；斷線時沿用最後一次的，飛輪才不會射到一半停下來 */
+    /** true = 算出過距離 */
     public boolean hasDistance() {
         return hasDistance;
     }
 
-    /** 砲台轉軸到目標的距離 (in) */
-    public double getDistanceInches() {
-        return distanceInches;
+    public int getHalf() {
+        return half;
     }
 
-    /** 砲台要轉到的角度 (rad，-π ~ π，相對車頭) */
-    public double getTurretRad() {
-        return turretRad;
-    }
-
-    /** 上面那個角度正在變化的速度 (rad/s) */
-    public double getTurretRateRadPerSec() {
-        return turretRateRadPerSec;
-    }
-
-    /** 車頭方向 (rad，場地座標) */
-    public double getRobotHeadingRad() {
-        return robotHeadingRad;
-    }
-
-    /** 車子自轉速度 (rad/s) */
-    public double getRobotOmegaRadPerSec() {
-        return robotOmegaRadPerSec;
+    public RobotState getRobot() {
+        return robot;
     }
 
     /** true = 已經用 RegisterBehavior 掛上 */
@@ -238,7 +178,7 @@ public class AimTarget extends OpBehavior {
 
     @Override
     public void Init() {
-        half = 0;
+        half = leftTurret = 0;
         hasSolution = hasHeading = hasDistance = false;
     }
 
@@ -251,8 +191,8 @@ public class AimTarget extends OpBehavior {
         // ! 位置不能相信時不可沿用上一次的結果：車子還在動，會射到錯的方向
         if (!readRobot()) {
             hasSolution = false;
-            turretRateRadPerSec = 0.0;
-            if (!hasHeading) robotOmegaRadPerSec = 0.0;
+            for (TurretAim turret : turrets) turret.rateRadPerSec = 0.0;
+            if (!hasHeading) robot.omegaRadPerSec = 0.0;
             return;
         }
         solve();
@@ -264,25 +204,23 @@ public class AimTarget extends OpBehavior {
     }
 
     // =====================================================================
-    // 6. 內部計算
+    // 6. 每圈的計算
     // =====================================================================
 
-    /** 讀車子的位置與速度；m → in 只在這裡換算。回傳 false = 讀不到位置 */
+    /** 讀車子的位置與速度 */
     private boolean readRobot() {
         if (swerve != null) {
-            // * 斷線過就算接回來位置也不準，等駕駛重設（A 鍵）才恢復瞄準
-            // * 車頭方向分開看：只掉里程輪線時朝向仍然是對的，砲台還可以指向場地方向
             hasHeading = swerve.isHeadingReadable() && !swerve.isHeadingBroken();
             SwerveMath.Pose2d pose = swerve.getPose();
             if (hasHeading) {
-                robotHeadingRad = pose.getHeading();
-                robotOmegaRadPerSec = swerve.getVelOmegaRadPerSec();
+                robot.headingRad = pose.getHeading();
+                robot.omegaRadPerSec = swerve.getVelOmegaRadPerSec();
             }
             if (swerve.isPoseLost() || swerve.isPoseBroken()) return false;
-            robotXInches = DistanceUnit.METER.toInches(pose.getX());
-            robotYInches = DistanceUnit.METER.toInches(pose.getY());
-            robotVxInPerSec = DistanceUnit.METER.toInches(swerve.getVelXMps());
-            robotVyInPerSec = DistanceUnit.METER.toInches(swerve.getVelYMps());
+            robot.xInches = DistanceUnit.METER.toInches(pose.getX());
+            robot.yInches = DistanceUnit.METER.toInches(pose.getY());
+            robot.vxInPerSec = DistanceUnit.METER.toInches(swerve.getVelXMps());
+            robot.vyInPerSec = DistanceUnit.METER.toInches(swerve.getVelYMps());
             return true;
         }
         hasHeading = !(follower.localizer instanceof PedroConstants.SafePinpoint
@@ -290,49 +228,281 @@ public class AimTarget extends OpBehavior {
         if (!hasHeading) return false;
         Pose pose = follower.pose();
         Velocity velocity = follower.velocity();
-        robotXInches = pose.x();
-        robotYInches = pose.y();
-        robotHeadingRad = pose.heading();
-        robotVxInPerSec = velocity.vx;
-        robotVyInPerSec = velocity.vy;
-        robotOmegaRadPerSec = velocity.omega;
+        robot.xInches = pose.x();
+        robot.yInches = pose.y();
+        robot.headingRad = pose.heading();
+        robot.vxInPerSec = velocity.vx;
+        robot.vyInPerSec = velocity.vy;
+        robot.omegaRadPerSec = velocity.omega;
         return true;
     }
 
     private void solve() {
-        // 6-1 目標座標：車子在哪個半場，就瞄準那一半的點
-        half = pickHalf(robotXInches, half);
-        double targetX = customXInches, targetY = customYInches;
-        if (Double.isNaN(targetX) || Double.isNaN(targetY)) {
-            double[] goal = goalInHalf(alliance, half, blueLeftGoal, blueRightGoal);
-            targetX = goal[0];
-            targetY = goal[1];
-        }
-        hasSolution = !Double.isNaN(targetX) && !Double.isNaN(targetY);
+        // 6-1 車子在哪個半場，就瞄那一半的籃框
+        half = pickHalf(robot.xInches, half);
+        double[] point = choosePoint();
+        hasSolution = !Double.isNaN(point[0]) && !Double.isNaN(point[1]);
         if (!hasSolution) {
-            turretRateRadPerSec = 0.0;
+            for (TurretAim turret : turrets) turret.rateRadPerSec = 0.0;
             return;
         }
-
-        // 6-2 砲台轉軸的位置：車子中心 + 安裝偏移（轉成場地座標）
-        double cos = Math.cos(robotHeadingRad), sin = Math.sin(robotHeadingRad);
-        double offsetX = TurretConstants.kOffsetXInches * cos - TurretConstants.kOffsetYInches * sin;
-        double offsetY = TurretConstants.kOffsetXInches * sin + TurretConstants.kOffsetYInches * cos;
-
-        // 6-3 轉軸 → 目標的距離與角度
-        double dx = targetX - robotXInches - offsetX;
-        double dy = targetY - robotYInches - offsetY;
-        distanceInches = Math.hypot(dx, dy);
         hasDistance = true;
-        if (distanceInches < AimConstants.kMinAimDistanceInches) {
-            turretRateRadPerSec = 0.0;
+
+        // 6-2 兩座砲台：從同一點往左右各拉開一半，兩條線才不會交叉
+        if (turrets.size() == 2 && !testing && Double.isNaN(customXInches)) {
+            double[] a = robot.pivot(turrets.get(0).config), b = robot.pivot(turrets.get(1).config);
+            leftTurret = pickLeft(point, a, b, leftTurret, AimConstants.kPairGapInches);
+            double[] pair = splitGoal(point, a, b, leftTurret, AimConstants.kPairGapInches);
+            turrets.get(0).solve(robot, new double[]{pair[0], pair[1], point[2], point[3]});
+            turrets.get(1).solve(robot, new double[]{pair[2], pair[3], point[2], point[3]});
             return;
         }
-        turretRad = SwerveMath.angleWrapRad(Math.atan2(dy, dx) - robotHeadingRad);
 
-        // 6-4 角度變化速度 = 目標方位的變化 − 車子自轉
-        double pivotVx = robotVxInPerSec - robotOmegaRadPerSec * offsetY;
-        double pivotVy = robotVyInPerSec + robotOmegaRadPerSec * offsetX;
-        turretRateRadPerSec = (dy * pivotVx - dx * pivotVy) / (distanceInches * distanceInches) - robotOmegaRadPerSec;
+        // 6-3 一座：直接瞄那一點
+        for (TurretAim turret : turrets) turret.solve(robot, point);
+    }
+
+    private double[] choosePoint() {
+        if (!Double.isNaN(customXInches) && !Double.isNaN(customYInches)) return new double[]{customXInches, customYInches, 0.0, 0.0};
+        double[] goal = goalInHalf(alliance, half, aimOffset);
+        if (testing) return new double[]{goal[0], goal[1], 0.0, 0.0};
+        if (aimMode == AimConstants.AimMode.POINT || aimMode == AimConstants.AimMode.LINE && turrets.size() == 2) {
+            return pathAim(alliance, half, goal, aimPath, robot.xInches, robot.yInches, robot.vxInPerSec, robot.vyInPerSec);
+        }
+        return aimPoint(aimMode, goal, robot.xInches, robot.yInches, robot.vxInPerSec, robot.vyInPerSec);
+    }
+
+    // =====================================================================
+    // 7. 算式：籃框在哪、瞄哪一點
+    // =====================================================================
+
+    /** 車子在哪個半場 */
+    public static int pickHalf(double robotXInches, int half) {
+        double pastInches = robotXInches - AimConstants.kFieldInches / 2;
+        if (half != 0 && Math.abs(pastInches) <= AimConstants.kHalfSwitchInches) return half;
+        return pastInches < 0 ? -1 : 1;
+    }
+
+    /** 開口正中央在場地上的位置 {x, y}（in） */
+    public static double[] openingInHalf(Alliance alliance, int half) {
+        if (alliance == Alliance.BLUE) return (half < 0 ? AimConstants.kBlueLeftGoalInches : AimConstants.kBlueRightGoalInches).clone();
+        // ! 轉 180° 之後左右也對調：紅方左半場的籃框，是從藍方右半場的轉過來的
+        double[] blue = half < 0 ? AimConstants.kBlueRightGoalInches : AimConstants.kBlueLeftGoalInches;
+        return new double[]{AimConstants.kFieldInches - blue[0], AimConstants.kFieldInches - blue[1]};
+    }
+
+    /** 這個籃框的瞄準點 {x, y}（in）= 開口正中央 + 偏移量 */
+    public static double[] goalInHalf(Alliance alliance, int half, double[] offset) {
+        double[] middle = openingInHalf(alliance, half);
+        double sign = inwardSign(half);
+        return new double[]{middle[0] + sign * offset[0], middle[1] + sign * offset[1]};
+    }
+
+    /** 場地座標 → 從這個籃框的開口正中央看 {往場地中央, 往左}（in） */
+    public static double[] toOpening(Alliance alliance, int half, double xInches, double yInches) {
+        double[] middle = openingInHalf(alliance, half);
+        double sign = inwardSign(half);
+        return new double[]{sign * (xInches - middle[0]), sign * (yInches - middle[1])};
+    }
+
+    /** 左半場的開口：往場地中央 = +x、往左 = +y */
+    private static double inwardSign(int half) {
+        return half < 0 ? 1.0 : -1.0;
+    }
+
+    /** 車子在開口的哪裡 {方向 (deg，正前方 0、往左為正), 離開口正中央多遠 (in)} */
+    static double[] seenFromOpening(double[] opening) {
+        return new double[]{Math.toDegrees(Math.atan2(opening[1], -opening[0])), Math.hypot(opening[0], opening[1])};
+    }
+
+    /** 瞄準點沿著 path移到哪裡 {x, y, 移動的速度 x, y}（in、in/s） */
+    public static double[] pathAim(Alliance alliance, int half, double[] goal, double[] path,
+                            double robotXInches, double robotYInches, double robotVxInPerSec, double robotVyInPerSec) {
+        double[] at = toOpening(alliance, half, robotXInches, robotYInches), seen = seenFromOpening(at);
+        double sign = half < 0 ? 1.0 : -1.0, far = Math.max(seen[1], AimConstants.kMinAimDistanceInches);
+        double in = sign * robotVxInPerSec, left = sign * robotVyInPerSec;
+        double rate = (path[0] == 0.0 ? Math.toDegrees(at[1] * in - at[0] * left) / (far * far) : (at[0] * in + at[1] * left) / far) / path[2];
+        double t = (seen[(int) path[0]] - path[1]) / path[2];
+        if (Math.abs(t) > 1.0) {
+            t = Math.signum(t);
+            rate = 0.0;
+        }
+        return new double[]{goal[0] + sign * t * (path[3] + path[4] * t), goal[1] + sign * t * (path[5] + path[6] * t),
+                sign * rate * (path[3] + 2.0 * path[4] * t), sign * rate * (path[5] + 2.0 * path[6] * t)};
+    }
+
+    /** 瞄哪一點 {x, y, 那一點沿著 x、y 移動的速度}（單位 in、in/s） */
+    public static double[] aimPoint(AimConstants.AimMode mode, double[] goal, double robotXInches, double robotYInches,
+                                    double robotVxInPerSec, double robotVyInPerSec) {
+        if (mode == AimConstants.AimMode.CHORD) {
+            double dtSec = 0.01;
+            double[] now = chordPoint(goal, new double[]{robotXInches, robotYInches});
+            double[] next = chordPoint(goal, new double[]{robotXInches + robotVxInPerSec * dtSec, robotYInches + robotVyInPerSec * dtSec});
+            return new double[]{now[0], now[1], (next[0] - now[0]) / dtSec, (next[1] - now[1]) / dtSec};
+        }
+        if (mode == AimConstants.AimMode.POINT) return new double[]{goal[0], goal[1], 0.0, 0.0};
+        double perInch = AimConstants.kLineHalfInches / AimConstants.kLineFullInches;
+        double slide = (goal[1] - robotYInches) * perInch;
+        if (Math.abs(slide) >= AimConstants.kLineHalfInches) {
+            return new double[]{goal[0], goal[1] + Math.copySign(AimConstants.kLineHalfInches, slide), 0.0, 0.0};
+        }
+        return new double[]{goal[0], goal[1] + slide, 0.0, -robotVyInPerSec * perInch};
+    }
+
+    /** 最長線的中點與兩端 {中點 x, y, 近端 x, y, 遠端 x, y}（單位 in） */
+    public static double[] chordPoint(double[] goal, double[] from) {
+        double inward = goal[0] < AimConstants.kFieldInches / 2 ? 1.0 : -1.0;
+        double[][] corners = AimConstants.kOpeningInches;
+        double px = (from[0] - goal[0]) * inward, py = from[1] - goal[1];
+        if (px > corners[0][0] - AimConstants.kMinAimDistanceInches) {
+            return new double[]{goal[0], goal[1], goal[0], goal[1], goal[0], goal[1]};
+        }
+        double[] line = new double[6];
+        double longest = 0.0;
+        for (double[] through : corners) {
+            double dx = through[0] - px, dy = through[1] - py, length = Math.hypot(dx, dy);
+            dx /= length;
+            dy /= length;
+            double near = Double.POSITIVE_INFINITY, far = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < corners.length; i++) {
+                double[] a = corners[i], b = corners[(i + 1) % corners.length];
+                double ex = b[0] - a[0], ey = b[1] - a[1], turn = dx * ey - dy * ex;
+                if (Math.abs(turn) < 1e-9) continue;   // 跟這一邊平行
+                double along = ((a[0] - px) * dy - (a[1] - py) * dx) / turn;   // 0 ~ 1 = 碰在這一邊上
+                if (along < -1e-9 || along > 1 + 1e-9) continue;
+                double reach = ((a[0] - px) * ey - (a[1] - py) * ex) / turn;
+                near = Math.min(near, reach);
+                far = Math.max(far, reach);
+            }
+            if (far - near <= longest + 1e-9) continue;
+            longest = far - near;
+            double[] reaches = {(near + far) / 2, near, far};
+            for (int i = 0; i < reaches.length; i++) {
+                line[2 * i] = goal[0] + (px + dx * reaches[i]) * inward;
+                line[2 * i + 1] = goal[1] + py + dy * reaches[i];
+            }
+        }
+        return line;
+    }
+
+    // =====================================================================
+    // 8. 算式：雙砲台分左右
+    // =====================================================================
+
+    /** 雙砲台：從車子往目標看，哪一座在左邊 */
+    public static int pickLeft(double[] goal, double[] a, double[] b, int left, double gapInches) {
+        double dx = goal[0] - (a[0] + b[0]) / 2, dy = goal[1] - (a[1] + b[1]) / 2;
+        double aLeftInches = ((a[1] - b[1]) * dx - (a[0] - b[0]) * dy) / Math.max(1e-6, Math.hypot(dx, dy));
+        if (left != 0 && Math.abs(aLeftInches) <= AimConstants.kPairSwitchInches
+                && !isCrossed(a, b, splitGoal(goal, a, b, left, gapInches))) return left;
+        return aLeftInches >= 0 ? 1 : -1;
+    }
+
+    /** true = 兩條瞄準線交叉 */
+    private static boolean isCrossed(double[] a, double[] b, double[] aim) {
+        double[] aimA = {aim[0], aim[1]}, aimB = {aim[2], aim[3]};
+        return isLeftOf(a, aimA, b) != isLeftOf(a, aimA, aimB) && isLeftOf(b, aimB, a) != isLeftOf(b, aimB, aimA);
+    }
+
+    /** true = 從 from 往 to 看，point 在左邊 */
+    private static boolean isLeftOf(double[] from, double[] to, double[] point) {
+        return (to[0] - from[0]) * (point[1] - from[1]) - (to[1] - from[1]) * (point[0] - from[0]) > 0;
+    }
+
+    /**
+     * 雙砲台各自的瞄準點 {a 的 x, a 的 y, b 的 x, b 的 y, 兩條瞄準線在目標處隔多遠}（單位 in）
+     * ! 隔的距離小於 kBallInches 時球可能相撞，不要兩座同時射
+     * ! 這是在目標處的距離：一座在另一座正後面時，剛射出去那一段俯視是疊在一起的，移瞄準點分不開，要把車頭轉開
+     */
+    public static double[] splitGoal(double[] goal, double[] a, double[] b, int left, double gapInches) {
+        double dx = goal[0] - (a[0] + b[0]) / 2, dy = goal[1] - (a[1] + b[1]) / 2;
+        double distance = Math.hypot(dx, dy);
+        double across = distance < AimConstants.kMinAimDistanceInches ? 1.0 : dx / distance;   // 線上 1 in 看起來有多寬
+        double offset = Math.min(AimConstants.kLineHalfInches, gapInches / 2 / Math.abs(across));
+        double aOffset = across < 0 ? -left * offset : left * offset;
+        return new double[]{goal[0], goal[1] + aOffset, goal[0], goal[1] - aOffset, 2 * offset * Math.abs(across)};
+    }
+
+    // =====================================================================
+    // 9. 內部類別：RobotState、TurretAim
+    // =====================================================================
+
+    /** 車子這一刻的位置與速度（場地座標；in、rad、in/s、rad/s） */
+    public static final class RobotState {
+        public double xInches, yInches, headingRad;
+        public double vxInPerSec, vyInPerSec, omegaRadPerSec;
+
+        /** 這座砲台的轉軸在場地上的位置 {x, y}（in）：車子中心 + 安裝偏移，跟著車頭轉 */
+        public double[] pivot(TurretConfig config) {
+            return pivot(config.offsetXInches, config.offsetYInches);
+        }
+
+        public double[] pivot(double offsetXInches, double offsetYInches) {
+            double cos = Math.cos(headingRad), sin = Math.sin(headingRad);
+            return new double[]{xInches + offsetXInches * cos - offsetYInches * sin, yInches + offsetXInches * sin + offsetYInches * cos};
+        }
+
+        /** 轉軸在場地上移動的速度 {x, y}（in/s）：車子平移 + 自轉甩出去的 */
+        double[] pivotVelocity(double[] pivot) {
+            return new double[]{vxInPerSec - omegaRadPerSec * (pivot[1] - yInches), vyInPerSec + omegaRadPerSec * (pivot[0] - xInches)};
+        }
+
+        /** 從轉軸瞄一點：{相對車頭要轉到幾 rad（-π ~ π）, 那個角度的變化速度 rad/s, 離多遠 in} */
+        public double[] aimFrom(double[] pivot, double[] point) {
+            double dx = point[0] - pivot[0], dy = point[1] - pivot[1], distance = Math.hypot(dx, dy);
+            if (distance < AimConstants.kMinAimDistanceInches) return new double[]{Double.NaN, 0.0, distance};
+            double[] velocity = pivotVelocity(pivot);
+            double vx = velocity[0] - point[2], vy = velocity[1] - point[3];
+            return new double[]{SwerveMath.angleWrapRad(Math.atan2(dy, dx) - headingRad),
+                    (dy * vx - dx * vy) / (distance * distance) - omegaRadPerSec, distance};
+        }
+    }
+
+    /** 一座砲台的瞄準結果 */
+    public static final class TurretAim {
+        final TurretConfig config;
+        private double pointXInches = Double.NaN, pointYInches = Double.NaN;
+        private double turretRad = 0.0, rateRadPerSec = 0.0, distanceInches = 0.0;
+        private double driftXInches = 0.0, driftYInches = 0.0;
+
+        private TurretAim(TurretConfig config) {
+            this.config = config;
+        }
+
+        private void solve(RobotState robot, double[] point) {
+            pointXInches = point[0];
+            pointYInches = point[1];
+            double[] pivot = robot.pivot(config), ball = robot.pivotVelocity(pivot);
+            double leadSec = Math.hypot(ball[0], ball[1]) > 2.0 ? AimConstants.kBallFlightSec : 0.0;
+            driftXInches = ball[0] * leadSec;
+            driftYInches = ball[1] * leadSec;
+            double[] aim = robot.aimFrom(pivot, new double[]{point[0] - driftXInches, point[1] - driftYInches, point[2], point[3]});
+            if (!Double.isNaN(aim[0])) turretRad = aim[0];
+            rateRadPerSec = aim[1];
+            distanceInches = aim[2];
+        }
+
+        public double[] getPoint() {
+            return new double[]{pointXInches, pointYInches};
+        }
+
+        public double[] getDrift() {
+            return new double[]{driftXInches, driftYInches};
+        }
+
+        /** 砲台要轉到的角度 (rad，-π ~ π，相對車頭) */
+        public double getTurretRad() {
+            return turretRad;
+        }
+
+        /** 上面那個角度正在變化的速度 (rad/s) */
+        public double getRateRadPerSec() {
+            return rateRadPerSec;
+        }
+
+        /** 這座的轉軸到瞄準點多遠 (in) */
+        public double getDistanceInches() {
+            return distanceInches;
+        }
     }
 }

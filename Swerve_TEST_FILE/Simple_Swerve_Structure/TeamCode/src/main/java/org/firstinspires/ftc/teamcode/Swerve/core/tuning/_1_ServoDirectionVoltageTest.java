@@ -11,36 +11,7 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
 
-/**
- * 測試 1：轉向伺服方向 + 絕對編碼器電壓範圍
- *
- *   不經過 SwerveModule，直接控制 CRServo、讀 AnalogInput，
- *   所以 Constants 的電壓範圍還沒填對也可以跑。
- *
- *   用法：
- *     1. INIT → START
- *     2. dpad ← / →：選 pod（FL / FR / BL / BR / ALL）
- *     3. 按住 RB：正轉（從上往下看應該是「逆時針」）
- *        按住 LB：反轉
- *     4. RB 按 15 s、LB 按 15 s，畫面會顯示要填進 Constants 的數值；
- *        按 Y 再做一次，兩次的數字要一樣（輪子轉很快，轉太少圈會漏掉最高、最低電壓）
- *     5. Y：重設電壓紀錄
- *
- *   判斷：
- *     - 接線：選 FL 時動的要是「左前」那一顆，其他三顆也一樣；動到別顆 = 線或 Robot Configuration 的名稱互換了
- *     - 方向：按 RB 時從上往下看，逆時針 = 維持，順時針 = 把 turnServoReversed 反過來
- *     - 回授：程式自動判斷「正功率時角度是否變大」，顯示錯誤代表編碼器跟伺服方向不一致
- *
- * 檔案分區：
- *   1. 常數
- *   2. 欄位
- *   3. 主流程 runOpMode
- *   4. 按鍵處理
- *   5. 控制輸出
- *   6. 感測器讀取（電壓範圍、回授方向）
- *   7. Telemetry
- *   8. 選 pod 的小工具
- */
+/** 測試 1：轉向伺服方向 + 絕對編碼器電壓範圍 */
 @TeleOp(name = "Test_1_ServoDirection_Voltage", group = "Swerve Test")
 public class _1_ServoDirectionVoltageTest extends LinearOpMode {
 
@@ -48,11 +19,11 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
     // 1. 常數
     // =====================================================================
 
-    private static final int kAllIndex = 4;                  // 選 pod：0 ~ 3 = FL, FR, BL, BR，4 = 四顆一起
+    private static final int kAllIndex = 4;
     private static final double kTestPower = 0.3;            // 伺服測試功率 (0 ~ 1)
-    private static final double kFeedbackDecideVolts = 0.5;  // 單位 V：累積移動超過此值才判斷回授方向
+    private static final double kFeedbackDecideVolts = 0.5;
     private static final double kWrapJumpVolts =
-            ModuleConstants.kAnalogInputMaxVolts / 2.0;      // 單位 V：一次跳超過此值視為跨過 0°/360°，不算
+            ModuleConstants.kAnalogInputMaxVolts / 2.0;
 
     // =====================================================================
     // 2. 欄位
@@ -63,10 +34,10 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
     private final CRServo[] servos = new CRServo[4];
     private final AnalogInput[] encoders = new AnalogInput[4];
 
-    private final double[] minVolts = new double[4];           // 單位 V：看過的最低電壓
-    private final double[] maxVolts = new double[4];           // 單位 V：看過的最高電壓
-    private final double[] lastVolts = new double[4];          // 單位 V：上一個 loop 的電壓
-    private final double[] feedbackSumVolts = new double[4];   // 單位 V：正功率方向累積的角度變化
+    private final double[] minVolts = new double[4];           // 看過的最低電壓
+    private final double[] maxVolts = new double[4];           // 看過的最高電壓
+    private final double[] lastVolts = new double[4];          // 上一個 loop 的電壓
+    private final double[] feedbackSumVolts = new double[4];   // 正功率方向累積的角度變化
 
     private int selectIndex = kAllIndex;
     private double commandPower = 0.0;
@@ -80,7 +51,7 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        // 3-1 取得硬體、設定伺服方向（跟 SwerveModule 一樣用 turnServoReversed）
+        // 3-1 取得硬體、設定伺服方向
         SwerveSubsystem.enableBulkRead(hardwareMap);
         for (int i = 0; i < 4; i++) {
             podNames[i] = pods[i].podName;
@@ -157,7 +128,6 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
             maxVolts[i] = Math.max(maxVolts[i], Math.min(volts, lastVolts[i]));
 
             // 6-2 回授方向：只在這顆 pod 有出力時累積
-            // * 編碼器方向跟著 turnServoReversed，反轉時電壓變化要乘 -1
             double deltaVolts = volts - lastVolts[i];
             boolean powered = isSelected(selectIndex, i) && commandPower != 0.0;
             if (powered && Math.abs(deltaVolts) < kWrapJumpVolts) {
@@ -180,7 +150,7 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
     /** 回授方向判斷結果 */
     private String feedbackText(int i) {
         if (Math.abs(feedbackSumVolts[i]) < kFeedbackDecideVolts) return "（再轉一下）";
-        return feedbackSumVolts[i] > 0 ? "OK" : "錯誤！先看線有沒有插到別顆，做法見調參網頁第 2 步";
+        return feedbackSumVolts[i] > 0 ? "OK" : "錯誤！先看線有沒有插到別顆，做法見調參網頁「伺服方向與電壓」";
     }
 
     // =====================================================================
@@ -199,7 +169,6 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
 
             telemetry.addLine();
             telemetry.addLine("[" + podNames[i] + "]  回授：" + feedbackText(i));
-            // * 對應 Constants 裡這顆 PodConfig 的 analogMinVolts / analogMaxVolts / turnServoReversed
             telemetry.addLine(String.format("analogMinVolts = %s",
                     measured ? String.format("%.3f", minVolts[i]) : "--"));
             telemetry.addLine(String.format("analogMaxVolts = %s",

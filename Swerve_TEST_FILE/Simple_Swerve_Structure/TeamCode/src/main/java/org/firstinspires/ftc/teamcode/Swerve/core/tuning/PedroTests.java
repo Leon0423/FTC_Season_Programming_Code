@@ -26,31 +26,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Pedro 的三種測試：底盤、演算法跟 Swerve_Autonomous 用同一份 PedroConstants
- *   Hold   目標突然移開 6 in、轉開 40°，看車子回得來嗎（代替用手推歪）
- *   Run    直線或曲線來回跑，記下每一趟的時間、誤差、離路線最遠多少；
- *          recover = 每一趟都故意從偏掉、歪掉的地方出發，比較 Foresight 選項用
- *   Dash   全速衝再滑行，量最高速與自然減速度；reverse = 倒著衝回來
- *   Brake  幾種速度各煞一次，量前進與旋轉的煞車距離
- *
- * 座標：以「開始那一刻的車子」為原點，x 往前、y 往左，單位 in / deg（跟 Pedro 一樣）
- *
- * 檔案分區：
- *   1. 共同：建立 Follower、定位
- *   2. Hold
- *   3. Run
- *   4. Dash
- *   5. Brake
- */
+/** Pedro 的三種測試：底盤、演算法跟 Swerve_Autonomous 用同一份 PedroConstants */
 final class PedroTests {
 
     // =====================================================================
     // 1. 共同：建立 Follower、定位
     // =====================================================================
 
-    private static final double kRowSec = 0.04;              // 單位 s：多久記一筆（鎖死，不調）
-    private static final double kLostInches = 16.0;          // 單位 in：離目標或路線這麼遠 = 失控
+    private static final double kRowSec = 0.04;              // 多久記一筆
+    private static final double kLostInches = 16.0;          // 離目標或路線這麼遠 = 失控
 
     private PedroTests() {
     }
@@ -83,10 +67,7 @@ final class PedroTests {
         return Math.toDegrees(Angle.normalizeSigned(rad));
     }
 
-    /**
-     * 把 SwerveSubsystem 讀到的位置轉給 Pedro
-     * * 主迴圈每圈已經讀過一次 Pinpoint，這裡只換算單位與原點，不會多一次通訊
-     */
+    /** 把 SwerveSubsystem 讀到的位置轉給 Pedro */
     private static final class SubsystemLocalizer implements Localizer {
         private final SwerveSubsystem swerve;
         private final Pose2d origin;
@@ -112,7 +93,6 @@ final class PedroTests {
 
         @Override
         public void update() {
-            // 主迴圈的 swerve.periodic() 已經讀過了
         }
 
         @Override
@@ -122,7 +102,6 @@ final class PedroTests {
 
         @Override
         public void reset() {
-            // 原點固定在起點
         }
     }
 
@@ -133,10 +112,10 @@ final class PedroTests {
     static final class Hold extends TunerTest {
         // 2-1 每個目標 { 往前 in, 車頭 deg }，各停 kHoldSec 秒（鎖死，不調）
         private static final double[][] kTargets = {{0, 0}, {6, 0}, {0, 0}, {0, 40}, {0, 0}};
-        private static final double kFirstSec = 0.4;             // 單位 s：第一個目標只是準備
-        private static final double kHoldSec = 1.8;              // 單位 s
+        private static final double kFirstSec = 0.4;             // 第一個目標只是準備
+        private static final double kHoldSec = 1.8;
 
-        private double translationP, headingP;   // 這次測試真正用的值（begin() 才讀）
+        private double translationP, headingP;
         private Follower follower;
         private int current = -1;
         private double lastRowSec = -1.0;
@@ -189,20 +168,14 @@ final class PedroTests {
     // 3. Run：直線或曲線來回
     // =====================================================================
 
-    /**
-     * {"shape":"line"、"curve" 或 "recover", "distanceIn":24, "legs":6}
-     * 可以另外加 Foresight 選項（只影響這一次測試，不寫 = 用 PedroConstants 3-1-1）：
-     *   "pedroHeadingDriveRatio":0.5, "pedroBrakeAtEnd":true, "pedroTranslationToleranceIn":2.5,
-     *   "pedroHeadingToleranceDeg":11.25, "pedroCosineScale":false
-     */
+    /** {"shape":"line"、"curve" 或 "recover", "distanceIn":24, "legs":6} */
     static final class Run extends TunerTest {
-        private static final double kPauseSec = 0.6;             // 單位 s：到點後停多久再走下一趟（鎖死，不調）
+        private static final double kPauseSec = 0.6;             // 到點後停多久再走下一趟
 
         // 3-0 recover：路線故意離車子這麼遠、歪這麼多（鎖死，不調）
-        // * 走得很準時這五個選項幾乎沒有作用，要偏超過容許值的 2 倍才比得出差別
-        private static final double kRecoverOffsetIn = 6.0;      // 單位 in
-        private static final double kRecoverTurnDeg = 45.0;      // 單位 deg
-        private static final double kOnPathIn = 1.0;             // 單位 in：離路線這麼近，而且
+        private static final double kRecoverOffsetIn = 6.0;
+        private static final double kRecoverTurnDeg = 45.0;
+        private static final double kOnPathIn = 1.0;             // 離路線這麼近
         private static final double kOnPathRad = Math.toRadians(5.0);   // 車頭差這麼少，才算回到路線上
 
         private final boolean isCurve;
@@ -210,7 +183,7 @@ final class PedroTests {
         private final boolean brakeAtEnd, cosineScale;
         private final double distanceIn;
         private final int legs;
-        private double translationP, headingP;   // 這次測試真正用的值（begin() 才讀）
+        private double translationP, headingP;
         private final Path[] paths;                              // { 去, 回 }
         private final List<Leg> done = new ArrayList<>();
         private Follower follower;
@@ -229,12 +202,10 @@ final class PedroTests {
                     ? new Path[]{curve(start, corner, end).linear(start, end), curve(end, corner, start).linear(end, start)}
                     : json.optString("shape").equals("recover") ? recoverPaths(distanceIn)
                     : new Path[]{line(start, end).constant(0), line(end, start).constant(0)};
-            // * 路徑限速（0.7 以上等於沒限），不填就是全速；寫法跟 Swerve_Autonomous 的限速一樣
             double maxPathSpeed = readRange(json, "maxPathSpeed", 0.2, 1.0, 1.0);
             if (maxPathSpeed < 1.0) {
                 for (int i = 0; i < 2; i++) paths[i] = paths[i].with(PedroConstants.foresightConfig.maxPathSpeed.at(maxPathSpeed));
             }
-            // * 先檢查完選項；begin() 才真的設定
             headingDriveRatio = readRange(json, "pedroHeadingDriveRatio", 0.0, 1.0, PedroConstants.kHeadingDriveRatio);
             translationToleranceIn = readRange(json, "pedroTranslationToleranceIn", 0.5, 12.0, PedroConstants.kTranslationalDeviationToleranceIn);
             headingToleranceRad = Math.toRadians(readRange(json, "pedroHeadingToleranceDeg", 1.0, 90.0, PedroConstants.kHeadingDeviationToleranceDeg));
@@ -261,7 +232,6 @@ final class PedroTests {
             translationP = host.pedro.translationP;
             headingP = host.pedro.headingP;
             follower = createFollower(host);
-            // * createFollower() 剛設回 3-1-1 的值，這裡才換成這次要比較的
             ForesightConfig config = PedroConstants.foresightConfig;
             config.headingDriveRatio.set(headingDriveRatio);
             config.brakeAtEnd.set(brakeAtEnd);
@@ -280,7 +250,7 @@ final class PedroTests {
             }
             follower.update(host.loopSec);
 
-            // 3-3 記錄；離路線太遠就停
+            // 3-3 記錄
             Pose pose = follower.pose();
             boolean busy = follower.isBusy();
             Leg watched = leg != null ? leg : done.isEmpty() ? null : done.get(done.size() - 1);
@@ -291,13 +261,12 @@ final class PedroTests {
                 lateralIn = away.magnitude() * Math.signum(away.dot(follower.closestNormal()));
                 leg.maxLateralIn = Math.max(leg.maxLateralIn, Math.abs(lateralIn));
                 double headingErrorRad = Angle.normalizeSigned(closest.heading() - pose.heading());
-                // * 只記第一次：之後在終點前煞車的小晃動跟選項無關，算進來反而比不出差別
                 if (leg.recoverSec < 0.0 && Math.abs(lateralIn) < kOnPathIn && Math.abs(headingErrorRad) < kOnPathRad) {
                     leg.recoverSec = tSec - legStartSec;
                 }
                 if (Math.abs(lateralIn) > kLostInches) return "離路線太遠，已停車：檢查里程計方向";
             }
-            if (watched != null) watched.watchOvershoot(pose);   // * 到點後的休息時間也要看，衝過頭常常在那時發生
+            if (watched != null) watched.watchOvershoot(pose);
             if (tSec - lastRowSec >= kRowSec) {
                 lastRowSec = tSec;
                 addRow(tSec, watched == null ? 0 : leg != null ? done.size() + 1 : done.size(), pose.x(), pose.y(),
@@ -357,7 +326,7 @@ final class PedroTests {
             private double timeSec, finalIn, finalDeg;
             private double maxLateralIn = 0.0;       // 離路線最遠多少
             private double overshootIn = 0.0;        // 沿終點方向衝過頭多少
-            private double recoverSec = -1.0;        // 出發後多久第一次回到路線上；-1 = 還沒
+            private double recoverSec = -1.0;        // 出發後多久第一次回到路線上
 
             Leg(Path path) {
                 this.path = path;
@@ -385,22 +354,22 @@ final class PedroTests {
     }
 
     // =====================================================================
-    // 4. Dash：全速衝，再放掉油門滑行（跟 Pedro 官方的 Foresight 調參同一套量法）
+    // 4. Dash：全速衝，再放掉油門滑行
     // =====================================================================
 
-    /** {"distanceIn":48, "reverse":false}；reverse = 倒著衝，接在往前的後面，車子就會自己回到起點 */
+    /** {"distanceIn":48, "reverse":false} */
     static final class Dash extends TunerTest {
         // 4-1 鎖死的小參數（不調）
-        private static final double kCoastStartInPerSec = 30.0;  // 先煞到這麼慢才開始量滑行，避免滑太遠
+        private static final double kCoastStartInPerSec = 30.0;
         private static final double kCoastEndInPerSec = 2.0;     // 慢到這樣就算停
-        private static final double kMaxSec = 8.0;               // 單位 s：超過就放棄
+        private static final double kMaxSec = 8.0;               // 超過就放棄
 
         private final double distanceIn;
-        private final double direction;                          // +1 = 往前、-1 = 倒著
+        private final double direction;
         private Localizer localizer;
         private Drivetrain drivetrain;
         private int phase = 0;                                   // 0 = 全速、1 = 煞車、2 = 滑行、3 = 結束
-        private double maxSpeed = 0.0;                           // 單位 in/s：低通後的車速
+        private double maxSpeed = 0.0;                           // 單位 in/s，低通後的車速
         private double coastSpeed, coastStartIn, decel = 0.0;
 
         Dash(SwerveTuner host, JSONObject json) {
@@ -419,14 +388,13 @@ final class PedroTests {
         @Override
         String step(double tSec) {
             Pose pose = localizer.pose();
-            double speed = direction * localizer.twist().toVector2D().x();   // 往要去的方向的速度 (in/s)
+            double speed = direction * localizer.twist().toVector2D().x();
             double goneIn = direction * pose.x();
-            if (goneIn < -3.0) return "車子走的方向反了：檢查驅動馬達方向與里程計方向";
+            if (goneIn < -3.0) return "車子走的方向反了：先到「輪子零點與往前滾」看輪子往哪邊滾，再到「里程計（Pinpoint）」重推一次";
             if (Math.abs(pose.y()) > 18.0) return "車子往旁邊走：檢查輪子零點與里程計方向";
             if (tSec > 1.5 && goneIn < 6.0) return "車子沒有前進：檢查驅動馬達與里程計";
 
             if (phase == 0) {
-                // * 歪掉時轉回來；最高速取最後幾圈的平均（低通）
                 drivetrain.drive(new DrivePowers(direction, 0, holdStraight(localizer)), false);
                 maxSpeed += 0.2 * (speed - maxSpeed);
                 if (goneIn >= distanceIn) phase = 1;
@@ -440,7 +408,6 @@ final class PedroTests {
             } else {
                 drivetrain.stop(false);
                 if (speed < kCoastEndInPerSec) {
-                    // 減速度 = (v0² − v1²) / (2 × 距離)
                     double coastIn = goneIn - coastStartIn;
                     if (coastIn < 0.5) return "沒有量到滑行：檢查里程計的速度";
                     decel = (coastSpeed * coastSpeed - speed * speed) / (2.0 * coastIn);
@@ -463,25 +430,25 @@ final class PedroTests {
     }
 
     // =====================================================================
-    // 5. Brake：幾種速度各煞一次，量煞車要多遠（跟 Pedro 官方的 Forward / Heading Braking 同一套量法）
+    // 5. Brake：幾種速度各煞一次，量煞車要多遠
     // =====================================================================
 
-    /** {}：先前後來回跑 6 趟，再左右轉 6 次；網頁用「速度、距離」算出 PedroConstants 3-1-0 的煞車數字 */
+    /** {}：先前後來回跑 6 趟，再左右轉 6 次 */
     static final class Brake extends TunerTest {
         // 5-1 鎖死的小參數（不調）
         private static final double[] kDrivePowers = {0.7, 0.7, 0.5, 0.5, 0.35, 0.35};   // 一正一反，車子會自己回來
         private static final double[] kTurnPowers = {0.6, 0.6, 0.4, 0.4, 0.25, 0.25};
-        private static final double kDriveIn = 30.0;             // 單位 in：每一趟跑多遠才煞車
-        private static final double kTurnSec = 1.2;              // 單位 s：每次轉多久才煞車
-        private static final double kRestSec = 0.35;             // 單位 s：停住之後再等多久
-        private static final double kStillInPerSec = 2.0;        // 單位 in/s：比這慢就算停住（里程計的速度本來就會跳一點）
-        private static final double kStillRadPerSec = 0.1;       // 單位 rad/s
-        private static final double kStuckSec = 4.0;             // 單位 s：一趟最多這麼久
+        private static final double kDriveIn = 30.0;             // 每一趟跑多遠才煞車
+        private static final double kTurnSec = 1.2;              // 每次轉多久才煞車
+        private static final double kRestSec = 0.35;             // 停住之後再等多久
+        private static final double kStillInPerSec = 2.0;
+        private static final double kStillRadPerSec = 0.1;
+        private static final double kStuckSec = 4.0;             // 一趟最多這麼久
 
         private Localizer localizer;
         private Drivetrain drivetrain;
         private int trial = 0;
-        private boolean braking = false, facing = false;         // facing = 車頭已經轉回來
+        private boolean braking = false, facing = false;
         private double phaseStartSec = 0.0, stillSec = 0.0, lastSec = 0.0;
         private double turnedRad = 0.0, lastHeadingRad = 0.0;    // 連續角度：轉超過半圈也不會跳
         private Pose from;                                       // 這一趟從哪裡開始

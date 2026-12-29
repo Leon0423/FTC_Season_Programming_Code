@@ -9,22 +9,8 @@ import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * 調參網頁的一次測試（共同部分）；實際的測試見 TurnTests、DriveTests、RouteTest、PedroTests、MechanismTests
- *
- * 誰在哪個執行緒跑：
- *   建構子（檢查參數）      HTTP 執行緒：參數寫錯馬上丟例外，車子完全不會動
- *   begin()、step()、end()  主迴圈
- *   appendRows()、toJson()  HTTP 執行緒：測試還在跑時就能一段一段拿資料，網頁的曲線才會跟著機器動
- *
+ * 調參網頁的一次測試（共同部分）
  * ! rows 由主迴圈寫、HTTP 執行緒讀：只能用 addRow() 加，不可以改舊的資料
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 建構子
- *   3. 每種測試要寫的部分
- *   4. 記錄資料
- *   5. 結果 JSON
- *   6. 工具方法
  */
 abstract class TunerTest {
 
@@ -32,14 +18,14 @@ abstract class TunerTest {
     // 1. 欄位
     // =====================================================================
 
-    static final double kMaxTestSec = 60.0;       // 單位 s：一次測試最長時間
+    static final double kMaxTestSec = 60.0;       // 一次測試最長時間
 
-    // 1-1 測試內容（建構後不變；totalSec 由子類別的建構子算）
+    // 1-1 測試內容
     final SwerveTuner host;
-    final String kind;                            // 測試種類，例如 "pid"、"route"
+    final String kind;
     final boolean movesRobot;                     // true = 整台車會動
-    final int stopCount;                          // 電腦送出時看到的 STOP 次數，-1 = 沒給（不檢查）
-    double totalSec;                              // 單位 s
+    final int stopCount;
+    double totalSec;
     private final String[] columns;               // rows 每一欄的名稱
     private final String paramsJson;              // 電腦送來的參數，原樣放回結果
 
@@ -73,17 +59,17 @@ abstract class TunerTest {
     // 3. 每種測試要寫的部分
     // =====================================================================
 
-    /** 開始前一次；丟例外 = 不能開始 */
+    /** 開始前一次 */
     abstract void begin() throws JSONException;
 
-    /** 每圈一次：輸出並記錄；回傳 null = 繼續，回傳文字 = 立刻中止（文字是原因） */
+    /** 每圈一次：輸出並記錄 */
     abstract String step(double tSec);
 
-    /** 測試結束時呼叫（跑完、故障、網頁按 STOP）：把測試中暫時改掉的設定改回來 */
+    /** 測試結束時呼叫：把測試中暫時改掉的設定改回來 */
     void end() {
     }
 
-    /** true = 提早做完了（不用等到 totalSec） */
+    /** true = 提早做完了 */
     boolean isDone() {
         return false;
     }
@@ -107,14 +93,14 @@ abstract class TunerTest {
     // 4. 記錄資料
     // =====================================================================
 
-    /** 記下測試開始時的增益與電壓（主迴圈，begin() 之後） */
+    /** 記下測試開始時的增益與電壓 */
     void recordStart() {
         for (int i = 0; i < 4; i++) turnGains[i] = host.modules[i].getTurnPidf();
         headingKp = host.drive.headingHoldKp;
         voltsStart = voltsMin = host.swerve.getBatteryVolts();
     }
 
-    /** 加一筆；順序跟 columns 一樣 */
+    /** 加一筆 */
     void addRow(double... values) {
         float[] row = new float[values.length];
         for (int i = 0; i < row.length; i++) row[i] = (float) values[i];
@@ -142,7 +128,7 @@ abstract class TunerTest {
     }
 
     // =====================================================================
-    // 5. 結果 JSON（HTTP 執行緒，跑完之後）
+    // 5. 結果 JSON
     // =====================================================================
 
     synchronized String toJson() {
@@ -173,7 +159,7 @@ abstract class TunerTest {
         if (totalSec > kMaxTestSec) throw new IllegalArgumentException("測試太長，最多 " + (int) kMaxTestSec + " 秒");
     }
 
-    /** 讀一個數字並檢查範圍，超出就丟例外（會變成 400）；fallback = null 代表一定要給 */
+    /** 讀一個數字並檢查範圍，超出就丟例外（會變成 400） */
     static double readRange(JSONObject json, String key, double min, double max, Double fallback) {
         if (!json.has(key) && fallback != null) return fallback;
         double value = json.optDouble(key, Double.NaN);
@@ -183,7 +169,7 @@ abstract class TunerTest {
         return value;
     }
 
-    /** 小數以 3 位小數加到字串（幾千個數字時，比 String.format 快很多） */
+    /** 小數以 3 位小數加到字串 */
     private static void appendFixed(StringBuilder sb, float value) {
         long scaled = Math.round(value * 1000.0);
         if (scaled < 0) sb.append('-');

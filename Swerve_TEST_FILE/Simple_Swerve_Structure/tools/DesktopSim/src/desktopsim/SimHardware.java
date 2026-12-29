@@ -13,6 +13,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.I2cDeviceSynchSimple;
 import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
@@ -27,6 +28,7 @@ import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.IntakeConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 
 import java.lang.reflect.InvocationHandler;
@@ -39,26 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * 假硬體：把 RobotPhysics 接到「真正的」SwerveModule / SwerveSubsystem
- *
- * 用法：
- *   RobotPhysics physics = new RobotPhysics();
- *   SimHardware hardware = new SimHardware(physics, 亂數種子);
- *   SwerveSubsystem swerve = new SwerveSubsystem(hardware);   // 跟實車同一份程式
- *   每圈：swerve.periodic() → 控制 → hardware.advance(這一圈的時間)
- *
- * * 控制程式不另外抄一份，改了 TeamCode，模擬就跟著改
- *
- * 檔案分區：
- *   1. 欄位（可調的雜訊、延遲、故障）
- *   2. 建構子
- *   3. 推進時間
- *   4. HardwareMap 介面
- *   5. 飛輪、送球、砲台
- *   6. 假 Pinpoint
- *   7. 工具方法
- */
+/** 假硬體：把 RobotPhysics 接到「真正的」SwerveModule / SwerveSubsystem */
 public final class SimHardware extends HardwareMap {
 
     // =====================================================================
@@ -69,37 +52,40 @@ public final class SimHardware extends HardwareMap {
 
     // 1-1 雜訊與延遲（假設值）
     public double encoderNoiseDeg = 0.4;       // 轉向編碼器雜訊（標準差）
-    public double velNoiseMps = 0.01;          // Pinpoint 速度雜訊（標準差）
-    public double writeDelaySec = 0.004;       // 讀完感測器到功率寫進硬體的時間
-    public double pinpointLagSec = 0.004;      // Pinpoint 資料比現在舊多少
+    public double velNoiseMps = 0.01;
+    public double writeDelaySec = 0.004;
+    public double pinpointLagSec = 0.004;
 
     // 1-2 故障注入
     public final boolean[] driveWiredBackwards = new boolean[4];   // 驅動馬達方向接反
     public final boolean[] servoWiredBackwards = new boolean[4];   // 轉向伺服方向接反
+    public final boolean[] turnMountedBackwards = new boolean[4];
     public final double[] offsetErrorDeg = new double[4];          // 零點歪掉（單位 deg）
     public final boolean[] encoderDead = new boolean[4];           // 轉向編碼器斷線：電壓停在原地
-    public double encoderSeamDeg = 0.0;                            // 編碼器接縫：離 0°/360° 這麼近時電壓會亂跳（單位 deg）
-    public final int[] wiredTo = {0, 1, 2, 3};                     // 程式的第 i 顆 pod 實際接到哪一顆（名稱填反用）
+    public double encoderSeamDeg = 0.0;
+    public final int[] wiredTo = {0, 1, 2, 3};
     public boolean pinpointDead = false;       // true = I2C 讀取失敗（新韌體：全部回傳 0）
-    public boolean pinpointRebooted = false;   // true = 斷電後剛接回來：位置與朝向從 0 重新算（處理完自動變回 false）
-    public boolean podsUnplugged = false;      // true = 兩條里程輪線都掉了：位置不會動，但朝向正常
-    public boolean hubImuDead = false;         // true = Control Hub IMU 讀取失敗（SDK 回傳 yaw 0、時間 0）
-    public boolean xPodReversed = false;       // Pinpoint 前後方向的里程輪設反
-    public boolean yPodReversed = false;       // Pinpoint 左右方向的里程輪設反
-    public double trueXPodOffsetMm = GyroConstants.kPinpointXPodOffsetMm;   // 里程輪實際裝在哪裡（單位 mm）；
-    public double trueYPodOffsetMm = GyroConstants.kPinpointYPodOffsetMm;   // 跟程式設定的不一樣時，原地轉位置就會畫圓
+    public boolean pinpointRebooted = false;   // true = 斷電後剛接回來：位置與朝向從 0 重新算
+    public boolean podsUnplugged = false;      // true = 兩條里程輪線都掉了：位置不會動
+    public boolean hubImuDead = false;         // true = Control Hub IMU 讀取失敗
+    public boolean xPodReversed = false;
+    public boolean yPodReversed = false;
+    public double trueXPodOffsetMm = GyroConstants.kPinpointXPodOffsetMm;
+    public double trueYPodOffsetMm = GyroConstants.kPinpointYPodOffsetMm;
 
-    public double turretMountErrorDeg = 0.0;   // 砲台編碼器實際裝的角度跟 kEncoderOffsetDeg 差多少（單位 deg）
+    public double turretMountErrorDeg = 0.0;
+    public boolean turretEncoderDead = false;  // true = 砲台編碼器斷線，讀到 0 V
 
-    public Runnable onPinpointRead = () -> { };   // 程式每次讀 Pinpoint 時呼叫（DriverHub 用）
+    public Runnable onPinpointRead = () -> { };
 
-    public boolean turretUsed = false;         // true = 程式給過砲台功率（DriverHub 按 INIT 時歸零）
+    public boolean turretUsed = false;         // true = 程式轉過砲台
 
     // 1-3 統計
     public int hubWrites = 0;                  // 馬達 + 伺服寫入次數
     public int voltageReads = 0;
 
     // 1-4 內部
+    private final TurretConfig turret;         // 模擬的是哪一座砲台
     private final Random random;
     private final Map<String, Object> devices = new HashMap<>();
     private final double[] commandedDrive = new double[4];   // 程式寫下的功率（還沒生效）
@@ -107,21 +93,28 @@ public final class SimHardware extends HardwareMap {
     private final boolean[] commandedBrake = {true, true, true, true};
     private final boolean[] driveReversed = new boolean[4];
     private final boolean[] servoReversed = new boolean[4];
-    private final double[] lastVolts = new double[4];        // 編碼器上一次的電壓（斷線時停在這裡）
+    private final double[] lastVolts = new double[4];
     private final SimPinpoint pinpoint = new SimPinpoint();
-    private double hubImuOffsetRad = Math.toRadians(100.0);  // * 故意差 100°：真的 IMU 開機時的 0° 也不會剛好是場地的 0°
-    private double sensedX, sensedY, sensedHeading, sensedVx, sensedVy, sensedOmega;   // Pinpoint 看到的（物理座標）
-    private double lastX, lastY, lastHeading;                // 上一次取樣時車子真正的位置與朝向
-    private double xPodOffsetMm = trueXPodOffsetMm;          // 程式設定的里程輪位置（setOffsets）
+    private double hubImuOffsetRad = Math.toRadians(100.0);
+    private double sensedX, sensedY, sensedHeading, sensedVx, sensedVy, sensedOmega;
+    private double lastX, lastY, lastHeading;
+    private double xPodOffsetMm = trueXPodOffsetMm;
     private double yPodOffsetMm = trueYPodOffsetMm;
+    private boolean xPodFlipped = false, yPodFlipped = false;
 
     // =====================================================================
     // 2. 建構子
     // =====================================================================
 
     public SimHardware(RobotPhysics physics, long seed) {
+        this(physics, seed, TurretConstants.kMain);
+    }
+
+    /** shortcut: 只有一座砲台的硬體 */
+    public SimHardware(RobotPhysics physics, long seed, TurretConfig turret) {
         super(new SimContext(), null);
         this.physics = physics;
+        this.turret = turret;
         random = new Random(seed);
 
         // 2-1 控制程式的時鐘換成模擬時間
@@ -161,15 +154,24 @@ public final class SimHardware extends HardwareMap {
             if (m.getName().equals("setPower")) physics.feeding = (Double) a[0] * Intake.Mode.SHOOT.feederPower > 0.0;
             return defaultValue(m);
         }));
-        if (TurretConstants.kType == TurretConstants.Type.CR) {
-            devices.put(TurretConstants.kServoName, proxy(CRServo.class, (o, m, a) -> {
+        if (turret.type == TurretConstants.Type.SERVO) {
+            devices.put(turret.servoName, proxy(Servo.class, (o, m, a) -> {
+                if (m.getName().equals("setPosition")) {
+                    double servoDeg = ((Double) a[0] - turret.centerPosition) * TurretConstants.kServoRangeDeg;
+                    physics.turretServoRad = Math.toRadians(servoDeg / TurretConstants.kGearRatio * turret.direction);
+                    turretUsed = true;
+                }
+                return defaultValue(m);
+            }));
+        } else {
+            devices.put(turret.servoName, proxy(CRServo.class, (o, m, a) -> {
                 if (m.getName().equals("setPower")) {
-                    physics.turretPower = (Double) a[0] * TurretConstants.kDirection;
+                    physics.turretPower = (Double) a[0] * turret.direction;
                     turretUsed |= physics.turretPower != 0.0;
                 }
                 return defaultValue(m);
             }));
-            devices.put(TurretConstants.kEncoderName, new AnalogInput(proxy(AnalogInputController.class, (o, m, a) ->
+            devices.put(turret.encoderName, new AnalogInput(proxy(AnalogInputController.class, (o, m, a) ->
                     m.getName().equals("getAnalogInputVoltage") ? turretVolts() : defaultValue(m)), 0));
         }
     }
@@ -184,10 +186,10 @@ public final class SimHardware extends HardwareMap {
         double lag = Math.min(pinpointLagSec, loopSec * 0.4);
         physics.step(delay);
         for (int i = 0; i < 4; i++) {
-            int wheel = wiredTo[i];   // 名稱填反時，程式的第 i 顆會動到別顆輪子
+            int wheel = wiredTo[i];
             PodConfig config = DriveConstants.kAllPods[wheel];
             boolean driveFlip = driveReversed[i] != (config.driveMotorReversed != driveWiredBackwards[wheel]);
-            boolean servoFlip = servoReversed[i] != (config.turnServoReversed != servoWiredBackwards[wheel]);
+            boolean servoFlip = servoReversed[i] != (config.turnServoReversed != servoWiredBackwards[wheel] != turnMountedBackwards[wheel]);
             physics.drivePower[wheel] = driveFlip ? -commandedDrive[i] : commandedDrive[i];
             physics.turnPower[wheel] = servoFlip ? -commandedTurn[i] : commandedTurn[i];
             physics.driveBrake[wheel] = commandedBrake[i];
@@ -214,7 +216,6 @@ public final class SimHardware extends HardwareMap {
         pinpoint.setHeading(pinpoint.heading, AngleUnit.RADIANS);   // 換算關係照新的位置重算
     }
 
-    /** 程式最近一次從 Pinpoint 讀到的位置（m / rad，程式自己的座標） */
     public SwerveMath.Pose2d getPinpointPose() {
         return new SwerveMath.Pose2d(pinpoint.x, pinpoint.y, pinpoint.heading);
     }
@@ -247,20 +248,15 @@ public final class SimHardware extends HardwareMap {
         sensedOmega = physics.omega + random.nextGaussian() * velNoiseMps;
     }
 
-    /**
-     * 場地向量經過兩顆里程輪之後的樣子（方向設反的那顆會變號）
-     * 旋轉時里程輪也會滾，Pinpoint 用「程式設定的安裝位置」扣掉；設定跟實際不同就會扣錯
-     */
+    /** 場地向量經過兩顆里程輪之後的樣子（方向設反的那顆會變號） */
     private double[] throughPods(double fieldX, double fieldY, double turnRad) {
         double cos = Math.cos(physics.headingRad), sin = Math.sin(physics.headingRad);
-        double forward = (fieldX * cos + fieldY * sin) * (xPodReversed ? -1 : 1)
-                + turnRad * (xPodOffsetMm - trueXPodOffsetMm) / 1000.0;
-        double left = (-fieldX * sin + fieldY * cos) * (yPodReversed ? -1 : 1)
-                - turnRad * (yPodOffsetMm - trueYPodOffsetMm) / 1000.0;
+        int signX = xPodReversed != xPodFlipped ? -1 : 1, signY = yPodReversed != yPodFlipped ? -1 : 1;
+        double forward = (fieldX * cos + fieldY * sin) * signX + turnRad * (xPodOffsetMm - signX * trueXPodOffsetMm) / 1000.0;
+        double left = (-fieldX * sin + fieldY * cos) * signY - turnRad * (yPodOffsetMm - signY * trueYPodOffsetMm) / 1000.0;
         return new double[]{forward * cos - left * sin, forward * sin + left * cos};
     }
 
-    /** 程式寫給第 i 顆驅動馬達 / 轉向伺服的功率 */
     public double getDrivePower(int pod) {
         return commandedDrive[pod];
     }
@@ -289,7 +285,7 @@ public final class SimHardware extends HardwareMap {
 
     @Override
     public <T> List<T> getAll(Class<? extends T> type) {
-        return new ArrayList<>();   // 沒有 LynxModule：bulk read 設定會直接略過
+        return new ArrayList<>();
     }
 
     private Object driveCall(int pod, Method method, Object[] args) {
@@ -330,7 +326,7 @@ public final class SimHardware extends HardwareMap {
         PodConfig config = DriveConstants.kAllPods[wheel];
         double angleRad = physics.wheelAngleRad[wheel] + Math.toRadians(random.nextGaussian() * encoderNoiseDeg);
         double rawRad = Math.toRadians(config.fallbackOffsetDeg + offsetErrorDeg[wheel])
-                + (config.turnServoReversed ? -angleRad : angleRad);
+                + (config.turnServoReversed != turnMountedBackwards[wheel] ? -angleRad : angleRad);
         double turns = rawRad / (2 * Math.PI);
         double turn = turns - Math.floor(turns);
         if (360 * Math.min(turn, 1 - turn) < encoderSeamDeg && random.nextBoolean()) turn = random.nextDouble();
@@ -345,7 +341,7 @@ public final class SimHardware extends HardwareMap {
     // 5. 飛輪、送球、砲台
     // =====================================================================
 
-    /** 跟 SDK 一樣：RUN_USING_ENCODER 時 setPower(0) 是「目標轉速 0」，會急煞；斷電滑行要用 setMotorDisable() */
+    /** 跟 SDK 一樣：RUN_USING_ENCODER 時 setPower(0) 是「目標轉速 0」，會急煞 */
     private Object flywheelCall(Method method, Object[] args) {
         switch (method.getName()) {
             case "setMode":
@@ -358,7 +354,7 @@ public final class SimHardware extends HardwareMap {
                 return null;
             case "setPower":
                 physics.flywheelPower = (Double) args[0];
-                physics.flywheelTargetTicksPerSec = 0.0;   // 模擬只會用到 setPower(0)
+                physics.flywheelTargetTicksPerSec = 0.0;
                 physics.flywheelEnabled = true;
                 return null;
             case "setVelocity":
@@ -377,9 +373,10 @@ public final class SimHardware extends HardwareMap {
 
     /** 砲台角度 → 類比編碼器電壓 */
     private double turretVolts() {
+        if (turretEncoderDead) return 0.0;
         double angleRad = physics.turretAngleRad + Math.toRadians(random.nextGaussian() * encoderNoiseDeg);
-        double turns = (Math.toRadians(TurretConstants.kEncoderOffsetDeg + turretMountErrorDeg)
-                + angleRad * TurretConstants.kEncoderDirection) / (2 * Math.PI);
+        double turns = (Math.toRadians(turret.encoderOffsetDeg + turretMountErrorDeg)
+                + angleRad * turret.encoderDirection) / (2 * Math.PI);
         return TurretConstants.kAnalogMinVolts + (turns - Math.floor(turns))
                 * (TurretConstants.kAnalogMaxVolts - TurretConstants.kAnalogMinVolts);
     }
@@ -388,7 +385,7 @@ public final class SimHardware extends HardwareMap {
     // 6. 假 Pinpoint
     // =====================================================================
 
-    /** 介面跟真的一樣；位置座標可以被 setPosX / setPosY / setHeading 重設 */
+    /** 介面跟真的一樣 */
     private final class SimPinpoint extends GoBildaPinpointDriver {
         private double frameRotRad, frameX, frameY;   // 物理座標 → 回報座標
         private double x, y, heading, velX, velY, velOmega;
@@ -410,6 +407,8 @@ public final class SimHardware extends HardwareMap {
             }
             if (pinpointRebooted) {
                 pinpointRebooted = false;
+                setOffsets(0, 0, DistanceUnit.MM);
+                setEncoderDirections(EncoderDirection.FORWARD, EncoderDirection.FORWARD);
                 frameRotRad = -sensedHeading;
                 frameX = -(sensedX * Math.cos(frameRotRad) - sensedY * Math.sin(frameRotRad));
                 frameY = -(sensedX * Math.sin(frameRotRad) + sensedY * Math.cos(frameRotRad));
@@ -496,6 +495,8 @@ public final class SimHardware extends HardwareMap {
 
         @Override
         public void setEncoderDirections(EncoderDirection xDirection, EncoderDirection yDirection) {
+            xPodFlipped = xDirection != GyroConstants.kPinpointXPodDirection;
+            yPodFlipped = yDirection != GyroConstants.kPinpointYPodDirection;
         }
 
         @Override

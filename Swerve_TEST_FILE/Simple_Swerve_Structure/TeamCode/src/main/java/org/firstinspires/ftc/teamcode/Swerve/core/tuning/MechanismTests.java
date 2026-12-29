@@ -21,28 +21,13 @@ import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * 飛輪與砲台的測試（只有 FlywheelLive 可以同時開底盤）；跑的是比賽用的 Flywheel、Turret，不另外抄一份控制程式
- *   FlywheelPower  直接給功率，一階一階加大，每階等轉速穩定：算 F
- *   FlywheelSpeed  轉速照順序切換：看 P 好不好
- *   FlywheelLive   轉速跟著網頁的拉桿走，可以送球、同時開底盤：找每個距離要多少 RPM
- *   TurretJog      轉一點點就停：量兩端時，用網頁的按鈕代替手
- *   TurretPower    功率慢慢加大，量推得動的功率（算 F）；再用幾種功率來回轉，量轉速（算 V）
- *   TurretPid      照順序轉到指定角度：看 P、D 好不好
- *   TurretTrack    目標左右來回掃：看跟不跟得上（檢查 V）
- *
+ * 飛輪與砲台的測試
  * ! 砲台要先量「正中間」與「兩端」（Rig.mark）才能測：角度都從正中間算，而且只在兩端之間轉，才不會把線扯斷
- *
- * 檔案分區：
- *   1. Rig：找硬體、記參數
- *   2. FlywheelPower
- *   3. FlywheelSpeed、FlywheelLive
- *   4. 砲台測試的共同部分
- *   5. TurretJog
- *   6. TurretPower
- *   7. TurretPid
- *   8. TurretTrack
  */
 final class MechanismTests {
+
+    // ! 網頁看到「相反」兩個字，就會出現「改好它」的按鈕，改字要一起改
+    private static final String kBackwards = "砲台轉的方向跟角度相反：到「量正中間與兩端」按「往左 3°」，再按「改好它」";
 
     private MechanismTests() {
     }
@@ -81,25 +66,25 @@ final class MechanismTests {
         double flywheelP = FlywheelConstants.kP, flywheelF = FlywheelConstants.kF;
         double turretP = TurretConstants.kP, turretD = TurretConstants.kD;
         double turretF = TurretConstants.kF, turretV = TurretConstants.kV;
+        double turretDeadbandDeg = TurretConstants.kDeadbandDeg, turretMaxPower = TurretConstants.kMaxPower;
 
-        // 1-3 砲台的零點與兩端極限，單位 deg，見 TurretConstants 5-3
+        // 1-3 砲台的零點與兩端極限，單位 deg，見 TurretConstants 6-3
         double turretOffsetDeg = TurretConstants.kEncoderOffsetDeg;
         double turretMinDeg = TurretConstants.kMinAngleDeg, turretMaxDeg = TurretConstants.kMaxAngleDeg;
-        private double turretStartPower = 0.15;                   // 單位 power：推得動的功率；「量 F、V」跑過就換成量到的
+        private double turretStartPower = 0.15;                   // 推得動的功率
 
-        // 1-4 量正中間與兩端：[0] = 正中間，[1]、[2] = 兩端（哪個先量都可以）；NaN = 還沒記
-        private static final double kMinSideDeg = 30.0;           // 單位 deg：兩端離正中間至少要這麼遠，不然沒有空間測
-        private static final double kMaxSpanDeg = 355.0;          // 單位 deg：再大就快要轉一整圈，編碼器的雜訊會讓程式分不出是哪一端
+        // 1-4 量正中間與兩端：[0] = 正中間，[1]、[2] = 兩端（哪個先量都可以）
+        private static final double kMinSideDeg = 30.0;           // 兩端離正中間至少要這麼遠
+        private static final double kMaxSpanDeg = 355.0;          // 再大就快要轉一整圈
         private static final double kJumpRad = Math.toRadians(60.0);
-        private final double[] markDeg = {Double.NaN, Double.NaN, Double.NaN};      // 從正中間轉了幾度（逆時針為正）
+        private final double[] markDeg = {Double.NaN, Double.NaN, Double.NaN};
         private final double[] markRawDeg = new double[3], markVolts = new double[3];
         private String markProblem = "";                          // 兩端都記了但不能用的原因
-        private double lastRawRad = Double.NaN, sweepRad = 0.0;   // 單位 rad：sweepRad = 從正中間連續累計轉了多少
-        private double steadySweepRad = 0.0;                      // 單位 rad：sweepRad 最近約 0.2 秒的平均，記位置用，才不會記到雜訊
+        private double lastRawRad = Double.NaN, sweepRad = 0.0;
+        private double steadySweepRad = 0.0;
         private double minSweepRad = 0.0, maxSweepRad = 0.0;      // 單位 rad：OpMode 開始後轉過的範圍
         private boolean jumped = false;
 
-        /** @param simulated 練習用的砲台是另外裝的，Constants 裡量好的零點與兩端不能拿來用 */
         Rig(HardwareMap hardwareMap, boolean simulated) {
             if (simulated) {
                 turretMinDeg = -180.0;
@@ -107,7 +92,6 @@ final class MechanismTests {
             }
             Host host = new Host();
             host.hardwareMap = hardwareMap;
-            // * 先確認有這個硬體才建立：只有底盤的車，Driver Station 才不會跳一堆找不到硬體的警告
             Flywheel wheel = null;
             if (hardwareMap.tryGet(DcMotorEx.class, FlywheelConstants.kMotorName) != null) {
                 wheel = new Flywheel(null);
@@ -118,10 +102,9 @@ final class MechanismTests {
             }
             flywheel = wheel;
             Turret turning = null;
-            // * SERVO 型是伺服自己定位，沒有 PID 可以調
             if (TurretConstants.kType == TurretConstants.Type.CR
                     && hardwareMap.tryGet(CRServo.class, TurretConstants.kServoName) != null) {
-                turning = new Turret(null);
+                turning = new Turret(null, TurretConstants.kMain);
                 host.RegisterBehavior(turning);
                 turning.Init();
             }
@@ -133,21 +116,18 @@ final class MechanismTests {
             if (flywheel != null) flywheel.setPidf(flywheelP, flywheelF);
             if (turret == null) return;
             turret.setGains(turretP, turretD, turretF, turretV);
+            turret.setLimits(turretDeadbandDeg, turretMaxPower);
             turret.setRange(turretOffsetDeg, turretMinDeg, turretMaxDeg);
         }
 
         // ── 量正中間與兩端 ──────────────────────────────────────────────
 
-        /**
-         * 每圈都要呼叫（測試中也要）：連續累計砲台轉了多少
-         * * 編碼器轉過 360° 會跳回 0°，只看兩個讀數分不出是往哪一邊轉過去的
-         */
+        /** 每圈都要呼叫（測試中也要）：連續累計砲台轉了多少 */
         void trackTurret() {
             if (turret == null) return;
             double rawRad = Math.toRadians(turret.getRawDeg());
             if (Double.isNaN(lastRawRad)) lastRawRad = rawRad;
             double movedRad = SwerveMath.angleWrapRad(rawRad - lastRawRad);
-            // * 0 V / 3.3 V 交界偶爾會讀到一個中間值：一圈就跳這麼多的先不算，下一圈還是這樣才算
             jumped = !jumped && Math.abs(movedRad) > kJumpRad;
             if (jumped) return;
             lastRawRad = rawRad;
@@ -157,9 +137,8 @@ final class MechanismTests {
             maxSweepRad = Math.max(maxSweepRad, sweepRad);
         }
 
-        /** 記下現在的位置；兩端都有了就算出哪個是最小、最大，並換成新的零點與極限 */
+        /** 記下現在的位置 */
         void mark(int point) {
-            // * 位置換過正中間，之前記的兩端就不能用了；三個都記好之前，原本的零點與極限不變
             double rawRad = lastRawRad + (steadySweepRad - sweepRad) * TurretConstants.kEncoderDirection;
             if (point == 0) {
                 markDeg[1] = markDeg[2] = Double.NaN;
@@ -190,7 +169,7 @@ final class MechanismTests {
             return turretMaxDeg - turretMinDeg < 360.0;
         }
 
-        /** 這組極限不能用的原因；空字串 = 可以用 */
+        /** 這組極限不能用的原因 */
         static String rangeProblem(double minDeg, double maxDeg) {
             if (minDeg > -kMinSideDeg || maxDeg < kMinSideDeg) {
                 return String.format(Locale.US, "兩端要在正中間的不同邊，而且都離正中間 %.0f° 以上", kMinSideDeg);
@@ -227,7 +206,7 @@ final class MechanismTests {
             return sb.append(']').toString();
         }
 
-        /** 全部停下來；飛輪斷電滑行，不急煞 */
+        /** 全部停下來 */
         void stop() {
             if (flywheel != null) {
                 flywheel.Stop();
@@ -236,22 +215,21 @@ final class MechanismTests {
             if (turret != null) turret.Stop();
         }
 
-        /** 給網頁的 JSON 欄位；「目前的」與「Constants 裡的」用同一份格式 */
+        /** 給網頁的 JSON 欄位 */
         static String gainsText(double flywheelP, double flywheelF, double turretP, double turretD,
-                                double turretF, double turretV, double offsetDeg, double minDeg, double maxDeg) {
+                                double turretF, double turretV, double deadbandDeg, double maxPower, double offsetDeg, double minDeg, double maxDeg) {
             return String.format(Locale.US, "\"flywheelP\":%.1f,\"flywheelF\":%.3f,\"turretP\":%.3f,"
-                            + "\"turretD\":%.4f,\"turretF\":%.3f,\"turretV\":%.4f,"
+                            + "\"turretD\":%.4f,\"turretF\":%.3f,\"turretV\":%.4f,\"turretDeadbandDeg\":%.2f,\"turretMaxPower\":%.2f,"
                             + "\"turretOffsetDeg\":%.1f,\"turretMinDeg\":%.1f,\"turretMaxDeg\":%.1f",
-                    flywheelP, flywheelF, turretP, turretD, turretF, turretV, offsetDeg, minDeg, maxDeg);
+                    flywheelP, flywheelF, turretP, turretD, turretF, turretV, deadbandDeg, maxPower, offsetDeg, minDeg, maxDeg);
         }
 
         String gainsText() {
-            return gainsText(flywheelP, flywheelF, turretP, turretD, turretF, turretV,
+            return gainsText(flywheelP, flywheelF, turretP, turretD, turretF, turretV, turretDeadbandDeg, turretMaxPower,
                     turretOffsetDeg, turretMinDeg, turretMaxDeg);
         }
 
         static String constantsText() {
-            // 射球用的最低、最高轉速：網頁拿來決定測試要轉多快
             double[] rpm = FlywheelConstants.kRpm;
             double min = rpm[0], max = rpm[0];
             for (double value : rpm) {
@@ -259,11 +237,11 @@ final class MechanismTests {
                 max = Math.max(max, value);
             }
             return gainsText(FlywheelConstants.kP, FlywheelConstants.kF, TurretConstants.kP, TurretConstants.kD,
-                    TurretConstants.kF, TurretConstants.kV, TurretConstants.kEncoderOffsetDeg,
+                    TurretConstants.kF, TurretConstants.kV, TurretConstants.kDeadbandDeg, TurretConstants.kMaxPower, TurretConstants.kEncoderOffsetDeg,
                     TurretConstants.kMinAngleDeg, TurretConstants.kMaxAngleDeg) + String.format(Locale.US,
-                    ",\"flywheelMinRpm\":%.0f,\"flywheelMaxRpm\":%.0f,\"flywheelTicksPerRev\":%.2f,\"flywheelReadyRpm\":%.0f"
+                    ",\"turretDirection\":%.1f,\"turretEncoderDirection\":%.1f,\"flywheelMinRpm\":%.0f,\"flywheelMaxRpm\":%.0f,\"flywheelTicksPerRev\":%.2f,\"flywheelReadyRpm\":%.0f"
                             + ",\"turretReadyDeg\":%.1f,\"flywheelTableIn\":%s,\"flywheelTableRpm\":%s",
-                    min, max, FlywheelConstants.kTicksPerRev, FlywheelConstants.kReadyToleranceRpm,
+                    TurretConstants.kDirection, TurretConstants.kEncoderDirection, min, max, FlywheelConstants.kTicksPerRev, FlywheelConstants.kReadyToleranceRpm,
                     TurretConstants.kReadyToleranceDeg, Arrays.toString(FlywheelConstants.kDistanceInches),
                     Arrays.toString(FlywheelConstants.kRpm));
         }
@@ -272,7 +250,7 @@ final class MechanismTests {
     /** 兩種機構共同的部分：檢查硬體、結束時停下來、結果記的是機構的參數 */
     private abstract static class MechanismTest extends TunerTest {
         final Rig rig;
-        private String usedGains = "{}";                          // 還沒開始就被 STOP 時，結果也要是正確的 JSON
+        private String usedGains = "{}";
 
         MechanismTest(SwerveTuner host, String kind, boolean found, String name, JSONObject params, String columns) {
             super(host, kind, false, params, columns);
@@ -283,7 +261,7 @@ final class MechanismTests {
         @Override
         void begin() {
             usedGains = "{" + rig.gainsText() + "}";
-            host.swerve.stopModules();   // 剛才可能還在「維持角度」：這裡沒有人控制輪子，伺服會照最後的功率一直轉
+            host.swerve.stopModules();
         }
 
         @Override
@@ -301,19 +279,19 @@ final class MechanismTests {
     // 2. FlywheelPower：每一階功率等轉速穩定，記下（功率, RPM）
     // =====================================================================
 
-    static final double kMaxRpm = 7000.0;                         // 單位 RPM：目標轉速最高可以填多少
-    private static final double kStuckRpm = 100.0;                // 單位 RPM：比這慢就當作沒在轉
-    private static final double kStuckSec = 2.0;                  // 單位 s：一直沒在轉，多久就停
+    static final double kMaxRpm = 7000.0;                         // 目標轉速最高可以填多少
+    private static final double kStuckRpm = 100.0;                // 比這慢就當作沒在轉
+    private static final double kStuckSec = 2.0;                  // 一直沒在轉
     private static final String kStuckText = "飛輪沒有轉：檢查馬達線、編碼器線、有沒有卡住";
 
     static final class FlywheelPower extends MechanismTest {
 
         // 2-1 鎖死的小參數（不調）
         private static final double kPowerStep = 0.15;            // 單位 power
-        private static final double kWindowSec = 0.4;             // 單位 s：每段的平均轉速跟上一段比
-        private static final double kMaxLevelSec = 6.0;           // 單位 s：重的飛輪，一階最多等多久
+        private static final double kWindowSec = 0.4;             // 每段的平均轉速跟上一段比
+        private static final double kMaxLevelSec = 6.0;           // 重的飛輪
         private static final double kSettledRatio = 0.01;         // 兩段差不到 1% = 穩定
-        private static final double kStuckPower = 0.45;           // 單位 power：給到這麼大一定會轉
+        private static final double kStuckPower = 0.45;           // 給到這麼大一定會轉
 
         private final double targetRpm;
         private final StringBuilder levels = new StringBuilder();
@@ -349,7 +327,7 @@ final class MechanismTests {
             if (meanRpm < -kStuckRpm) return "轉速是負的：飛輪的馬達線或編碼器線接反";
             if (!settled && tSec - levelStartSec < kMaxLevelSec) return null;
 
-            // 2-4 記下這一階；超過目標轉速、或已經全功率就結束
+            // 2-4 記下這一階
             if (power >= kStuckPower - 1e-6 && meanRpm < kStuckRpm) {
                 return String.format(Locale.US, "功率 %.2f 飛輪還是沒轉：檢查馬達線、編碼器線、有沒有卡住", power);
             }
@@ -375,13 +353,13 @@ final class MechanismTests {
     }
 
     // =====================================================================
-    // 3. FlywheelSpeed：照順序切換轉速；FlywheelLive：轉速由網頁的拉桿決定，可以同時開底盤
+    // 3. FlywheelSpeed：照順序切換轉速
     // =====================================================================
 
     static final class FlywheelSpeed extends MechanismTest {
 
         private final double[] stepRpm, stepEndSec;
-        private double turningSec = 0.0;                          // 單位 s：上一次確定有在轉（或不用轉）
+        private double turningSec = 0.0;                          // 上一次確定有在轉
 
         FlywheelSpeed(SwerveTuner host, JSONObject json) throws JSONException {
             super(host, "flywheel", host.rig.flywheel != null, "飛輪", json, "tSec,targetRpm,rpm");
@@ -410,7 +388,7 @@ final class MechanismTests {
             flywheel.spinAt(stepRpm[index]);
             flywheel.Loop();
 
-            // 3-2 記錄；一直沒轉就停
+            // 3-2 記錄
             double rpm = flywheel.getCurrentRpm();
             addRow(tSec, stepRpm[index], rpm);
             if (rpm > kStuckRpm || stepRpm[index] <= 0.0) turningSec = tSec;
@@ -418,25 +396,24 @@ final class MechanismTests {
         }
     }
 
-    /** 轉速跟著網頁的拉桿走，直到按停、斷線或時間到；轉的時候可以送球、用網頁的搖桿開底盤 */
+    /** 轉速跟著網頁的拉桿走，直到按停、斷線或時間到 */
     static final class FlywheelLive extends MechanismTest {
 
         // 3-3 鎖死的小參數（不調）
-        private static final double kMinLiveRpm = 500.0;          // 單位 RPM
-        private static final double kMaxLiveSec = 600.0;          // 單位 s：一次最久轉多久
-        private static final double kFeedSec = 0.6;               // 單位 s：按一下送球輪轉多久，大約一顆球
-        private static final double kHoldTimeoutSec = 0.5;        // 單位 s：按住連射時，這麼久沒收到就當作放開
-        private static final double kRowSec = 0.04;               // 單位 s：多久記一筆
+        private static final double kMinLiveRpm = 500.0;
+        private static final double kMaxLiveSec = 600.0;          // 一次最久轉多久
+        private static final double kFeedSec = 0.6;               // 按一下送球輪轉多久
+        private static final double kHoldTimeoutSec = 0.5;        // 按住連射時
+        private static final double kRowSec = 0.04;               // 多久記一筆
 
-        // * 底盤直接用「試開」的同一份程式：放開搖桿、斷線都會自己停
         final DriveTests.Live chassis;
-        private volatile double rpm;                              // 單位 RPM：拉桿現在的位置
+        private volatile double rpm;                              // 單位 RPM，拉桿現在的位置
         private volatile boolean feedAsked = false;               // 網頁剛按了「送一顆球」
         private volatile boolean holdAsked = false;               // 網頁正按著「按住連射」
         private volatile long holdNanos;                          // 最後一次收到「還按著」的時間
-        private int lastSeq = 0;                                  // 收過最新的編號（HTTP 執行緒）
+        private int lastSeq = 0;
         private boolean streaming = false;                        // true = 連射已經開始送球
-        private double feedEndSec = 0.0, turningSec = 0.0, rowSec = 0.0;   // 單位 s
+        private double feedEndSec = 0.0, turningSec = 0.0, rowSec = 0.0;
 
         FlywheelLive(SwerveTuner host, JSONObject json) {
             super(host, "flywheel-live", host.rig.flywheel != null, "飛輪", json, "tSec,targetRpm,rpm,feeding");
@@ -456,14 +433,14 @@ final class MechanismTests {
             chassis.begin();
         }
 
-        /** HTTP 執行緒：換轉速、送球；比較舊的（Wi-Fi 讓順序亂掉）不要 */
+        /** HTTP 執行緒：換轉速、送球 */
         synchronized void set(JSONObject json) {
             double next = readRange(json, "rpm", kMinLiveRpm, kMaxRpm, null);
             int seq = json.optInt("seq", 0);
             if (seq <= lastSeq) return;
             lastSeq = seq;
             rpm = next;
-            boolean late = chassis.isLate(json);                  // 卡太久才到的：轉速照換，送球不算
+            boolean late = chassis.isLate(json);
             if (!late && json.optBoolean("feed", false)) feedAsked = true;
             holdNanos = SwerveModule.nanoClock.getAsLong();       // ! 要在 holdAsked 之前寫，主迴圈才不會拿到舊的時間
             holdAsked = !late && json.optBoolean("hold", false);
@@ -471,7 +448,7 @@ final class MechanismTests {
 
         @Override
         String step(double tSec) {
-            // 3-4 底盤；讀不到 Pinpoint 就不讓它動，飛輪照常
+            // 3-4 底盤
             if (host.swerve.isPoseLost()) {
                 host.drive.reset();
                 host.swerve.stopModules();
@@ -498,7 +475,7 @@ final class MechanismTests {
             rig.intake.setMode(feeding ? Intake.Mode.SHOOT : Intake.Mode.OFF);
             rig.intake.Loop();
 
-            // 3-8 記錄；一直沒轉就停
+            // 3-8 記錄
             double nowRpm = flywheel.getCurrentRpm();
             if (tSec >= rowSec) {
                 addRow(tSec, targetRpm, nowRpm, feeding ? 1.0 : 0.0);
@@ -515,24 +492,24 @@ final class MechanismTests {
 
     private abstract static class TurretTest extends MechanismTest {
 
-        private static final double kOutsideRad = Math.toRadians(8.0);   // 單位 rad：超出兩端這麼多 = 失控
-        private static final double kNearRad = Math.toRadians(10.0);     // 單位 rad：離起點這麼近就不用先轉過去
-        private static final double kHomedRad = Math.toRadians(3.0);     // 單位 rad：轉到這麼近就開始測
-        private static final double kMaxHomeSec = 3.0;                   // 單位 s：P 太小轉不到時，不要一直等
+        private static final double kOutsideRad = Math.toRadians(8.0);   // 超出兩端這麼多 = 失控
+        private static final double kNearRad = Math.toRadians(10.0);     // 離起點這麼近就不用先轉過去
+        private static final double kHomedRad = Math.toRadians(3.0);     // 轉到這麼近就開始測
+        private static final double kMaxHomeSec = 3.0;                   // P 太小轉不到時
 
         // ! 斷訊保護：角度沒變的時候，「比推得動多出來的功率 × 時間」累計到這麼多就停
         // ! 比賽用的保護對小功率要等 2 秒；這裡會試很小的 P，編碼器中途斷訊的話，2 秒可以轉好幾圈
-        private static final double kMaxBlindPowerSec = 0.1;      // 單位 power·s
-        private static final double kBlindTopPower = 0.5;         // 單位 power：再大也不會轉更快多少，不多算
-        private static final double kSeenRad = Math.toRadians(2.0);      // 單位 rad：角度變這麼多 = 編碼器有訊號
+        private static final double kMaxBlindPowerSec = 0.1;
+        private static final double kBlindTopPower = 0.5;         // 再大也不會轉更快多少
+        private static final double kSeenRad = Math.toRadians(2.0);
 
         private double seenRad = 0.0, blindPowerSec = 0.0;
         private long blindNanos;
-        private double lastRad;                                   // 單位 rad：編碼器讀到的角度
-        double travelRad = 0.0;                                   // 單位 rad：離正中間多遠（連續值，逆時針為正）
-        double minRad, maxRad;                                    // 單位 rad：兩端極限
-        private int farCount = 0;
-        private boolean homing = false;                           // true = 還在轉到起點，不記錄、不算時間
+        private double lastRad;                                   // 編碼器讀到的角度
+        double travelRad = 0.0;                                   // 離正中間多遠
+        double minRad, maxRad;                                    // 兩端極限
+        private int farCount = 0, lostCount = 0;
+        private boolean homing = false;                           // true = 還在轉到起點
         private double homeSec = 0.0;
 
         TurretTest(SwerveTuner host, String kind, JSONObject params, boolean needsRange) {
@@ -574,22 +551,23 @@ final class MechanismTests {
             return fault;
         }
 
-        /** 不用 P、D 轉到起點（還沒有能用的 P、D 時，由測試自己轉過去） */
+        /** 不用 P、D 轉到起點 */
         void skipHoming() {
             homing = false;
         }
 
-        /** 每圈最前面呼叫：更新 travelRad；回傳 null = 正常 */
+        /** 每圈最前面呼叫：更新 travelRad */
         String readTravel() {
             double nowRad = Math.toRadians(rig.turret.getAngleDeg());
             travelRad += SwerveMath.angleWrapRad(nowRad - lastRad);
             lastRad = nowRad;
-            // * 連續 3 圈才算：編碼器剛好在 0 V / 3.3 V 交界時，偶爾會讀到一個錯的角度
+            lostCount = rig.turret.isEncoderLost() ? lostCount + 1 : 0;
+            if (lostCount >= 3) return "角度突然跳掉，已停止：檢查編碼器線有沒有鬆，或被砲台扯到";
             farCount = travelRad > maxRad + kOutsideRad || travelRad < minRad - kOutsideRad ? farCount + 1 : 0;
-            return farCount >= 3 ? "砲台超出兩端，已停止：重新量兩端；剛量過的話，是 kDirection 或 kEncoderDirection 反了" : null;
+            return farCount >= 3 ? "砲台超出兩端，已停止：重新量兩端；剛量過的話，是方向反了，到「量正中間與兩端」按「往左 3°」檢查" : null;
         }
 
-        /** 用比賽的控制程式轉到離正中間 targetRad 的地方；record = 要不要記一筆 */
+        /** 用比賽的控制程式轉到離正中間 targetRad 的地方 */
         String turnTo(double tSec, double targetRad, double rateRadPerSec, boolean record) {
             String fault = readTravel();
             if (fault != null) return fault;
@@ -619,16 +597,16 @@ final class MechanismTests {
 
     static final class TurretJog extends TurretTest {
 
-        private static final double kJogRadPerSec = Math.toRadians(40.0);   // 單位 rad/s：慢慢轉
-        private static final double kPowerPerSec = 0.25;          // 單位 power/s：太慢就慢慢加大，太快就用兩倍的速度減小
-        private static final double kMaxJogPower = 0.5;           // 單位 power
-        private static final double kSpeedSec = 0.05;             // 單位 s：轉速取多久的平均
-        private static final double kReverseRad = Math.toRadians(3.0);   // 單位 rad：往反方向轉這麼多 = 方向設反
-        private static final double kSeenTravelRad = Math.toRadians(5.0);    // 單位 rad：手轉過這麼多，才算看過編碼器會動
+        private static final double kJogRadPerSec = Math.toRadians(40.0);   // 慢慢轉
+        private static final double kPowerPerSec = 0.25;          // 太慢就慢慢加大
+        private static final double kMaxJogPower = 0.5;
+        private static final double kSpeedSec = 0.05;             // 轉速取多久的平均
+        private static final double kReverseRad = Math.toRadians(3.0);
+        private static final double kSeenTravelRad = Math.toRadians(5.0);    // 手轉過這麼多
         // ! 比其他測試嚴：只是按一下 3°，編碼器剛好斷訊時不能轉掉半圈；砲台太緊推不動，就用手拉
-        private static final double kMaxJogBlindPowerSec = 0.01;  // 單位 power·s
+        private static final double kMaxJogBlindPowerSec = 0.01;
 
-        private final double deltaRad;                            // 單位 rad：要轉多少，正 = 逆時針
+        private final double deltaRad;                            // 要轉多少
         private double fromRad = Double.NaN, movedRad = 0.0, speed = 0.0, power, lastSec = 0.0;
 
         TurretJog(SwerveTuner host, JSONObject json) {
@@ -652,12 +630,13 @@ final class MechanismTests {
 
         @Override
         String run(double tSec) {
-            readTravel();
+            String fault = readTravel();
+            if (fault != null) return fault;
             double before = movedRad, dt = tSec - lastSec;
             lastSec = tSec;
             if (Double.isNaN(fromRad)) fromRad = travelRad;
             movedRad = (travelRad - fromRad) * Math.signum(deltaRad);
-            if (movedRad < -kReverseRad) return "砲台轉的方向跟角度相反：把 kEncoderDirection 變號（砲台真的往逆時針轉的話），不然改 kDirection";
+            if (movedRad < -kReverseRad) return kBackwards;
             if (dt > 0.0) speed += ((movedRad - before) / dt - speed) * Math.min(1.0, dt / kSpeedSec);
             power = SwerveMath.clamp(power + (speed < kJogRadPerSec ? kPowerPerSec : -2.0 * kPowerPerSec) * dt, 0.0, kMaxJogPower);
             rig.turret.runOpenLoop(isDone() ? 0.0 : power * Math.signum(deltaRad));
@@ -680,38 +659,38 @@ final class MechanismTests {
 
         // 6-1 鎖死的小參數（不調）
         private static final int kRampCount = 4;                  // 正轉、反轉各量兩次起動功率
-        private static final double kRampPerSec = 0.10;           // 單位 power/s
-        private static final double kMaxPushPower = 0.6;          // 單位 power：加到這麼大還不動 = 有問題
-        private static final double kPushStepPower = 0.02;        // 單位 power：每推一下加多少
-        private static final double kPushSec = 0.2;               // 單位 s：一次推多久
-        private static final double kPushGapSec = 0.15;           // 單位 s：推完等多久
-        private static final double kRampOverPower = 0.10;        // 單位 power：比推得動的功率多這麼多還沒動 = 有問題
-        private static final double kNoMoveSec = 0.3;             // 單位 s：轉動中這麼久角度都沒變 = 卡住或沒有訊號
-        private static final double kMovedRad = Math.toRadians(3.0);     // 單位 rad：轉這麼多才算動了
-        private static final double kGapSec = 0.35;               // 單位 s：兩次之間停多久
-        private static final double[] kExtraPower = {0.03, 0.06, 0.10, 0.18, 0.35};   // 單位 power：比起動功率多多少
-        private static final double kMaxSwingRad = Math.toRadians(45.0); // 單位 rad：最多從中間往兩邊各轉多遠
-        private static final double kTimedRatio = 0.55;           // 只量中間這一段（占來回的比例），起步不算
-        private static final double kNearMiddleRad = Math.toRadians(5.0);    // 單位 rad：離中間這麼近就不用先轉過去
-        private static final double kEndGapRad = Math.toRadians(5.0);    // 單位 rad：斷電滑行後離兩端至少還要這麼遠
-        private static final double kCoastGrowth = 2.2;           // 換下一種功率，最多會多滑幾倍遠
-        private static final double kMaxSwingSec = 3.0;           // 單位 s：太慢轉不到的就跳過
+        private static final double kRampPerSec = 0.10;
+        private static final double kMaxPushPower = 0.6;          // 加到這麼大還不動 = 有問題
+        private static final double kPushStepPower = 0.02;        // 每推一下加多少
+        private static final double kPushSec = 0.2;               // 一次推多久
+        private static final double kPushGapSec = 0.15;           // 推完等多久
+        private static final double kRampOverPower = 0.10;
+        private static final double kNoMoveSec = 0.3;
+        private static final double kMovedRad = Math.toRadians(3.0);     // 轉這麼多才算動了
+        private static final double kGapSec = 0.35;               // 兩次之間停多久
+        private static final double[] kExtraPower = {0.03, 0.06, 0.10, 0.18, 0.35};   // 比起動功率多多少
+        private static final double kMaxSwingRad = Math.toRadians(45.0); // 最多從中間往兩邊各轉多遠
+        private static final double kTimedRatio = 0.55;
+        private static final double kNearMiddleRad = Math.toRadians(5.0);    // 離中間這麼近就不用先轉過去
+        private static final double kEndGapRad = Math.toRadians(5.0);
+        private static final double kCoastGrowth = 2.2;
+        private static final double kMaxSwingSec = 3.0;           // 太慢轉不到的就跳過
 
         private final StringBuilder starts = new StringBuilder(), speeds = new StringBuilder();
         private double startPowerSum = 0.0;
         private int pushCount = 0;                                // 推了幾下
-        private double pushPower = Double.NaN;                    // 單位 power：推得動的功率，NaN = 還在找
-        private int index = 0;                                    // 目前在第幾段：先 kRampCount 段，再來回轉
-        private double progressSec = 0.0, progressRad = 0.0;      // 最近一次「角度有變」的時間與位置
+        private double pushPower = Double.NaN;                    // 推得動的功率
+        private int index = 0;
+        private double progressSec = 0.0, progressRad = 0.0;
         private double partStartSec = 0.0, restUntilSec = kGapSec;
         private double partStartRad = 0.0;
-        private double enterSec = Double.NaN;                     // 單位 s：什麼時候進入計時區
+        private double enterSec = Double.NaN;                     // 什麼時候進入計時區
         private double lastTravelRad = 0.0, lastSec = 0.0;
 
         // 6-2 照量到的兩端決定轉多大：以兩端的中間為中心，範圍的一半再一半，剩下的留給斷電後滑行
-        private final double middleRad, swingRad, timedRad;       // 單位 rad
+        private final double middleRad, swingRad, timedRad;
         private boolean atMiddle = false;
-        private double farthestRad = 0.0;                         // 單位 rad：上一種功率滑到離中間多遠
+        private double farthestRad = 0.0;                         // 上一種功率滑到離中間多遠
 
         TurretPower(SwerveTuner host, JSONObject json) {
             super(host, "turret-power", json, true);
@@ -750,7 +729,7 @@ final class MechanismTests {
             }
             farthestRad = Math.max(farthestRad, Math.abs(travelRad - middleRad));
             if (Double.isNaN(power)) return "給了功率，砲台的角度卻沒有變。砲台有轉 = 編碼器線沒接好；沒有轉 = 伺服線沒接好或卡住";
-            if (Double.isInfinite(power)) return "砲台轉的方向跟角度相反：把 kEncoderDirection 變號（砲台真的往逆時針轉的話），不然改 kDirection";
+            if (Double.isInfinite(power)) return kBackwards;
             rig.turret.runOpenLoop(power);
             rig.turret.Loop();
             addRow(tSec, 0.0, Math.toDegrees(travelRad), power);
@@ -760,8 +739,7 @@ final class MechanismTests {
         }
 
         /**
-         * 一正一反輕推，每次大力一點，直到角度有變；回傳值跟 ramp() 一樣
-         *
+         * 一正一反輕推，每次大力一點，直到角度有變
          * ! 這時還不知道編碼器有沒有訊號，不能往同一邊一直推：
          * ! 沒有訊號時角度永遠不變，「轉太遠就停」也看不到，砲台會一直轉到把線扯斷
          */
@@ -778,7 +756,7 @@ final class MechanismTests {
             return 0.0;
         }
 
-        /** 開始時可能停在其中一端：先轉到中間，兩個方向才都有空間；回傳值跟 ramp() 一樣 */
+        /** 開始時可能停在其中一端：先轉到中間，兩個方向才都有空間 */
         private double toMiddle(double tSec) {
             double direction = Math.signum(middleRad - partStartRad);
             if ((middleRad - travelRad) * direction < kNearMiddleRad) {
@@ -799,7 +777,7 @@ final class MechanismTests {
             return tSec - progressSec > kNoMoveSec;
         }
 
-        /** 功率慢慢加大直到轉動；回傳這一圈的功率，NaN = 推不動，無限大 = 方向相反 */
+        /** 功率慢慢加大直到轉動 */
         private double ramp(double tSec) {
             int direction = index % 2 == 0 ? 1 : -1;
             double power = kRampPerSec * (tSec - partStartSec);
@@ -827,9 +805,7 @@ final class MechanismTests {
                 }
                 farthestRad = 0.0;
             }
-            // * 第一次（轉到旁邊）與最後一次（轉回起點）不計時：用中等的功率
             double power = Math.min(1.0, startPowerSum / kRampCount + kExtraPower[timed ? (part - 1) / 2 : 2]);
-            // * 角度一陣子沒變：功率小的那幾段可能只是黏住，跳過；功率夠大還這樣就是有問題
             if (isStuck(tSec)) {
                 if (power - startPowerSum / kRampCount >= kExtraPower[2] - 1e-9) return Double.NaN;
                 next(tSec);
@@ -904,18 +880,120 @@ final class MechanismTests {
     }
 
     // =====================================================================
-    // 8. TurretTrack：目標左右來回掃，像車子一直轉的時候
+    // 8. TurretSpeed：功率上限一階一階加大，量最快轉速與衝過頭多少
+    // =====================================================================
+
+    static final class TurretSpeed extends TurretTest {
+
+        // 8-1 鎖死的小參數（不調）
+        private static final double[] kLevels = {0.3, 0.5, 0.75, 1.0};
+        private static final double kSpeedSec = 0.06;             // 轉速取多久的平均
+        private static final double kArriveRad = Math.toRadians(5.0);
+        private static final double kMaxSwingSec = 3.0;           // 太慢轉不到就換下一段
+        private static final double kStaySec = 0.5;               // 到了之後等多久，看衝過頭
+        private static final double kGrowth = 2.2;                // 下一階最多會多衝幾倍
+
+        private final StringBuilder levels = new StringBuilder();
+        private final double lowRad, highRad, spareRad;           // spareRad = 測試範圍離兩端多遠
+        private int index = 0;                                    // 每一階右、左各轉一次
+        private double partSec = 0.0, arrivedSec = Double.NaN;
+        private double speedRad = Double.NaN, speedSec;
+        private double topRadPerSec = 0.0, overRad = 0.0, slowestSec = 0.0;
+        private boolean missed = false, stopped = false;
+
+        TurretSpeed(SwerveTuner host, JSONObject json) {
+            super(host, "turret-speed", json, true);
+            lowRad = Math.toRadians(rig.turretLowDeg());
+            highRad = Math.toRadians(rig.turretHighDeg());
+            spareRad = Math.min(lowRad - minRad, maxRad - highRad);
+            totalSec = kLevels.length * 2 * (kMaxSwingSec + kStaySec);
+        }
+
+        /** 起點在最左邊，第一段就能轉完整個範圍 */
+        @Override
+        double startRad() {
+            return highRad;
+        }
+
+        @Override
+        void begin() {
+            super.begin();
+            rig.turret.setLimits(rig.turretDeadbandDeg, kLevels[0]);   // ! 轉到起點也只用最小的功率
+        }
+
+        @Override
+        String run(double tSec) {
+            int direction = index % 2 == 0 ? -1 : 1;
+            double targetRad = direction < 0 ? lowRad : highRad;
+            String fault = turnTo(tSec, targetRad, 0.0, true);
+            if (fault != null) return fault;
+
+            // 8-2 轉速、衝過頭
+            if (Double.isNaN(speedRad)) {
+                speedRad = travelRad;
+                speedSec = tSec;
+            }
+            if (tSec - speedSec >= kSpeedSec) {
+                topRadPerSec = Math.max(topRadPerSec, Math.abs(travelRad - speedRad) / (tSec - speedSec));
+                speedRad = travelRad;
+                speedSec = tSec;
+            }
+            overRad = Math.max(overRad, (travelRad - targetRad) * direction);
+            if (Double.isNaN(arrivedSec) && Math.abs(travelRad - targetRad) < kArriveRad) arrivedSec = tSec;
+            boolean timeout = tSec - partSec > kMaxSwingSec + kStaySec;
+            if (!timeout && (Double.isNaN(arrivedSec) || tSec - arrivedSec < kStaySec)) return null;
+
+            // 8-3 這一段結束
+            missed |= Double.isNaN(arrivedSec);
+            slowestSec = Math.max(slowestSec, (Double.isNaN(arrivedSec) ? tSec : arrivedSec) - partSec);
+            partSec = tSec;
+            arrivedSec = Double.NaN;
+            index++;
+            if (index % 2 == 0) finishLevel();
+            return null;
+        }
+
+        /** 記下這一階；下一階可能會衝到兩端就不測了 */
+        private void finishLevel() {
+            double power = kLevels[index / 2 - 1];
+            levels.append(levels.length() == 0 ? "" : ",").append(String.format(Locale.US, "[%.2f,%.1f,%.1f,%s]",
+                    power, Math.toDegrees(topRadPerSec), Math.toDegrees(overRad), missed ? "null" : String.format(Locale.US, "%.0f", slowestSec * 1000)));
+            stopped = index < kLevels.length * 2 && overRad * kGrowth > spareRad;
+            topRadPerSec = overRad = slowestSec = 0.0;
+            missed = false;
+            if (!isDone()) rig.turret.setLimits(rig.turretDeadbandDeg, kLevels[index / 2]);
+        }
+
+        @Override
+        boolean isDone() {
+            return stopped || index >= kLevels.length * 2;
+        }
+
+        @Override
+        void end() {
+            super.end();
+            rig.turret.setLimits(rig.turretDeadbandDeg, rig.turretMaxPower);
+        }
+
+        @Override
+        String extraJson() {
+            return String.format(Locale.US, ",\"levels\":[%s],\"stopped\":%b,\"spareDeg\":%.1f", levels, stopped, Math.toDegrees(spareRad));
+        }
+    }
+
+    // =====================================================================
+    // 9. TurretTrack：目標左右來回掃，像車子一直轉的時候
     // =====================================================================
 
     static final class TurretTrack extends TurretTest {
 
-        private static final double kReturnSec = 0.8;             // 單位 s：最後轉回中間，這段不記錄
-        static final double kSettleSec = 1.0;                     // 單位 s：先轉到一邊等一下，這段不算成績
-        private static final double kMaxSwingRad = Math.toRadians(45.0);   // 單位 rad：左右最多各掃多遠
+        private static final double kReturnSec = 0.8;             // 最後轉回中間
+        static final double kSettleSec = 1.0;                     // 先轉到一邊等一下
+        private static final double kMaxSwingRad = Math.toRadians(45.0);   // 左右最多各掃多遠
 
-        private final double middleRad, swingRad;                 // 單位 rad：照量到的兩端決定
-        private final double runSec;                              // 單位 s：掃到什麼時候
-        private final double omega;                               // 單位 rad/s：來回的角頻率（最快轉速 / 幅度）
+        private final double middleRad, swingRad;                 // 照量到的兩端決定
+        private final double runSec;                              // 掃到什麼時候
+        private final double omega;                               // 單位 rad/s
 
         TurretTrack(SwerveTuner host, JSONObject json) {
             super(host, "turret-track", json, true);
@@ -935,7 +1013,6 @@ final class MechanismTests {
         @Override
         String run(double tSec) {
             if (tSec > runSec) return turnTo(tSec, middleRad, 0.0, false);
-            // * 從最左邊開始（這時目標的速度剛好是 0），才不會一開始就跳一下
             double phase = omega * Math.max(0.0, tSec - kSettleSec);
             return turnTo(tSec, middleRad + swingRad * Math.cos(phase), -swingRad * omega * Math.sin(phase), true);
         }

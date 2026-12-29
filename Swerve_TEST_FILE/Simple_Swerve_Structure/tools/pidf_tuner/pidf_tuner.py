@@ -16,7 +16,7 @@ Claude 調參流程
 
 1. 量起動功率 → 填 F
    python pidf_tuner.py ramp --reason "量四顆的起動功率"
-   python pidf_tuner.py ramp --sweep --reason "看功率多大才到全速"   → 換算後填 kServoFullSpeedPower（公式寫在 Constants 1-3-3）
+   python pidf_tuner.py ramp --sweep --reason "看功率多大才到全速"   → 每顆轉到 250°/s 的功率，填進 Constants 2-6 的「半速功率」
    s = 正轉、反轉裡比較小的起動功率。s 在 0.03 ~ 0.08 → F 填 0.09；其他 → 填 s + 0.03
    ! F 一定要比 s 大：填得跟 s 一樣或更小，快到位時會推不動，到位慢很多
 

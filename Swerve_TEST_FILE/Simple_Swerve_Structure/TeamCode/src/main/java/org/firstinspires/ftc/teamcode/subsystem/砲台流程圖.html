@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>砲台流程圖</title>
+<style>
+body{margin:0;font:16px/1.6 "Microsoft JhengHei",system-ui,sans-serif;background:#fff;color:#1d2430}
+nav{position:fixed;top:0;bottom:0;left:0;width:240px;overflow:auto;padding:12px;background:#f3f5f8;border-right:1px solid #d8dde5;box-sizing:border-box}
+nav input{width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-bottom:8px}
+nav a{display:block;color:#1d2430;text-decoration:none;padding:3px 4px;font-size:14px}
+nav a.l3{padding-left:18px;color:#596273}
+nav a:hover{background:#e3e8f0}
+main{margin-left:240px;padding:8px 32px 60vh;max-width:1100px}
+h2{border-bottom:2px solid #3567c4;padding-bottom:4px;margin-top:40px}
+table{border-collapse:collapse;margin:10px 0;width:100%}
+th,td{border:1px solid #d8dde5;padding:5px 10px;text-align:left;vertical-align:top}
+th{background:#eef2f8}
+code{background:#eef0f4;padding:1px 4px;border-radius:3px;font-family:Consolas,monospace}
+.note{color:#596273}
+.dg{overflow:auto;border:1px solid #d8dde5;border-radius:6px;padding:10px;cursor:zoom-in;text-align:center}
+.dg.big{cursor:zoom-out}
+.dg.big svg{max-width:none!important;width:180%!important}
+pre.mermaid{margin:0}
+.dg svg{max-height:80vh}
+.dg.big svg{max-height:none}
+tr.hit{background:#fff1a8}
+@media(max-width:760px){nav{position:static;width:auto}main{margin:0;padding:8px}}
+</style></head><body>
+<nav><input id="q" type="search" placeholder="搜尋函式或關鍵字，按 Enter">
+<a class="l2" href="#s20">1. 全貌</a>
+<a class="l2" href="#s44">2. 生命週期</a>
+<a class="l2" href="#s74">3. 每一圈的順序</a>
+<a class="l2" href="#s90">4. <code>Swerve_TeleOp.Loop()</code> 裡跟砲台有關的部分</a>
+<a class="l3" href="#s92">4-1 整體</a>
+<a class="l3" href="#s104">4-2 飛輪、砲台命令（3-1，不用按鍵）</a>
+<a class="l3" href="#s119">4-3 射球與進球（3-2、3-3）</a>
+<a class="l3" href="#s139">4-4 跟砲台有關的按鍵（3-4）</a>
+<a class="l2" href="#s153">5. <code>AimTarget.Loop()</code>：瞄準計算</a>
+<a class="l2" href="#s179">6. <code>Turret.Loop()</code>：轉砲台</a>
+<a class="l3" href="#s181">6-1 SERVO 型（目前不執行）</a>
+<a class="l3" href="#s202">6-2 現在會走的路（CR 型）</a>
+<a class="l2" href="#s219">7. 飛輪與進球</a>
+<a class="l3" href="#s221">7-1 <code>Flywheel.Loop()</code></a>
+<a class="l3" href="#s238">7-2 <code>Intake.Loop()</code></a>
+<a class="l2" href="#s252">8. 實測（手把 2 Y 或電腦網頁）</a>
+<a class="l2" href="#s267">9. 函式總表</a>
+<a class="l3" href="#s271">9-1 <code>Swerve_TeleOp.java</code></a>
+<a class="l3" href="#s290">9-2 <code>AimTarget.java</code></a>
+<a class="l3" href="#s315">9-3 <code>Turret.java</code></a>
+<a class="l3" href="#s339">9-4 <code>Flywheel.java</code></a>
+<a class="l3" href="#s353">9-5 <code>Intake.java</code></a>
+<a class="l3" href="#s363">9-6 <code>ShotLog.java</code></a>
+<a class="l3" href="#s375">9-7 <code>Limelight.java</code>（💤 整個沒掛上）</a></nav>
+<main>
+<h1 id="s0">砲台流程圖（依 <code>Swerve_TeleOp</code> 的執行順序）</h1>
+<p class="note">依 2026-12-30 的程式畫的。改了程式，這份不會自動更新。</p>
+<table><thead><tr><th>想找什麼</th><th>看哪一節</th></tr></thead><tbody><tr><td>有哪些類別、誰給誰資料</td><td>1</td></tr><tr><td>INIT / START / STOP 做什麼</td><td>2</td></tr><tr><td>每一圈的順序</td><td>3</td></tr><tr><td>按鍵、射球條件</td><td>4</td></tr><tr><td>瞄準怎麼算</td><td>5</td></tr><tr><td>砲台怎麼轉</td><td>6</td></tr><tr><td>飛輪、進球</td><td>7</td></tr><tr><td>實測</td><td>8</td></tr><tr><td>某個函式在做什麼</td><td>9</td></tr></tbody></table>
+<p><b>目前設定：<code>TurretConstants.kType = CR</code></b>，走第 6-2 節；SERVO 型那一段現在不會執行。</p>
+<h2 id="s20">1. 全貌</h2>
+<div class="dg"><pre class="mermaid">flowchart LR
+    GP["gamepad1 / gamepad2&lt;br/&gt;電腦即時調整"] --&gt; OP["Swerve_TeleOp&lt;br/&gt;只下命令"]
+    SW["SwerveSubsystem&lt;br/&gt;位置、速度、車頭"] --&gt; AIM["AimTarget&lt;br/&gt;選籃框、算瞄準點"]
+    CFG["TurretConfig&lt;br/&gt;kMain（第二座再加一行）"] --&gt; TU
+    OP -- "nudge / setAlliance" --&gt; AIM
+    OP -- "autoAim / turnOff" --&gt; TU["Turret"]
+    OP -- "spinByDistance / spinAt / stopWheel" --&gt; FW["Flywheel"]
+    OP -- "setMode" --&gt; IN["Intake"]
+    AIM -- "每座一份 TurretAim&lt;br/&gt;角度、角速度、距離" --&gt; TU
+    TU -- "這一座的距離" --&gt; FW
+    TU --&gt; S1[("伺服 turn")]
+    FW --&gt; M1[("馬達 shooter")]
+    IN --&gt; M2[("馬達 intake 1、intake 2")]
+    OP -- "實測按鍵" --&gt; LOG["ShotLog&lt;br/&gt;實測全部在這裡&lt;br/&gt;swerve_shots.csv"]
+    LOG -- "套用：偏移量、路徑" --&gt; AIM
+    LOG -- "套用：轉速表" --&gt; FW
+    LL["Limelight"]:::off
+    classDef off stroke-dasharray:5 5</pre></div>
+<p><b>雙砲台</b>：多寫一行 <code>TurretConfig</code>，再 <code>new Turret(aim, 那一行)</code>；<code>AimTarget</code> 會自動分左右。範例在 <code>SubsystemConstants.java</code> 最上面。</p>
+<p><code>Limelight</code> 有寫好但 TeleOp <b>沒有掛上</b>，完全不會執行。</p>
+<h2 id="s44">2. 生命週期</h2>
+<div class="dg"><pre class="mermaid">flowchart TD
+    subgraph INIT["按 INIT（執行一次，機器不能動）"]
+        A1["TeleOp.Init()&lt;br/&gt;建 swerve、aim、turret、flywheel、intake&lt;br/&gt;RegisterBehavior 順序：aim → turret → flywheel → intake&lt;br/&gt;new ShotLog、registerLiveTune、shots.show"]
+        A2["AimTarget.Init()：清掉上一場結果"]
+        A3["Turret.Init()：resetStall、找伺服 turn 與編碼器 turnEncoder"]
+        A4["Flywheel.Init()：找馬達 shooter、設 PIDF、coast"]
+        A5["Intake.Init()：findMotor x2"]
+        A1 --&gt; A2 --&gt; A3 --&gt; A4 --&gt; A5
+    end
+    subgraph WAIT["START 之前（重複）"]
+        B1["TeleOp.InitLoop()&lt;br/&gt;LiveTune.apply、X 藍 / B 紅、aim.setAlliance、swerve.periodic、畫面&lt;br/&gt;四個機構的 Loop() 都不跑"]
+    end
+    subgraph START["按 START"]
+        C1["TeleOp.Start()：設駕駛前方、重置計時"]
+        C2["Turret.Start()：PID 歸零&lt;br/&gt;其他三個機構的 Start() 是空的"]
+        C1 --&gt; C2
+    end
+    subgraph STOP["按 STOP（機構先停，再停底盤）"]
+        D1["aim → turret → flywheel.coast → intake OFF"]
+        D2["TeleOp.Stop()：停底盤、關 Panels 與 LiveTune"]
+        D1 --&gt; D2
+    end
+    INIT --&gt; WAIT --&gt; START --&gt; LOOP(["每一圈（第 3 節）"]) --&gt; STOP</pre></div>
+<h2 id="s74">3. 每一圈的順序</h2>
+<div class="dg"><pre class="mermaid">flowchart TD
+    L0["OpObject.loopOnce()&lt;br/&gt;清 bulk cache、更新手把"] --&gt; L1["① Swerve_TeleOp.Loop()&lt;br/&gt;讀感測器、下命令、開底盤"]
+    L1 --&gt; L2["② AimTarget.Loop()&lt;br/&gt;算這一圈的角度、距離"]
+    L2 --&gt; L3["③ Turret.Loop()&lt;br/&gt;寫伺服"]
+    L3 --&gt; L4["④ Flywheel.Loop()&lt;br/&gt;寫飛輪轉速"]
+    L4 --&gt; L5["⑤ Intake.Loop()&lt;br/&gt;寫進球馬達"]
+    L5 --&gt; L0</pre></div>
+<p>注意：① 裡面的 <code>aim.hasDistance()</code>、<code>turret.isAtTarget()</code>、<code>flywheel.isAtSpeed()</code> 用的是<b>上一圈</b>的瞄準結果（② 還沒跑）。③④ 寫硬體時用的是這一圈的。</p>
+<h2 id="s90">4. <code>Swerve_TeleOp.Loop()</code> 裡跟砲台有關的部分</h2>
+<h3 id="s92">4-1 整體</h3>
+<div class="dg"><pre class="mermaid">flowchart TD
+    P["3-0 swerve.periodic()&lt;br/&gt;shots.recordIfAsked()&lt;br/&gt;LiveTune.apply()"] --&gt; A["3-1 決定飛輪、砲台命令"]
+    A --&gt; B["3-2 RT 能不能送球"]
+    B --&gt; C["3-3 決定進球模式"]
+    C --&gt; D["3-4 按鍵"]
+    D --&gt; E["3-5 底盤 swerve.drive()"]
+    E --&gt; F["3-6 速度紀錄&lt;br/&gt;liveView()、updateTelemetry()"]</pre></div>
+<h3 id="s104">4-2 飛輪、砲台命令（3-1，不用按鍵）</h3>
+<div class="dg"><pre class="mermaid">flowchart TD
+    Q0{"實測中"} -- 是 --&gt; R0["flywheel.spinAt(shots.getTestRpm())"]
+    Q0 -- 否 --&gt; Q1{"flywheelMode == 2（關）"}
+    Q1 -- 是 --&gt; R1["flywheel.stopWheel()"]
+    Q1 -- 否 --&gt; Q2{"固定轉速"}
+    Q2 -- 是 --&gt; R2["flywheel.spinAt(fixedRpm)"]
+    Q2 -- 否 --&gt; Q3{"aim.hasDistance()"}
+    Q3 -- 是 --&gt; R3["flywheel.spinByDistance()"]
+    Q3 -- 否 --&gt; R4["flywheel.spinAt(kNoTargetRpm)"]
+    R0 &amp; R1 &amp; R2 &amp; R3 &amp; R4 --&gt; Q4{"autoAimOn 或 實測中"}
+    Q4 -- 是 --&gt; T1["turret.autoAim()"]
+    Q4 -- 否 --&gt; T2["turret.turnOff()"]</pre></div>
+<h3 id="s119">4-3 射球與進球（3-2、3-3）</h3>
+<div class="dg"><pre class="mermaid">flowchart TD
+    Q1{"RT 有按 且 LT 沒按"} -- 否 --&gt; N["feeding = false&lt;br/&gt;shootTimer 歸零"]
+    Q1 -- 是 --&gt; Q2{"flywheel.isAtSpeed()&lt;br/&gt;且 turret.isAtTarget()"}
+    Q2 -- 是 --&gt; Y["feeding = true"]
+    Q2 -- 否 --&gt; Q3{"RT 按超過 0.7 秒"}
+    Q3 -- 是 --&gt; Y
+    Q3 -- 否 --&gt; K["feeding 維持原值&lt;br/&gt;（送過就一直送到放開 RT）"]
+    N &amp; Y &amp; K --&gt; M1{"LT"}
+    M1 -- 按 --&gt; I1["INTAKE 吸球"]
+    M1 -- 沒按 --&gt; M2{"RT"}
+    M2 -- "按，feeding" --&gt; I2["SHOOT 送球"]
+    M2 -- "按，還沒好" --&gt; I3["IDLE 等待"]
+    M2 -- 沒按 --&gt; M3{"LB"}
+    M3 -- 按 --&gt; I4["OUT 吐球"]
+    M3 -- 沒按 --&gt; I5["IDLE 慢轉"]</pre></div>
+<h3 id="s139">4-4 跟砲台有關的按鍵（3-4）</h3>
+<table><thead><tr><th>按鍵</th><th>條件</th><th>呼叫</th><th>效果</th></tr></thead><tbody><tr><td>手把 1 X / B</td><td>只在 INIT</td><td><code>aim.setAlliance</code></td><td>選瞄哪一邊的 CELL</td></tr><tr><td>手把 1 A</td><td>按下瞬間</td><td><code>swerve.resetOdometry</code>（只在 Pinpoint 斷線過）</td><td>恢復瞄準</td></tr><tr><td>手把 2 十字鍵</td><td>按下瞬間</td><td><code>AimTarget.nudge</code></td><td>四個籃框的瞄準點一起移 0.5 in</td></tr><tr><td>手把 2 X</td><td>不在實測</td><td><code>AimTarget.setAimMode</code></td><td>瞄點 → 瞄線 → 最長線</td></tr><tr><td>手把 2 Y</td><td>按下瞬間</td><td><code>shots.setTesting</code></td><td>開始 / 結束實測</td></tr><tr><td>手把 2 LB / RB</td><td>實測中</td><td><code>shots.setTestRpm</code></td><td>轉速 -/+ 25</td></tr><tr><td>手把 2 A</td><td>實測中</td><td><code>shots.record</code></td><td>記一筆</td></tr></tbody></table>
+<h2 id="s153">5. <code>AimTarget.Loop()</code>：瞄準計算</h2>
+<div class="dg"><pre class="mermaid">flowchart TD
+    A{"readRobot() 讀得到位置？"} -- 否 --&gt; X["hasSolution = false，角速度 = 0&lt;br/&gt;距離沿用上一次"]
+    A -- 是 --&gt; B["solve()&lt;br/&gt;pickHalf()：在左半場還右半場"]
+    B --&gt; C{"choosePoint()&lt;br/&gt;有 aimAtPoint 指定點？&lt;br/&gt;（TeleOp 不會用）"}
+    C -- 否 --&gt; D["goalInHalf()：這個籃框的開口正中央&lt;br/&gt;＋ 四個籃框共用的偏移量 aimOffset"]
+    D --&gt; E{"實測中？"}
+    E -- 是 --&gt; E1["就瞄那一點"]
+    E -- 否 --&gt; F{"瞄法 aimMode"}
+    F -- POINT --&gt; F1["pathAim()&lt;br/&gt;toOpening() → seenFromOpening()"]
+    F -- LINE --&gt; F2["aimPoint()"]
+    F -- CHORD --&gt; F3["aimPoint() → chordPoint()"]
+    C -- 是 --&gt; G
+    E1 &amp; F1 &amp; F2 &amp; F3 --&gt; G{"座標是 NaN？"}
+    G -- 是 --&gt; X2["hasSolution = false"]
+    G -- 否 --&gt; T{"兩座砲台？"}
+    T -- 是 --&gt; T1["6-2 pickLeft() 誰在左邊&lt;br/&gt;splitGoal() 左右各一點，不交叉"]
+    T -- 否 --&gt; H
+    T1 --&gt; H["每一座各自 TurretAim.solve()&lt;br/&gt;pivot()：轉軸位置&lt;br/&gt;邊跑邊射：瞄準點往車速反方向移 車速 x 0.6 秒"]
+    H --&gt; J{"aimFrom()&lt;br/&gt;距離小於 1 in？"}
+    J -- 是 --&gt; J1["角度沿用上一次"]
+    J -- 否 --&gt; K["turretRad = 目標方位 - 車頭&lt;br/&gt;角速度、distanceInches"]</pre></div>
+<h2 id="s179">6. <code>Turret.Loop()</code>：轉砲台</h2>
+<h3 id="s181">6-1 SERVO 型（目前不執行）</h3>
+<div class="dg"><pre class="mermaid">flowchart TD
+    A["updateTarget()"] --&gt; B["readTarget()"]
+    B --&gt; C{"mode"}
+    C -- "AUTO_AIM（TeleOp 用這個）" --&gt; C1{"aim.hasSolution()"}
+    C -- "OFF（turnOff）" --&gt; N["沒目標：伺服停在最後位置"]
+    C -- "ROBOT_ANGLE / FIELD_ANGLE&lt;br/&gt;（TeleOp 不用）" --&gt; D
+    C1 -- 否 --&gt; N
+    C1 -- 是 --&gt; D["targetRad = target.getTurretRad()"]
+    D --&gt; E["加提前量：角速度 x kServoLeadSec（0.08 秒）"]
+    E --&gt; F["resolvePosition()&lt;br/&gt;角度換成 position，超出範圍停在極限"]
+    F --&gt; G{"writePosition()&lt;br/&gt;變化大於 0.0015？"}
+    G -- 是 --&gt; H["servo.setPosition()"]
+    G -- 否 --&gt; I["不送指令"]</pre></div>
+<p><code>isAtTarget()</code>：目標跟現在的角度差 <code>kReadyToleranceDeg</code>（3°）以內就是 true。</p>
+<p>SERVO 型沒有編碼器，<b>指令一送出就算到了</b>，實際上砲台可能還在轉。</p>
+<h3 id="s202">6-2 現在會走的路（CR 型）</h3>
+<div class="dg"><pre class="mermaid">flowchart TD
+    A{"mode == OPEN_LOOP（調參）"} -- 是 --&gt; A1["writePower()"]
+    A -- 否 --&gt; B["readAngleRad()：連續累計，過 180° 不會跳"]
+    B --&gt; K["keepInside()：目標超出兩端就停在那一端"]
+    K --&gt; C{"沒目標 / isUnsafe()：斷線、超出兩端 / isStalled()"}
+    C -- 是 --&gt; C1["功率 0"]
+    C -- 否 --&gt; D["目標在動：功率 = kV x 角速度"]
+    D --&gt; E{"差超過 kDeadbandDeg？"}
+    E -- 否 --&gt; G
+    E -- 是 --&gt; F["再加 PD + kF"]
+    C1 &amp; F --&gt; G["writePower()，不超過 kMaxPower → crServo.setPower()"]</pre></div>
+<h2 id="s219">7. 飛輪與進球</h2>
+<h3 id="s221">7-1 <code>Flywheel.Loop()</code></h3>
+<div class="dg"><pre class="mermaid">flowchart TD
+    A["resolveTargetRpm()"] --&gt; B{"mode"}
+    B -- BY_DISTANCE --&gt; B1["rpmForDistance(這一座的距離) + rpmOffset"]
+    B -- FIXED --&gt; B2["fixedRpm"]
+    B -- OFF --&gt; B3["0"]
+    B1 &amp; B2 &amp; B3 --&gt; C{"目標是 0？"}
+    C -- 是 --&gt; D["coast()：斷電滑行"]
+    C -- 否 --&gt; E{"跟上次差超過 10 RPM？"}
+    E -- 是 --&gt; F["motor.setVelocity()"]
+    E -- 否 --&gt; G["不送指令"]</pre></div>
+<p><code>OPEN_LOOP</code> 模式只有調參網頁用。<code>isAtSpeed()</code> = 實際轉速與目標差 100 RPM 以內。</p>
+<h3 id="s238">7-2 <code>Intake.Loop()</code></h3>
+<p>模式沒變就不做事；變了就 <code>write()</code>。</p>
+<table><thead><tr><th>模式</th><th>滾輪 <code>intake 1</code></th><th>送球輪 <code>intake 2</code></th></tr></thead><tbody><tr><td>OFF</td><td>0</td><td>0</td></tr><tr><td>IDLE</td><td>0.4</td><td>0</td></tr><tr><td>INTAKE</td><td>1.0</td><td>-0.5</td></tr><tr><td>SHOOT</td><td>1.0</td><td>1.0</td></tr><tr><td>OUT</td><td>-1.0</td><td>-0.5</td></tr></tbody></table>
+<h2 id="s252">8. 實測（手把 2 Y 或電腦網頁）</h2>
+<div class="dg"><pre class="mermaid">flowchart TD
+    A["ShotLog.setTesting(true)&lt;br/&gt;瞄準點固定、轉速從現在的開始"] --&gt; B["調轉速（LB / RB）&lt;br/&gt;調瞄準點（十字鍵、拖黃圈）"]
+    B --&gt; C["手把 2 A 或網頁：record()"]
+    C --&gt; D{"車子位置已知、有瞄準結果、&lt;br/&gt;停著、轉速大於 0？"}
+    D -- 否 --&gt; E["畫面顯示沒記的原因"]
+    D -- 是 --&gt; F["add() → save()"]
+    F --&gt; G["show() → fit()&lt;br/&gt;每筆換成「離開口正中央多遠」，四個籃框一起算"]
+    G --&gt; H["① 套用試射：apply()&lt;br/&gt;AimTarget.setAimOffset / setAimPath、Flywheel.setTable&lt;br/&gt;結束實測"]
+    H --&gt; I["② 寫進程式：電腦改 SubsystemConstants.java&lt;br/&gt;再讀回來核對"]
+    I --&gt; J["③ 重新安裝；車上用 isInstalled() 比對"]</pre></div>
+<p>三步做到哪裡，車上每圈回報 <code>isApplied()</code>、<code>isInstalled()</code>，網頁打勾。</p>
+<h2 id="s267">9. 函式總表</h2>
+<p>標記：🔁 TeleOp 每圈或生命週期會跑　🎮 按鍵或電腦網頁觸發　🔧 只有調參網頁 / 模擬器 / 自動用　💤 目前沒人用或不會走到</p>
+<h3 id="s271">9-1 <code>Swerve_TeleOp.java</code></h3>
+<table><thead><tr><th>函式</th><th>標記</th><th>做什麼</th></tr></thead><tbody><tr><td><code>Init</code> <code>InitLoop</code> <code>Start</code> <code>Loop</code> <code>Stop</code></td><td>🔁</td><td>見第 2、4 節</td></tr><tr><td><code>updateTelemetry</code></td><td>🔁</td><td>Driver Hub 畫面（10 Hz）</td></tr><tr><td><code>registerLiveTune</code></td><td>🔁</td><td>INIT 時建立網頁滑桿</td></tr><tr><td><code>aimSlider</code> <code>gainSlider</code></td><td>🔁</td><td>建立單一滑桿</td></tr><tr><td><code>liveView</code> <code>turretView</code></td><td>🎮</td><td>給網頁畫圖的數字</td></tr><tr><td><code>placeRobot</code></td><td>🎮</td><td>網頁拖車子，重設車子位置</td></tr></tbody></table>
+<h3 id="s290">9-2 <code>AimTarget.java</code></h3>
+<table><thead><tr><th>分區</th><th>函式</th><th>標記</th><th>做什麼</th></tr></thead><tbody><tr><td>2</td><td><code>AimTarget(swerve, …)</code></td><td>🔁</td><td>TeleOp 用</td></tr><tr><td>2</td><td><code>AimTarget(follower, …)</code></td><td>🔧</td><td>Pedro 自動用</td></tr><tr><td>2</td><td><code>addTurret</code></td><td>🔁</td><td>多一座砲台，<code>new Turret(aim, …)</code> 會自己呼叫</td></tr><tr><td>3</td><td><code>setAlliance</code> <code>getAlliance</code></td><td>🔁</td><td>聯盟</td></tr><tr><td>3</td><td><code>setAimMode</code> <code>getAimMode</code></td><td>🎮</td><td>瞄法</td></tr><tr><td>3</td><td><code>getAimOffset</code> <code>setAimOffset</code> <code>nudge</code> <code>describeOffset</code></td><td>🎮</td><td>四個籃框共用的偏移量</td></tr><tr><td>3</td><td><code>setAimPath</code> <code>getAimPath</code> <code>setTesting</code></td><td>🎮</td><td>實測用</td></tr><tr><td>3</td><td><code>aimAtPoint</code> <code>aimAtGoal</code></td><td>💤</td><td>指定瞄任意點 / 恢復</td></tr><tr><td>4</td><td><code>hasSolution</code> <code>hasDistance</code> <code>hasHeading</code> <code>getRobot</code> <code>getHalf</code> <code>isRegistered</code></td><td>🔁</td><td>結果；每一座的角度與距離在 <code>TurretAim</code></td></tr><tr><td>5</td><td><code>Init</code> <code>Start</code> <code>Loop</code> <code>Stop</code></td><td>🔁</td><td>生命週期</td></tr><tr><td>6</td><td><code>readRobot</code> <code>solve</code> <code>choosePoint</code></td><td>🔁</td><td>第 5 節</td></tr><tr><td>7</td><td><code>pickHalf</code> <code>openingInHalf</code> <code>goalInHalf</code></td><td>🔁</td><td>選半場、籃框在哪、瞄準點在哪</td></tr><tr><td>7</td><td><code>toOpening</code> <code>seenFromOpening</code> <code>pathAim</code></td><td>🔁</td><td>從開口看的座標、POINT 瞄法</td></tr><tr><td>7</td><td><code>aimPoint</code> <code>chordPoint</code></td><td>🎮</td><td>LINE、CHORD 瞄法；最長線</td></tr><tr><td>8</td><td><code>pickLeft</code> <code>isCrossed</code> <code>isLeftOf</code> <code>splitGoal</code></td><td>🔧</td><td>掛了兩座砲台才會跑；模擬器的雙砲台也用</td></tr><tr><td>9</td><td><code>RobotState</code></td><td>🔁</td><td>車子位置與速度；<code>pivot</code> 轉軸在哪、<code>aimFrom</code> 角度與距離</td></tr><tr><td>9</td><td><code>TurretAim</code></td><td>🔁</td><td>一座砲台的結果：<code>getPoint</code> <code>getTurretRad</code> <code>getRateRadPerSec</code> <code>getDistanceInches</code></td></tr></tbody></table>
+<h3 id="s315">9-3 <code>Turret.java</code></h3>
+<table><thead><tr><th>分區</th><th>函式</th><th>標記</th><th>做什麼</th></tr></thead><tbody><tr><td>2</td><td><code>Turret(aim, config)</code></td><td>🔁</td><td>建構，呼叫 <code>setRange</code></td></tr><tr><td>3</td><td><code>autoAim</code></td><td>🔁</td><td>自動瞄準</td></tr><tr><td>3</td><td><code>turnOff</code></td><td>🎮</td><td>停住</td></tr><tr><td>3</td><td><code>turnToRobotAngle</code>（2 個）</td><td>🔧</td><td>轉到相對車頭角度</td></tr><tr><td>3</td><td><code>turnToFieldAngle</code></td><td>💤</td><td>指向場地方向</td></tr><tr><td>3</td><td><code>runOpenLoop</code></td><td>🔧</td><td>CR 直接給功率</td></tr><tr><td>3</td><td><code>setGains</code></td><td>🎮</td><td>改 CR 增益（<b>SERVO 型時網頁的「砲台 P/D/F/V」沒有作用</b>）</td></tr><tr><td>3</td><td><code>setLimits</code></td><td>🎮</td><td>改 CR 的死區與最大功率</td></tr><tr><td>3</td><td><code>setRange</code></td><td>🔁</td><td>零點與兩端（CR 型才有意義）</td></tr><tr><td>3</td><td><code>resetStall</code></td><td>🔁</td><td>清掉卡住次數</td></tr><tr><td>4</td><td><code>isAtTarget</code></td><td>🔁</td><td>能不能射</td></tr><tr><td>4</td><td><code>getAngleDeg</code> <code>getTargetDeg</code> <code>isBlocked</code> <code>isAiming</code> <code>getTarget</code> <code>getConfig</code></td><td>🎮</td><td>網頁顯示</td></tr><tr><td>4</td><td><code>canTune</code> <code>getPower</code> <code>getEncoderVolts</code> <code>getRawDeg</code></td><td>🔧</td><td>調參網頁</td></tr><tr><td>4</td><td><code>readAngleRad</code></td><td>🔁</td><td>目前角度</td></tr><tr><td>4</td><td><code>readRawRad</code> <code>toRange</code></td><td>🔁</td><td>CR 型才用</td></tr><tr><td>5</td><td><code>Init</code> <code>Start</code> <code>Loop</code> <code>Stop</code> <code>warnMissing</code></td><td>🔁</td><td>生命週期</td></tr><tr><td>6</td><td><code>updateTarget</code> <code>readTarget</code></td><td>🔁</td><td>這一圈的目標</td></tr><tr><td>7</td><td><code>loopCr</code> <code>keepInside</code> <code>isUnsafe</code> <code>isStalled</code> <code>writePower</code></td><td>🔁</td><td>CR 型輸出與保護</td></tr><tr><td>8</td><td><code>resolvePosition</code> <code>writePosition</code></td><td>💤</td><td>SERVO 型輸出</td></tr></tbody></table>
+<h3 id="s339">9-4 <code>Flywheel.java</code></h3>
+<table><thead><tr><th>函式</th><th>標記</th><th>做什麼</th></tr></thead><tbody><tr><td><code>Flywheel(turret)</code> <code>Init</code> <code>Start</code> <code>Loop</code> <code>Stop</code></td><td>🔁</td><td>生命週期</td></tr><tr><td><code>spinByDistance</code> <code>spinAt</code></td><td>🔁</td><td>依距離 / 固定轉速</td></tr><tr><td><code>stopWheel</code></td><td>🎮</td><td>關飛輪</td></tr><tr><td><code>isAtSpeed</code></td><td>🔁</td><td>能不能射</td></tr><tr><td><code>resolveTargetRpm</code> <code>rpmForDistance</code> <code>coast</code></td><td>🔁</td><td>算轉速、滑行</td></tr><tr><td><code>getTargetRpm</code> <code>getCurrentRpm</code> <code>isConnected</code></td><td>🎮</td><td>顯示</td></tr><tr><td><code>setRpmOffset</code> <code>getRpmOffset</code> <code>setTable</code> <code>isTable</code></td><td>🎮</td><td>即時調整、套用實測</td></tr><tr><td><code>setPidf</code></td><td>🎮</td><td>改飛輪 P、F</td></tr><tr><td><code>runOpenLoop</code></td><td>💤</td><td>直接給功率</td></tr></tbody></table>
+<h3 id="s353">9-5 <code>Intake.java</code></h3>
+<table><thead><tr><th>函式</th><th>標記</th><th>做什麼</th></tr></thead><tbody><tr><td><code>Init</code> <code>Start</code> <code>Loop</code> <code>Stop</code></td><td>🔁</td><td>生命週期</td></tr><tr><td><code>setMode</code> <code>getMode</code></td><td>🔁</td><td>模式</td></tr><tr><td><code>write</code> <code>findMotor</code></td><td>🔁</td><td>寫馬達、找馬達</td></tr><tr><td><code>setPower</code></td><td>🎮</td><td>即時調整功率</td></tr><tr><td><code>hasFeeder</code></td><td>🔧</td><td>調參網頁</td></tr></tbody></table>
+<h3 id="s363">9-6 <code>ShotLog.java</code></h3>
+<table><thead><tr><th>函式</th><th>標記</th><th>做什麼</th></tr></thead><tbody><tr><td><code>setTesting</code> <code>isTesting</code> <code>getTestRpm</code> <code>setTestRpm</code></td><td>🎮</td><td>開始 / 結束實測、試射的轉速</td></tr><tr><td><code>askRecord</code> <code>recordIfAsked</code> <code>record</code> <code>markPlaced</code> <code>isPlaceKnown</code></td><td>🎮</td><td>記一筆；不能記時說原因</td></tr><tr><td><code>useFit</code> <code>fitHere</code></td><td>🎮</td><td>這個位置該瞄哪、幾 RPM</td></tr><tr><td><code>apply</code> <code>isApplied</code> <code>isInstalled</code> <code>resetToConstants</code></td><td>🎮</td><td>套用、現在用的是不是這組、裝的是不是這組</td></tr><tr><td><code>show</code> <code>toJson</code> <code>addTelemetry</code></td><td>🔁</td><td>送給網頁、Driver Hub 畫面</td></tr><tr><td><code>add</code> <code>remove</code> <code>undo</code> <code>clear</code> <code>getShots</code> <code>size</code></td><td>🎮</td><td>記錄與整理</td></tr><tr><td><code>load</code> <code>save</code> <code>keepOldFile</code> <code>getProblem</code></td><td>🔁</td><td>存檔</td></tr><tr><td><code>fit</code> <code>fitAim</code> <code>fitRpm</code> <code>rms</code> <code>rounded</code> <code>leastSquares</code></td><td>🔁</td><td>計算</td></tr><tr><td>內部類別 <code>Shot</code> <code>Fit</code> <code>Path</code> <code>Curve</code></td><td>🔁</td><td>一筆記錄、結果、瞄準路徑、轉速曲線</td></tr></tbody></table>
+<h3 id="s375">9-7 <code>Limelight.java</code>（💤 整個沒掛上）</h3>
+<table><thead><tr><th>函式</th><th>做什麼</th></tr></thead><tbody><tr><td><code>hasTarget</code> <code>getTxDeg</code> <code>getTyDeg</code> <code>latest</code></td><td>讀目標角度</td></tr><tr><td><code>Init</code> <code>Start</code> <code>Loop</code> <code>Stop</code></td><td>生命週期</td></tr></tbody></table>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+if (window.mermaid) { mermaid.initialize({startOnLoad:false}); mermaid.run(); }
+else document.querySelector('h1').insertAdjacentHTML('afterend', '<p><b>圖要連上網路才畫得出來，目前只有文字。</b></p>');
+document.querySelectorAll('.dg').forEach(d => d.onclick = () => d.classList.toggle('big'));
+// 搜尋：標出符合的表格列，Enter 跳到下一個
+let hits = [], at = 0;
+q.oninput = () => {
+  const k = q.value.trim().toLowerCase();
+  hits = [...document.querySelectorAll('main tbody tr')].filter(r => r.classList.toggle('hit', !!k && r.textContent.toLowerCase().includes(k)));
+  at = 0;
+};
+q.onkeydown = e => { if (e.key === 'Enter' && hits.length) hits[at++ % hits.length].scrollIntoView({block:'center'}); };
+</script>
+</body></html>

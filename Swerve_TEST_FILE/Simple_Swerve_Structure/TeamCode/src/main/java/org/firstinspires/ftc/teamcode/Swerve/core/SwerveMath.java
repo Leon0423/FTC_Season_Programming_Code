@@ -2,15 +2,7 @@ package org.firstinspires.ftc.teamcode.Swerve.core;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 
-/**
- * Swerve 共用的小工具（純計算，不碰硬體）
- *
- * 檔案分區：
- *   1. 角度
- *   2. 數值
- *   3. 停車速度
- *   4. 內部類別 Pose2d：位置 + 朝向
- */
+/** Swerve 共用的小工具（純計算，不碰硬體） */
 public final class SwerveMath {
 
     private SwerveMath() {
@@ -49,16 +41,7 @@ public final class SwerveMath {
     // 3. 停車速度
     // =====================================================================
 
-    /**
-     * 離目標還有 distance 時，最快可以多快（平移用 m、旋轉用 rad，公式一樣）
-     *   遠處：√(2 × 減速度 × 距離)，用固定的力道煞車
-     *   近處：kP × 距離，越近越慢，平順停下
-     *   * 兩段接起來的地方速度與斜率都相同，所以整段煞車都不會超過 decel
-     *
-     * @param distance 還差多少，必須 ≥ 0
-     * @param kP       近處的比例（1/s）
-     * @param decel    減速度上限
-     */
+    /** 離目標還有 distance 時，最快可以多快（平移用 m、旋轉用 rad，公式一樣） */
     public static double approachSpeed(double distance, double kP, double decel) {
         double linearDistance = decel / (kP * kP);
         return distance <= linearDistance
@@ -70,7 +53,7 @@ public final class SwerveMath {
     // 4. 內部類別 Pose2d
     // =====================================================================
 
-    /** 場地上的位置 (m) 與朝向 (rad，逆時針為正)；建立後不能改 */
+    /** 場地上的位置 (m) 與朝向 (rad，逆時針為正) */
     public static final class Pose2d {
         private final double xMeters, yMeters, headingRad;
 

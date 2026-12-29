@@ -10,26 +10,7 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 
 /**
  * 測試 3：Pinpoint（里程計輪方向 + 朝向）
- *
- *   這個 OpMode 不會出力，機器人用手推。
- *   測試時兩個方向都先設 FORWARD，看推的結果決定要不要改成 REVERSED。
- *
- *   用法：
- *     1. INIT → START，機器人靜止
- *     2. B：歸零（位置 + IMU 重新校正，此時不要動）
- *     3. 往「前」推約 30 cm → 得到 xPodDirection
- *     4. 往「左」推約 30 cm → 得到 yPodDirection
- *     5. 原地「逆時針」轉 90° → 朝向應該是 +90°
- *     6. 把畫面上的結果填進 Constants 的 GyroConstants 3-2
- *
- *   ! pod offset（xPodOffset / yPodOffset）這裡不量，請用 Swerve_Tuner 網頁的「里程計裝在哪裡」。
- *
- * 檔案分區：
- *   1. 常數
- *   2. 欄位
- *   3. 主流程 runOpMode
- *   4. Pinpoint 設定
- *   5. Telemetry
+ * ! pod offset（xPodOffset / yPodOffset）這裡不量，請用 Swerve_Tuner 網頁的「里程計（Pinpoint）」。
  */
 @TeleOp(name = "Test_3_Pinpoint", group = "Swerve Test")
 public class _3_PinpointTest extends LinearOpMode {
@@ -38,7 +19,7 @@ public class _3_PinpointTest extends LinearOpMode {
     // 1. 常數
     // =====================================================================
 
-    private static final double kDecideCm = 5.0;   // 單位 cm：位移超過此值才判斷方向
+    private static final double kDecideCm = 5.0;   // 位移超過此值才判斷方向
 
     // =====================================================================
     // 2. 欄位
@@ -53,7 +34,7 @@ public class _3_PinpointTest extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        // 3-1 取得 Pinpoint（名稱用 GyroConstants，跟 SwerveSubsystem 一致）
+        // 3-1 取得 Pinpoint
         pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, GyroConstants.kPinpointName);
         configurePinpoint();
 
@@ -74,8 +55,6 @@ public class _3_PinpointTest extends LinearOpMode {
     // =====================================================================
 
     private void configurePinpoint() {
-        // * 輪型讀 GyroConstants；兩個方向都先用 FORWARD，推的結果是負的就代表要 REVERSED
-        // * offset 刻意設 0：這裡只判斷方向，不需要旋轉補償
         pinpoint.setEncoderResolution(GyroConstants.kPinpointPodType);
         pinpoint.setEncoderDirections(
                 GoBildaPinpointDriver.EncoderDirection.FORWARD,

@@ -53,7 +53,7 @@ def sign(value):
 kMaxDtSec, kMinDtSec = 0.1, 0.001
 kTargetJumpRad = math.radians(15.0)
 kTargetRateFilterSec, kWheelRateFilterSec = 0.03, 0.012
-kSoftPower, kBoostSoftPower = 0.03, 0.01
+kSoftPower, kBoostSoftPower = 0.015, 0.01
 kHoldMaxRadPerSec = 1.2
 kBoostMoveRad, kStallMoveRad = math.radians(1.5), math.radians(4.0)
 kBoostDelaySec, kBoostPowerPerSec, kBoostMaxPower = 0.03, 1.0, 0.3
@@ -61,7 +61,7 @@ kStallGiveUpSec, kStallRestSec = 1.0, 0.25
 # Constants.ModuleConstants
 kTurningDeadbandRad, kTurningLeaveRad = math.radians(1.0), math.radians(2.0)
 kServoMaxRadPerSec = math.radians(60.0) / 0.12
-kServoFullSpeedPower = 0.15
+kTurnHalfSpeedPower = 0.12   # Constants 2-6 的「半速功率」
 
 
 class TurnController:
@@ -117,7 +117,7 @@ class TurnController:
 
         # 2-3 PD + 目標轉速前饋
         u = (gains["kP"] * error + gains["kD"] * (self.targetRate - self.wheelRate)
-             + (kServoFullSpeedPower - gains["kF"]) * self.targetRate / kServoMaxRadPerSec)
+             + 2.0 * max(0.0, kTurnHalfSpeedPower - gains["kF"]) * self.targetRate / kServoMaxRadPerSec)
 
         # 2-4 卡住加力
         if abs(wrap(current - self.stallAnchor)) > kStallMoveRad:

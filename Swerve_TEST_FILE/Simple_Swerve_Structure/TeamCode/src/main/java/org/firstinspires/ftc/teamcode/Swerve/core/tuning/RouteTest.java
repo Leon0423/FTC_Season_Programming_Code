@@ -19,43 +19,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * 自寫自動 的路線測試：跑的程式跟 Swerve_PoseAuto 完全一樣（同一個 SegmentCommand），調好直接能用
- *
- *   {"gains":{"maxDecelMps2":1.8}, "resetGains":false, "returnToStart":true,
- *    "route":[{"type":"line","xIn":24,"yIn":0,"headingDeg":180,"speedMps":1.2,"pass":false},
- *             {"type":"curve","controlsIn":[[36,0],[0,24]],"xIn":36,"yIn":24},
- *             {"type":"turn","headingDeg":90}]}
- *   gains 只收 5 個：maxAccelMps2、maxDecelMps2、kPTranslation、kPTheta、maxLateralAccelMps2
- *   沒列到的參數維持上一次的值；headingDeg、speedMps、pass 可以不寫
- *
- *   座標：以「開始那一刻的車子」為原點，x 往前、y 往左，角度相對起始車頭（deg，逆時針為正）
- *   路線用 in（跟 Pedro 一樣），量到的位置用 cm（看誤差比較直覺）
- *
- * * 離路徑超過 40 cm，或 1.5 s 量不到移動，會自動停車並說明原因（最常見：里程輪方向填反）
- *
- * 檔案分區：
- *   1. 常數
- *   2. 欄位
- *   3. 建構子
- *   4. 每圈執行
- *   5. 結果 JSON
- *   6. 路線：JSON → PathSegment
- *   7. 內部類別 SegmentStats（一段的統計）
- */
+/** 自寫自動 的路線測試：跑的程式跟 Swerve_PoseAuto 完全一樣，調好直接能用 */
 final class RouteTest extends TunerTest {
 
     // =====================================================================
     // 1. 常數（全部鎖死，不調）
     // =====================================================================
 
-    private static final double kRowSec = 0.04;              // 單位 s：多久記一筆資料
-    private static final double kMaxRunSec = 45.0;           // 單位 s：一次測試最長時間
-    private static final double kReturnSpeedMps = 0.8;       // 單位 m/s：開回起點的速度
+    private static final double kRowSec = 0.04;              // 多久記一筆資料
+    private static final double kMaxRunSec = 45.0;           // 一次測試最長時間
+    private static final double kReturnSpeedMps = 0.8;       // 開回起點的速度
     private static final int kMaxPieces = 12;                // 一條路線最多幾段
-    private static final double kMaxOffsetInches = 72.0;     // 單位 in：離起點最遠多少，防止打錯數字
-    private static final double kMaxOffPathMeters = 0.4;     // 單位 m：離路徑這麼遠 = 失控（最常見：里程輪方向填反）
-    private static final double kNoMoveSec = 1.5;            // 單位 s：叫車子走，卻這麼久量不到移動
+    private static final double kMaxOffsetInches = 72.0;     // 離起點最遠多少
+    private static final double kMaxOffPathMeters = 0.4;
+    private static final double kNoMoveSec = 1.5;            // 叫車子走
 
     // =====================================================================
     // 2. 欄位
@@ -64,7 +41,7 @@ final class RouteTest extends TunerTest {
     private final JSONArray route;
     private final JSONObject gainsJson;
     private final boolean resetGains, returnToStart;
-    private final double[] pathXY;                           // 單位 m：預定路線（起點座標），給網頁先畫出來
+    private final double[] pathXY;                           // 單位 m，預定路線（起點座標）
     private final List<SegmentCommand> commands = new ArrayList<>();
     private final List<SegmentStats> stats = new ArrayList<>();
     private String gainsText = "{}";                         // 這次實際用的參數
@@ -85,7 +62,6 @@ final class RouteTest extends TunerTest {
         resetGains = json.optBoolean("resetGains", false);
         returnToStart = json.optBoolean("returnToStart", true);
         totalSec = kMaxRunSec;
-        // * 先用假的起點試建一次：寫錯的路線或參數馬上回 400，車子完全不會動
         AutoGains trial = AutoGains.defaults();
         applyGains(trial, gainsJson);
         pathXY = PathSegment.outline(buildRoute(route, new Pose2d(0.0, 0.0, 0.0), returnToStart, trial));
@@ -152,18 +128,16 @@ final class RouteTest extends TunerTest {
     /** 車子沒有照路徑走就回傳原因，正常回傳 null */
     private String findRunaway(SegmentCommand command, double tSec) {
         PathFollower follower = command.getFollower();
-        // * 沿路徑剩多遠，離終點的直線距離就不會超過多遠；超過 = 離開路徑了
         if (follower.getDistanceToEndMeters() > follower.getRemainingMeters() + kMaxOffPathMeters
                 || Math.abs(follower.getLateralErrorMeters()) > kMaxOffPathMeters) {
-            return "離路徑超過 40 cm，已停車：回到「里程計方向」那一步";
+            return "離路徑超過 40 cm，已停車：回到「里程計」那一步";
         }
-        // * 離終點 20 cm 內不檢查：P 太小時本來就會停在終點前幾 cm，那是要看的調參結果，不是故障
         if (command.segment.isTurn() || follower.getDistanceToEndMeters() < 0.2 || host.swerve.getSpeedMps() > 0.05) {
             lastMoveSec = tSec;
         }
         if (tSec - lastMoveSec > kNoMoveSec) return "量不到車子在移動，已停車：被擋住，或里程輪沒碰到地";
         if (follower.getResult() == PathFollower.Result.SEGMENT_TIMEOUT && follower.getDistanceToEndMeters() > 0.2) {
-            return "這一段走不到終點，已停車";
+            return "這一段走不到終點，已停車：看車子有沒有被擋住；沒有的話，回「量 kS、kV」重量一次";
         }
         return null;
     }
@@ -225,7 +199,7 @@ final class RouteTest extends TunerTest {
         target.maxLateralAccelMps2 = readRange(json, "maxLateralAccelMps2", 0.5, 5.0, target.maxLateralAccelMps2);
     }
 
-    /** 車子座標的路線 → 場地座標的 PathSegment；內容有錯會丟例外（HTTP 回 400） */
+    /** 車子座標的路線 → 場地座標的 PathSegment */
     private static List<PathSegment> buildRoute(JSONArray route, Pose2d start, boolean returnToStart,
                                                 AutoGains gains) throws JSONException {
         if (route == null || route.length() == 0 || route.length() > kMaxPieces) {
@@ -259,7 +233,6 @@ final class RouteTest extends TunerTest {
             }
             // 6-2 朝向、速度、要不要停車
             if (piece.has("headingDeg")) builder.heading(startDeg + readRange(piece, "headingDeg", -180.0, 180.0, 0.0));
-            // * 超過這台車的極速就用極速跑，不報錯：網頁的測試路線速度是固定的，慢的車也要能跑
             builder.speed(Math.min(DriveConstants.kMaxAchievableSpeedMps,
                     readRange(piece, "speedMps", 0.1, 5.0, AutoConstants.kDefaultSegmentSpeedMps)));
             if (piece.optBoolean("pass", false)) builder.passThrough();

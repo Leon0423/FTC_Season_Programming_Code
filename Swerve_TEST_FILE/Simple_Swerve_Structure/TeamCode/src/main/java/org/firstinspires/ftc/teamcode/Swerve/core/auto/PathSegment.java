@@ -5,32 +5,19 @@ import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 一次「從停到停」的行駛（PathBuilder.build() 產生）
- *
- *   - 用 passThrough() 接起來的好幾段會合成同一個 PathSegment，中間不停車
- *   - 終點動作：停車後執行；路點動作：經過那一點時執行（車子還在跑）
- *
- * 單位：m、rad
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 建構子
- *   3. 讀取
- *   4. 內部類別：Action（動作）、Waypoint（路點動作）
- */
+/** 一次「從停到停」的行駛 */
 public final class PathSegment {
 
     // =====================================================================
     // 1. 欄位
     // =====================================================================
 
-    public final String label;            // 畫面顯示用，例如「直線到 (24, 0)」
+    public final String label;
     public final SampledPath path;        // 路徑表
-    public final Pose2d targetPose;       // 終點位置與朝向，單位 m / rad
-    final boolean settle;                 // true = 終點要停穩；false = 停下就接下一段（急轉彎的 passThrough）
+    public final Pose2d targetPose;
+    final boolean settle;                 // true = 終點要停穩
     final Action endAction;               // 終點動作，可為 null
-    final List<Waypoint> waypoints;       // 路點動作，照經過的順序
+    final List<Waypoint> waypoints;       // 路點動作
 
     // =====================================================================
     // 2. 建構子
@@ -78,7 +65,7 @@ public final class PathSegment {
     /** 動作：要做的事 + 做完後等幾秒 */
     public static final class Action {
         final String name;
-        final double waitSec;               // 單位 s
+        final double waitSec;
         final Runnable body;
         boolean onlyWhenArrived = false;    // true = 沒到點就跳過
 
@@ -88,7 +75,7 @@ public final class PathSegment {
             this.body = body;
         }
 
-        /** 只有真的到點才執行；被擋住沒到，或車頭還差 10° 以上，就跳過這個動作 */
+        /** 只有真的到點才執行 */
         public Action onlyWhenArrived() {
             onlyWhenArrived = true;
             return this;

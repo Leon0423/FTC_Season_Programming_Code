@@ -13,6 +13,9 @@
 *.class
 *.hprof
 
+# 模擬器練習時的實測記錄（實車的存在 Control Hub）
+tools/DesktopSim/data/
+
 # Generated files
 bin/
 gen/

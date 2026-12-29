@@ -36,26 +36,7 @@ import java.util.stream.Stream;
 
 /**
  * 啟動中心：Android Studio 上方選「DesktopSim」按 ▶（或點兩下 run.bat）就一次全開，瀏覽器只要記 http://localhost:8099
- *
- *   網頁先問要「模擬練習」還是「接真的機器」，之後的要求都由這裡轉送：
- *     /practice/…  → 練習模式（TunerSim，這裡幫你開）；Driver Hub 在跑 Swerve_Tuner 時改送到那台車
- *     /hub/push    → 練習模式的「替我推」，送到同一台車
- *     /robot/…     → 真的機器上的 Swerve_Tuner：先找 USB 線（adb），沒有再找 Control Hub 的 Wi-Fi
- *     /station     → 真的機器用的 Driver Hub 畫面；/station/… → 機器上的 DriverStation，App 開著就連得到
- *     /hub/constants → 把調好的數字寫進 TeamCode 的常數檔（見 ConstantsWriter）
- *     /hub/…       → 問 AI：在這台電腦上執行 Claude Code 或 Codex，用你電腦裡已經設定好的帳號或金鑰
- *   遙控模擬器（SwerveDesktopSim）也一起開，在 http://localhost:8780
- *
  * ! 只收這台電腦自己的要求：這裡能讓車子動，也能執行 AI 程式
- *
- * 檔案分區：
- *   1. 常數與欄位
- *   2. 主程式
- *   3. 收到要求
- *   4. 轉送到模擬或機器
- *   5. 找機器：USB 或 Wi-Fi
- *   6. 問 AI
- *   7. 工具方法
  */
 public final class Hub {
 
@@ -64,33 +45,33 @@ public final class Hub {
     // =====================================================================
 
     // 1-1 port
-    private static final int kShift = Integer.getInteger("hub.shift", 0);   // 檢查程式時全部往後移，才不會撞到正在用的那一份
-    private static final int kPort = 8099 + kShift;                 // 跟以前同一個網址，瀏覽器裡的調參進度才會還在
+    private static final int kShift = Integer.getInteger("hub.shift", 0);
+    private static final int kPort = 8099 + kShift;
     private static final int kPracticePort = 8097 + kShift;
     private static final int kHandPort = 8098 + kShift;
     private static final int kDrivePort = 8780 + kShift;
-    private static final int kHubTunerPort = 8095 + kShift;         // 遙控模擬器的 Driver Hub 跑 Swerve_Tuner 時用的
+    private static final int kHubTunerPort = 8095 + kShift;
     private static final String kWifiHost = "http://192.168.43.1:";
 
     // 1-2 等多久
     private static final int kConnectMillis = 800;         // 單位 ms
-    private static final int kReadMillis = 2500;           // 單位 ms：跟網頁的 REQUEST_MS 一樣
+    private static final int kReadMillis = 2500;           // 單位 ms
     private static final int kFailsToSearch = 3;           // 連續幾次失敗就重新找機器
-    private static final int kAskSec = 180;                // 單位 s：AI 最多想多久
+    private static final int kAskSec = 180;                // AI 最多想多久
 
-    // 1-3 AI：要換模型改這裡；Codex 用你自己的 ~/.codex/config.toml 設定的模型
+    // 1-3 AI：要換模型改這裡
     private static final String kClaudeModel = "claude-opus-5-6";
+    private static final String kTuneModel = "claude-sonnet-5-6";   // 自動調參評分用
     private static final String kEffort = "medium";
-    // * 自動調參每一輪都要問一次「下一輪用哪組數字」：想少一點，約 4 秒就有答案，輪子不用等
     private static final String kDecideEffort = "low";
-    private static final int kDecideSec = 60;              // 單位 s
+    private static final int kDecideSec = 60;
 
     private static Path page;                              // 調參網頁的檔案
-    private static Path drivePage;                         // 遙控模擬器的網頁；真的機器的 Driver Hub 也用這一份
-    private static Path teamcode;                          // TeamCode 的程式資料夾，「寫進程式」改的是這裡
+    private static Path drivePage;                         // 遙控模擬器的網頁
+    private static Path teamcode;
     private static final List<Process> children = new ArrayList<>();
     private static final AtomicReference<Process> asking = new AtomicReference<>();   // 正在回答的 AI
-    private static final AtomicReference<Process> deciding = new AtomicReference<>(); // 正在決定下一輪數字的 AI；分開放，邊調邊聊天才不會互相中斷
+    private static final AtomicReference<Process> deciding = new AtomicReference<>(); // 正在決定下一輪數字的 AI
 
     private static volatile boolean hubTunerOn;            // true = Driver Hub 正在跑 Swerve_Tuner
 
@@ -100,11 +81,11 @@ public final class Hub {
 
     /** 機器上的一個服務在哪裡 */
     private static final class RobotLink {
-        final int robotPort, usbPort;              // adb 把電腦的 usbPort 接到機器的 robotPort
+        final int robotPort, usbPort;
         final String probe;                        // 問這個網址，有回答就是它
         // ! 斷線時不清掉：重新找的時候，STOP 還是要繼續往原本的地方送
         volatile String base;                      // null = 還沒找到過
-        volatile int fails = kFailsToSearch;       // 連續失敗幾次；0 = 連得好好的
+        volatile int fails = kFailsToSearch;       // 連續失敗幾次
         volatile long wantedNanos = System.nanoTime() - TimeUnit.MINUTES.toNanos(1);
         final AtomicBoolean searching = new AtomicBoolean();
 
@@ -130,7 +111,7 @@ public final class Hub {
     // 2. 主程式
     // =====================================================================
 
-    /** 參數：TeamCode 的 assets 資料夾、遙控模擬器的 web 資料夾；加上 --quiet 就不開瀏覽器 */
+    /** 參數：TeamCode 的 assets 資料夾、遙控模擬器的 web 資料夾 */
     public static void main(String[] args) throws Exception {
         String assets = args[0], driveWeb = args[1];
         boolean quiet = Arrays.asList(args).contains("--quiet");
@@ -138,7 +119,7 @@ public final class Hub {
         drivePage = Path.of(driveWeb, "index.html");
         teamcode = Path.of(assets, "..", "java", "org", "firstinspires", "ftc", "teamcode").normalize();
         System.setProperty("sun.net.http.retryPost", "false");   // ! 自動重送 POST 會讓「開始」執行兩次
-        System.setProperty("sun.net.httpserver.nodelay", "true");   // 不要等封包湊滿才送，搖桿才不會慢 40 ms
+        System.setProperty("sun.net.httpserver.nodelay", "true");
 
         HttpServer server;
         try {
@@ -155,7 +136,7 @@ public final class Hub {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> children.forEach(Hub::kill)));
         startChild("-Dsim.port=" + kPracticePort, "-Dsim.handPort=" + kHandPort, "-Dsim.speed=" + System.getProperty("sim.speed", "1"),
                 "-Dsim.assets=" + assets, "desktopsim.TunerSim");
-        startChild("-Dsim.hubTunerPort=" + kHubTunerPort, "desktopsim.SwerveDesktopSim", driveWeb, String.valueOf(kDrivePort));
+        startChild("-Dsim.hubTunerPort=" + kHubTunerPort, "-Dsim.data=" + System.getProperty("sim.data", ""), "-Dsim.hubUrl=http://localhost:" + kPort, "desktopsim.SwerveDesktopSim", driveWeb, String.valueOf(kDrivePort));
         watchHubTuner();
         server.start();
         System.out.println("全部打開了：http://localhost:" + kPort + "（關掉這個視窗就全部結束）");
@@ -191,53 +172,53 @@ public final class Hub {
             else if (path.equals("/hub/push")) forward(exchange, "http://127.0.0.1:" + (hubTunerOn ? kDrivePort : kHandPort), "/hub");
             else if (path.startsWith("/robot/")) forwardToRobot(exchange, tuner, "/robot");
             else if (path.startsWith("/station/")) forwardToRobot(exchange, station, "/station");
-            else if (path.equals("/station")) sendPage(exchange, drivePage, "SAMEORIGIN");   // 放在調參網頁的浮動視窗裡
+            else if (path.equals("/station")) sendPage(exchange, Files.readString(drivePage), "SAMEORIGIN");
+            else if (path.equals("/field.png")) sendFile(exchange, "image/png", Files.readAllBytes(drivePage.resolveSibling("field.png")));
             else if (path.equals("/hub/info")) reply(exchange, 200, info());
             else if (path.equals("/hub/ai")) reply(exchange, 200, account("engine=codex".equals(exchange.getRequestURI().getQuery())).toJson());
             else if (path.equals("/hub/ask")) ask(exchange);
             else if (path.equals("/hub/cancel")) cancel(exchange);
             else if (path.equals("/hub/login")) login(exchange);
             else if (path.equals("/hub/constants")) writeConstants(exchange);
-            else if (path.equals("/") || path.equals("/index.html")) sendPage(exchange, page, "DENY");
+            else if (path.equals("/") || path.equals("/index.html")) sendPage(exchange,
+                    Files.readString(page).replaceFirst("<body[^>]*>", "$0<script src=\"/boot.js\"></script>"), "DENY");
+            else if (path.equals("/car.js")) sendFile(exchange, "text/javascript; charset=utf-8", Files.readAllBytes(drivePage.resolveSibling("car.js")));
+            else if (path.equals("/boot.js")) sendFile(exchange, "text/javascript; charset=utf-8", Files.readAllBytes(drivePage.resolveSibling("boot.js")));
+            else if (path.equals("/boot.bin.gz")) sendFile(exchange, "application/octet-stream", Files.readAllBytes(drivePage.resolveSibling("boot.bin.gz")));
             else reply(exchange, 404, error("沒有這個網址"));
         } catch (JSONException e) {
             reply(exchange, 400, error("格式不對：" + e.getMessage()));
         }
     }
 
-    /**
-     * ! 別的網站也能對 localhost 送要求：檢查 Host 與 Origin，不是我們自己的網頁就不理
-     */
+    /** ! 別的網站也能對 localhost 送要求：檢查 Host 與 Origin，不是我們自己的網頁就不理 */
     private static boolean isFromThisPage(HttpExchange exchange) {
         List<String> mine = List.of("localhost:" + kPort, "127.0.0.1:" + kPort);
         Headers headers = exchange.getRequestHeaders();
         String host = headers.getFirst("Host"), origin = headers.getFirst("Origin"), site = headers.getFirst("Sec-Fetch-Site");
         if (host == null || !mine.contains(host)) return false;
         if (origin != null && !mine.contains(origin.replaceFirst("^http://", ""))) return false;
-        // 一般連結點進來只能看網頁，不能用 API
-        return site == null || site.equals("same-origin") || site.equals("none") || exchange.getRequestURI().getPath().equals("/");
+        return site == null || site.equals("same-origin") || site.equals("none") || List.of("/", "/station").contains(exchange.getRequestURI().getPath());
     }
 
-    /** frames：DENY、SAMEORIGIN = 別的網站不能把這一頁藏在它的畫面裡騙人按 */
-    private static void sendPage(HttpExchange exchange, Path file, String frames) throws IOException {
-        byte[] html = Files.readAllBytes(file);   // 每次重讀，改網頁不用重開
-        exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+    /** 檔案每次重讀，改網頁不用重開 */
+    private static void sendPage(HttpExchange exchange, String html, String frames) throws IOException {
         exchange.getResponseHeaders().set("X-Frame-Options", frames);
-        exchange.sendResponseHeaders(200, html.length);
-        exchange.getResponseBody().write(html);
+        sendFile(exchange, "text/html; charset=utf-8", html.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void sendFile(HttpExchange exchange, String type, byte[] data) throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", type);
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.sendResponseHeaders(200, data.length);
+        exchange.getResponseBody().write(data);
     }
 
     /** POST {"edits":[{"file","where","name","value"}]}：使用者按了「寫進程式」 */
     private static void writeConstants(HttpExchange exchange) throws IOException, JSONException {
-        JSONArray list = new JSONObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)).getJSONArray("edits");
-        List<ConstantsWriter.Edit> edits = new ArrayList<>();
-        for (int i = 0; i < list.length(); i++) {
-            JSONObject edit = list.getJSONObject(i);
-            edits.add(new ConstantsWriter.Edit(edit.getString("file"), edit.getString("where"), edit.getString("name"), edit.getString("value")));
-        }
+        List<ConstantsWriter.Edit> edits = ConstantsWriter.parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
         try {
-            reply(exchange, 200, new JSONObject().put("ok", true).put("changes", new JSONArray(ConstantsWriter.write(teamcode, edits))));
+            reply(exchange, 200, new JSONObject(ConstantsWriter.reply(teamcode, edits, "check=1".equals(exchange.getRequestURI().getQuery()))));
         } catch (IllegalArgumentException e) {
             reply(exchange, 400, error(e.getMessage()));
         } catch (IOException e) {
@@ -248,7 +229,7 @@ public final class Hub {
     private static JSONObject info() throws JSONException {
         return new JSONObject().put("ok", true).put("hub", true).put("constants", true).put("driveUrl", "http://localhost:" + kDrivePort)
                 .put("claude", findClaude() != null).put("codex", findCodex() != null).put("adb", findAdb() != null)
-                .put("model", kClaudeModel).put("tuneModel", kClaudeModel)   // tuneModel：網頁看這個知道可以請它決定每一輪
+                .put("model", kClaudeModel).put("tuneModel", kTuneModel)
                 .put("robot", tuner.isLost() ? JSONObject.NULL : tuner.base.equals(tuner.wifiBase()) ? "wifi" : "usb");
     }
 
@@ -290,11 +271,11 @@ public final class Hub {
         if (forward(exchange, base, prefix)) {
             link.fails = 0;
         } else if (++link.fails >= kFailsToSearch) {
-            searchRobot(link);   // 拔線、換成 Wi-Fi、機器重開
+            searchRobot(link);
         }
     }
 
-    /** 原封不動轉送；回傳有沒有連上（機器回 4xx 也算連上） */
+    /** 原封不動轉送 */
     private static boolean forward(HttpExchange exchange, String base, String prefix) throws IOException {
         byte[] body = exchange.getRequestBody().readAllBytes(), answer;
         int code;
@@ -332,13 +313,12 @@ public final class Hub {
     // 5. 找機器：USB 或 Wi-Fi
     // =====================================================================
 
-    /** 在背景找，找到（或自己恢復）為止；最近 10 秒沒有網頁要連機器就先停，不會一直跑 adb */
+    /** 在背景找，找到（或自己恢復）為止 */
     private static void searchRobot(RobotLink link) {
         if (!link.searching.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             try {
                 while (link.isLost() && System.nanoTime() - link.wantedNanos < TimeUnit.SECONDS.toNanos(10)) {
-                    // * 先試 USB：比 Wi-Fi 穩，也不會占用電腦上網的 Wi-Fi
                     String found = findByUsb(link);
                     if (found == null && answers(link, link.wifiBase())) found = link.wifiBase();
                     if (found == null) {
@@ -364,7 +344,6 @@ public final class Hub {
         if (adb == null) return null;
         for (String line : run(8, adb, "devices").split("\\R")) {
             String[] parts = line.trim().split("\\s+");
-            // 名稱有冒號的是用 Wi-Fi 連的 adb，不是 USB 線
             if (parts.length != 2 || !parts[1].equals("device") || parts[0].contains(":")) continue;
             run(5, adb, "-s", parts[0], "forward", "tcp:" + link.usbPort, "tcp:" + link.robotPort);
             String base = "http://127.0.0.1:" + link.usbPort;
@@ -397,14 +376,7 @@ public final class Hub {
     // 6. 問 AI
     // =====================================================================
 
-    /**
-     * POST {"engine":"claude"|"codex","system":"…","prompt":"…","quick":true}；quick = 自動調參在問下一輪的數字（可以不寫）
-     * 回答是一行一個 JSON：
-     *   {"by":"codex","model":"…","service":"…"}   第一行：真正在回答的是誰（網頁照這個標，不是照按鈕）
-     *   {"text":"…"} 接在後面、{"done":true} 結束
-     *   {"error":"…","setup":true,"login":true} 出錯；setup = 要去看連線怎麼設，login = 帳號或金鑰不能用
-     * * AI 只拿到文字，不給它任何工具：它不能改檔案，也不能自己讓車子動
-     */
+    /** POST {"engine":"claude"|"codex","system":"…","prompt":"…","quick":true} */
     private static void ask(HttpExchange exchange) throws IOException, JSONException {
         JSONObject json = new JSONObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
         boolean codex = json.getString("engine").equals("codex"), quick = json.optBoolean("quick");
@@ -421,7 +393,7 @@ public final class Hub {
             line(out, new JSONObject().put("error", "這台電腦沒有裝 " + account.name).put("setup", true));
             return;
         }
-        line(out, new JSONObject().put("by", codex ? "codex" : "claude").put("model", account.model).put("service", account.service));
+        line(out, new JSONObject().put("by", codex ? "codex" : "claude").put("model", quick && !codex ? kTuneModel : account.model).put("service", account.service));
 
         // 6-1 在空的資料夾執行，才不會讀到專案的設定
         Path folder = Files.createTempDirectory("swerve-ask"), system = folder.resolve("system.txt");
@@ -434,13 +406,13 @@ public final class Hub {
                     "-c", "model_reasoning_effort=" + effort, "--json", "-"));
         } else {
             Files.writeString(system, json.getString("system"));
-            command.addAll(List.of("-p", "--model", kClaudeModel, "--effort", effort, "--system-prompt-file", system.toString(),
+            command.addAll(List.of("-p", "--model", quick ? kTuneModel : kClaudeModel, "--effort", effort, "--system-prompt-file", system.toString(),
                     "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
                     "--output-format", "stream-json", "--include-partial-messages", "--verbose"));
         }
         ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true);
-        builder.environment().put("CLAUDE_CODE_MAX_RETRIES", "2");   // 沒有網路時早點說，不要自己重試 3 分鐘
-        builder.environment().remove("CLAUDECODE");   // 從 Claude Code 裡開的時候，它會不肯再開一個自己
+        builder.environment().put("CLAUDE_CODE_MAX_RETRIES", "2");
+        builder.environment().remove("CLAUDECODE");
 
         // 6-2 一次只問一題：新的問題進來，舊的就不用想了
         Process process = builder.start(), previous = slot.getAndSet(process);
@@ -461,11 +433,10 @@ public final class Hub {
             try (OutputStream in = process.getOutputStream()) {
                 in.write(prompt.getBytes(StandardCharsets.UTF_8));
             } catch (IOException e) {
-                // 程式一開就結束（例如沒登入）：原因在它的輸出裡，下面會讀到
             }
             relay(process, out, account, timedOut, slot);
         } finally {
-            kill(process);   // 網頁關掉、按取消時也會走到這裡
+            kill(process);
             timer.interrupt();
             slot.compareAndSet(process, null);
             Files.deleteIfExists(system);
@@ -476,7 +447,7 @@ public final class Hub {
     /** 把兩種程式的輸出整理成同一種格式，邊想邊送給網頁 */
     private static void relay(Process process, OutputStream out, Account account, AtomicBoolean timedOut, AtomicReference<Process> slot) throws IOException, JSONException {
         String failure = "", other = "";
-        boolean answered = false, complete = false;   // complete = AI 自己說講完了，不是中途被關掉
+        boolean answered = false, complete = false;
         BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
         for (String text; (text = reader.readLine()) != null; ) {
             if (!text.startsWith("{")) {
@@ -531,7 +502,7 @@ public final class Hub {
         reply(exchange, 200, new JSONObject().put("ok", true));
     }
 
-    /** 開一個新的命令視窗讓人自己登入；帳號密碼只會給那個程式，不會經過這裡 */
+    /** 開一個新的命令視窗讓人自己登入 */
     private static void login(HttpExchange exchange) throws IOException, JSONException {
         JSONObject json = new JSONObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
         boolean codex = json.getString("engine").equals("codex");
@@ -552,19 +523,19 @@ public final class Hub {
         reply(exchange, 200, new JSONObject().put("ok", true));
     }
 
-    /** 這個 AI 會用什麼帳號、連到哪裡；要另外執行它的程式去問，約 1 秒 */
+    /** 這個 AI 會用什麼帳號、連到哪裡 */
     private static Account account(boolean codex) {
         Account account = new Account(codex);
         account.checkSignedIn();
         return account;
     }
 
-    /** 問 AI 用的帳號。! 金鑰和 e-mail 不放進來：這些內容會送到網頁上 */
+    /** 問 AI 用的帳號 */
     private static final class Account {
         final boolean codex;
         final String name, program;
-        String model, service, how = "";      // service = 連到誰；how = 用什麼身分
-        private boolean ownKey, signedIn;     // ownKey：config.toml 裡的節點自己帶金鑰，不看 Codex 的登入
+        String model, service, how = "";      // service = 連到誰
+        private boolean ownKey, signedIn;
 
         Account(boolean codex) {
             this.codex = codex;
@@ -575,7 +546,6 @@ public final class Hub {
             if (codex) readCodexConfig();
         }
 
-        /** 不是連 OpenAI 或 Anthropic 自己的服務，例如學校的節點 */
         boolean isCustom() {
             return !service.equals("OpenAI") && !service.equals("Anthropic");
         }
@@ -590,7 +560,7 @@ public final class Hub {
             }
             Pattern pair = Pattern.compile("\\s*([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|(\\w+)).*");
             String provider = "openai";
-            for (int pass = 0; pass < 2; pass++) {   // 第 2 遍才知道要看哪一個節點
+            for (int pass = 0; pass < 2; pass++) {
                 String section = "";
                 for (String text : lines) {
                     if (text.trim().startsWith("[")) {
@@ -610,7 +580,7 @@ public final class Hub {
                 }
                 if (pass == 0 && !provider.equals("openai")) {
                     service = provider;
-                    ownKey = true;   // requires_openai_auth 沒寫就是 false
+                    ownKey = true;
                 }
             }
         }
@@ -620,7 +590,6 @@ public final class Hub {
             if (codex) {
                 String text = run(10, program, "login", "status");
                 boolean chatGpt = text.contains("ChatGPT"), key = text.toLowerCase().contains("api key");
-                // 接別家的節點時，ChatGPT 帳號沒有用，一定要有金鑰
                 signedIn = ownKey || !text.contains("Not logged in") && (key || chatGpt && !isCustom());
                 how = !signedIn ? "" : chatGpt && !ownKey ? "ChatGPT 帳號" : "API 金鑰";
             } else {
@@ -654,7 +623,6 @@ public final class Hub {
     }
 
     private static String findCodex() {
-        // Codex 桌面版把指令放在每個版本自己的資料夾，用最新的那一個
         String newest = null;
         Path folder = Path.of(System.getenv("LOCALAPPDATA"), "OpenAI", "Codex", "bin");
         if (Files.isDirectory(folder)) {
@@ -662,7 +630,6 @@ public final class Hub {
                 newest = versions.map(p -> p.resolve("codex.exe").toFile()).filter(File::isFile)
                         .max(Comparator.comparingLong(File::lastModified)).map(File::getPath).orElse(null);
             } catch (IOException e) {
-                // 讀不到就找下面其他地方
             }
         }
         return firstFile(onPath("codex.exe"), newest, onPath("codex.cmd"), System.getenv("APPDATA") + "\\npm\\codex.cmd");
@@ -685,7 +652,7 @@ public final class Hub {
         return null;
     }
 
-    /** 執行一個指令，回傳它印的字；超過時間就放棄 */
+    /** 執行一個指令，回傳它印的字 */
     private static String run(int limitSec, String... command) {
         try {
             Path log = Files.createTempFile("swerve-adb", ".txt");
@@ -697,7 +664,7 @@ public final class Hub {
             try {
                 Files.deleteIfExists(log);
             } catch (IOException e) {
-                log.toFile().deleteOnExit();   // adb 的背景程式還開著這個檔
+                log.toFile().deleteOnExit();
             }
             return text;
         } catch (IOException e) {

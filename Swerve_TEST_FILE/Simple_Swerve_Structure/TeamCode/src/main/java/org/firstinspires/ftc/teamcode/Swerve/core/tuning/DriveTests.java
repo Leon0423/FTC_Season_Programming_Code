@@ -15,56 +15,42 @@ import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
 
 import java.util.Locale;
 
-/**
- * 整台車會動的測試（鎖車頭、直走、起動功率、里程計位置），以及用網頁的搖桿開車
- *   Heading     原地轉，測 heading hold（跟 TeleOp 同一份 JoystickDrive）
- *   Straight    直走，量「功率 → 車速」，以及降到低功率時會不會煞車
- *   Breakaway   功率慢慢加，量車子從靜止到剛好會動的功率
- *   PodOffsets  原地轉幾圈，量兩顆里程計輪裝在哪裡
- *   Live        網頁上的搖桿直接開車（跟 TeleOp 同一份 JoystickDrive）
- *
- * 檔案分區：
- *   1. Heading
- *   2. Straight
- *   3. Breakaway
- *   4. PodOffsets
- *   5. Live
- */
+/** 整台車會動的測試（鎖車頭、直走、起動功率），以及用網頁的搖桿開車、一顆一顆轉輪子 */
 final class DriveTests {
 
-    private static final double kAlignSec = 0.6;              // 單位 s：直走前先把輪子轉到正前方（鎖死，不調）
-    private static final double kAlignToleranceRad = Math.toRadians(5.0);   // 單位 rad：差這麼多以內才能開始走
+    private static final double kAlignSec = 0.6;
+    private static final double kAlignToleranceRad = Math.toRadians(5.0);   // 差這麼多以內才能開始走
 
     private DriveTests() {
     }
 
-    /** 沒有轉到正前方的輪子；都對準了回傳 null */
+    /** 沒有轉到正前方的輪子 */
     private static String findMisaligned(SwerveTuner host) {
         for (SwerveModule module : host.modules) {
             if (Math.abs(module.getAngleErrorRad()) > kAlignToleranceRad) {
-                return module.getName() + " 沒有轉到正前方，先把轉向調好再測直走";
+                return module.getName() + " 沒有轉到正前方：回「調 P、D」";
             }
         }
         return null;
     }
 
     // =====================================================================
-    // 1. Heading：step = 目標突然改變；release = 假搖桿轉一段再放開
+    // 1. Heading：step = 目標突然改變
     // =====================================================================
 
     static final class Heading extends TunerTest {
 
-        private static final double kMaxTravelRad = Math.toRadians(720.0);   // 單位 rad：轉超過兩圈 = 失控
+        private static final double kMaxTravelRad = Math.toRadians(720.0);   // 轉超過兩圈 = 失控
 
         private final int count;
         private final boolean[] isStep;
-        private final double[] amount;      // step：目標改變量 (rad)；release：搖桿 (-1 ~ 1)
+        private final double[] amount;
         private final double[] turnSec;     // release：推搖桿多久
         private final double[] eventStartSec;
         private final Double newKp;         // null = 沿用目前的 kP
-        private int current = -1;           // 目前在第幾個事件，-1 = 還在準備
+        private int current = -1;
         private double lastHeadingRad;
-        private double travelRad = 0.0;     // 單位 rad：相對起點轉了多少（連續值）
+        private double travelRad = 0.0;     // 相對起點轉了多少
 
         Heading(SwerveTuner host, JSONObject json) throws JSONException {
             super(host, "heading", true, json, "tSec,event,headingDeg,targetDeg,holding,omegaCmdDps,omegaDps,stick");
@@ -96,7 +82,7 @@ final class DriveTests {
             JoystickDrive drive = host.drive;
             if (newKp != null) drive.headingHoldKp = newKp;
             drive.reset();
-            drive.holdHeadingAt(host.swerve.getHeading());   // 開啟 heading hold 並鎖住現在的方向
+            drive.holdHeadingAt(host.swerve.getHeading());
             lastHeadingRad = host.swerve.getHeading();
         }
 
@@ -112,7 +98,7 @@ final class DriveTests {
             String stalled = swerve.getStalledPods();
             if (!stalled.isEmpty()) return "轉向卡住：" + stalled;
 
-            // 1-2 換到下一個事件；step 只改一次目標，release 在 turnSec 內推搖桿
+            // 1-2 換到下一個事件
             while (current < count - 1 && tSec >= eventStartSec[current + 1]) {
                 current++;
                 if (isStep[current]) drive.holdHeadingAt(drive.getHoldTargetRad() + amount[current]);
@@ -145,12 +131,12 @@ final class DriveTests {
     static final class Straight extends TunerTest {
 
         // 2-1 鎖死的小參數（不調）
-        private static final double kMaxDriveMeters = 2.0;        // 單位 m：直走最遠距離
-        private static final double kMaxDriftMeters = 0.3;        // 單位 m：偏離直線超過這麼多就停
-        private static final double kRowSec = 0.04;               // 單位 s：多久記一筆
+        private static final double kMaxDriveMeters = 2.0;        // 直走最遠距離
+        private static final double kMaxDriftMeters = 0.3;        // 偏離直線超過這麼多就停
+        private static final double kRowSec = 0.04;               // 多久記一筆
 
-        private final double power, thenPower;     // 單位 power；正負號相同（負的 = 倒車）
-        private final double powerSec;             // 單位 s：第一段的時間
+        private final double power, thenPower;     // 單位 power
+        private final double powerSec;             // 第一段的時間
         private Pose2d startPose;
         private int lastPhase = 0;                 // 0 = 對準中、1 = 固定功率、2 = 第二段功率
         private double nextRowSec = 0.0;
@@ -184,7 +170,7 @@ final class DriveTests {
             if (Math.abs(forwardMeters) > kMaxDriveMeters) return "走滿 " + kMaxDriveMeters + " m，提早停止";
             if (Math.abs(leftMeters) > kMaxDriftMeters) return "偏離直線超過 " + kMaxDriftMeters + " m，已停止";
 
-            // 2-4 換段：開始加速前確認輪子都朝前；換段的那一圈一定要記一筆
+            // 2-4 換段：開始加速前確認輪子都朝前
             int phase = tSec < kAlignSec ? 0 : tSec < kAlignSec + powerSec ? 1 : 2;
             if (phase != lastPhase) {
                 nextRowSec = tSec;
@@ -193,7 +179,7 @@ final class DriveTests {
             }
             lastPhase = phase;
 
-            // 2-5 輸出：直接給功率（不經過前饋、電壓補償、收油煞車），量到的才是馬達本身的特性
+            // 2-5 輸出：直接給功率，量到的才是馬達本身的特性
             double powerNow = phase == 0 ? 0.0 : phase == 1 ? power : thenPower;
             for (SwerveModule module : host.modules) module.setDesiredPower(0.0, powerNow, false);
 
@@ -212,25 +198,22 @@ final class DriveTests {
     // 3. Breakaway：功率慢慢加，量「從靜止到剛好會動」的功率
     // =====================================================================
 
-    /**
-     * 不用參數：前、後、前、後各量一次，每次車子只會動 1 ~ 3 cm
-     * * 這個數字比 kS 大（靜摩擦大於動摩擦）；Pedro 的修正力道與 kS 要補多少都用它算
-     */
+    /** 不用參數：前、後、前、後各量一次，每次車子只會動 1 ~ 3 cm */
     static final class Breakaway extends TunerTest {
         // 3-1 鎖死的小參數（不調）
         private static final int kTimes = 4;                      // 量幾次（前後交替）
-        private static final double kStartPower = 0.02;           // 單位 power
-        private static final double kPowerPerSec = 0.05;          // 單位 power / s：加太快會高估
-        private static final double kGiveUpPower = 0.4;           // 單位 power：到這裡還不動就是有問題
-        private static final double kPauseSec = 0.6;              // 單位 s：兩次之間停多久
-        private static final double kQuietMeters = 0.002;         // 單位 m：移動不到這麼多 = 還沒動
-        private static final double kMoveMeters = 0.012;          // 單位 m：移動超過這麼多 = 確定動了
+        private static final double kStartPower = 0.02;
+        private static final double kPowerPerSec = 0.05;          // 加太快會高估
+        private static final double kGiveUpPower = 0.4;           // 到這裡還不動就是有問題
+        private static final double kPauseSec = 0.6;              // 兩次之間停多久
+        private static final double kQuietMeters = 0.002;         // 移動不到這麼多 = 還沒動
+        private static final double kMoveMeters = 0.012;          // 移動超過這麼多 = 確定動了
 
-        private final double[] found = new double[kTimes];        // 單位 power（換算成 12 V），每次的結果
+        private final double[] found = new double[kTimes];        // 單位 power，換算成 12 V
         private int round = 0;                                    // 目前第幾次
         private double roundStartSec = kAlignSec;                 // 這一次什麼時候開始加功率
         private Pose2d anchor;                                    // 這一次開始時的位置
-        private double quietPower = 0.0;                          // 還沒動之前的最後一個功率（12 V）
+        private double quietPower = 0.0;
 
         Breakaway(SwerveTuner host, JSONObject json) {
             super(host, "breakaway", true, json, "tSec,round,power,movedMm,speedMps");
@@ -274,7 +257,7 @@ final class DriveTests {
                 quietPower = Math.abs(power) * swerve.getBatteryVolts() / DriveConstants.kNominalVoltageVolts;
             } else if (Math.abs(movedMeters) > kMoveMeters) {
                 if (movedMeters * sign < 0) {
-                    return "推前卻量到往後：驅動馬達方向或里程計前後方向反了，先回去檢查";
+                    return "推前卻量到往後，有一個方向反了：先到「輪子零點與往前滾」看輪子往哪邊滾，再到「里程計（Pinpoint）」重推一次";
                 }
                 found[round++] = quietPower;
                 roundStartSec = tSec + kPauseSec;
@@ -299,109 +282,58 @@ final class DriveTests {
     }
 
     // =====================================================================
-    // 4. PodOffsets：原地轉幾圈，量兩顆里程計輪裝在哪裡
-    // =====================================================================
-
-    /**
-     * {"reverse":false}：轉的時候把 offset 暫時設成 0，Pinpoint 回報的位置就會繞著車子中心畫圓，
-     * 從圓的大小與相位就能算出 offset（算法在網頁 index.html 的「計算」區）；測完改回原本的 offset
-     * * 輪子停下時會差 1 ~ 2°，旋轉中心跟著偏幾 mm；正轉、反轉各量一次再平均，這個誤差才會互相抵消
-     */
-    static final class PodOffsets extends TunerTest {
-        private static final double kSpinSec = 5.0;               // 單位 s（鎖死，不調）
-        private static final double kSpinRadPerSec = 4.0;         // 單位 rad/s
-        private static final double kSpeedUpSec = 0.8;            // 單位 s：慢慢加速，輪子才不會打滑
-        private static final double kMaxAwayMeters = 0.45;        // 單位 m：離起點超過這麼多 = 不是原地轉
-
-        private final double direction;                           // +1 = 逆時針、-1 = 順時針
-        private Pose2d startPose;
-        private double lastHeadingRad;
-        private double turnedRad = 0.0;                           // 單位 rad：已經轉了多少（連續值）
-
-        PodOffsets(SwerveTuner host, JSONObject json) {
-            super(host, "offsets", true, json, "tSec,xMm,yMm,turnedDeg");
-            direction = json.optBoolean("reverse", false) ? -1.0 : 1.0;
-            totalSec = kSpinSec;
-        }
-
-        @Override
-        void begin() {
-            host.swerve.setPodOffsetsMm(0.0, 0.0);
-            startPose = host.swerve.getPose();
-            lastHeadingRad = startPose.getHeading();
-        }
-
-        @Override
-        String step(double tSec) {
-            SwerveSubsystem swerve = host.swerve;
-            Pose2d pose = swerve.getPose();
-            turnedRad += SwerveMath.angleWrapRad(pose.getHeading() - lastHeadingRad);
-            lastHeadingRad = pose.getHeading();
-            // 4-1 換成起點的車頭座標
-            double cos = Math.cos(startPose.getHeading()), sin = Math.sin(startPose.getHeading());
-            double dx = pose.getX() - startPose.getX(), dy = pose.getY() - startPose.getY();
-            double forwardMeters = dx * cos + dy * sin, leftMeters = -dx * sin + dy * cos;
-            if (Math.hypot(dx, dy) > kMaxAwayMeters) return "車子沒有原地轉，已停車：檢查輪子零點與驅動方向";
-            if (tSec > 2.0 && Math.abs(turnedRad) < 1.0) return "車子幾乎沒有轉：檢查驅動馬達";
-
-            swerve.drive(0.0, 0.0, direction * kSpinRadPerSec * Math.min(1.0, tSec / kSpeedUpSec), false, host.loopSec);
-            addRow(tSec, forwardMeters * 1000.0, leftMeters * 1000.0, Math.toDegrees(turnedRad));
-            return null;
-        }
-
-        @Override
-        void end() {
-            host.restorePodOffsets();
-        }
-    }
-
-    // =====================================================================
-    // 5. Live：網頁的搖桿開車
+    // 4. Live：網頁的搖桿開車
     // =====================================================================
 
     /**
      * 當成一種「測試」來跑，STOP、斷線停車、同時只能一台裝置控制，都跟其他測試一樣
      * ! 搖桿太久沒更新就當作放開：Wi-Fi 斷掉時車子不能照著最後一次的搖桿一直跑
      */
-    static final class Live extends TunerTest {
+    static class Live extends TunerTest {
 
-        private static final double kStickTimeoutSec = 0.3;   // 單位 s：這麼久沒收到搖桿 = 放開（鎖死，不調）
-        private static final double kMaxLateMs = 300.0;       // 單位 ms：在 Wi-Fi 上卡超過這麼久的搖桿不要（鎖死，不調）
-        private static final double kIdleSec = 1.5;           // 單位 s：放開這麼久就結束，讓別的測試可以開始
-        private static final double kMaxLiveSec = 300.0;      // 單位 s：一次最久開多久
+        private static final double kStickTimeoutSec = 0.3;
+        private static final double kMaxLateMs = 300.0;
+        private static final double kIdleSec = 1.5;           // 放開這麼久就結束
+        private static final double kMaxLiveSec = 300.0;      // 一次最久開多久
 
-        /** 一次搖桿：-1 ~ 1，往前、往左、逆時針為正；整組一起換，主迴圈才不會讀到一半新一半舊 */
-        private static final class Stick {
+        /** 一次搖桿：-1 ~ 1，往前、往左、逆時針為正 */
+        static final class Stick {
             final double x, y, turn;
             final boolean fieldRelative;
+            final int pod;
             final long nanos = SwerveModule.nanoClock.getAsLong();
 
-            Stick(double x, double y, double turn, boolean fieldRelative) {
+            Stick(double x, double y, double turn, boolean fieldRelative, int pod) {
                 this.x = x;
                 this.y = y;
                 this.turn = turn;
                 this.fieldRelative = fieldRelative;
+                this.pod = pod;
             }
         }
 
-        private volatile Stick stick = new Stick(0.0, 0.0, 0.0, true);
+        private volatile Stick stick = new Stick(0.0, 0.0, 0.0, true, -1);
         private volatile boolean ended = false;    // true = 網頁說開完了
-        private int lastSeq = 0;                   // 收過最新的搖桿編號（HTTP 執行緒）
-        private double fastestMs = Double.MAX_VALUE;   // 單位 ms：「收到時間 − 網頁送出時間」最小的一次
+        private int lastSeq = 0;
+        private double fastestMs = Double.MAX_VALUE;
         private boolean fieldRelative = true;      // 目前用的視角（主迴圈）
-        private double movedSec = 0.0;             // 單位 s：最後一次有推搖桿的時間
+        private double movedSec = 0.0;             // 最後一次有推搖桿的時間
 
         Live(SwerveTuner host, JSONObject json) {
-            super(host, "live", true, json, "tSec");
+            this(host, "live", true, json);
+        }
+
+        Live(SwerveTuner host, String kind, boolean movesRobot, JSONObject json) {
+            super(host, kind, movesRobot, json, "tSec");
             totalSec = kMaxLiveSec;
-            // * 開始時就先對一次時間，第一個搖桿太舊也看得出來
             if (json.has("tMs")) fastestMs = System.nanoTime() / 1e6 - readRange(json, "tMs", 0.0, 1e12, null);
         }
 
-        /** HTTP 執行緒：收下一次搖桿；比較舊的（Wi-Fi 讓順序亂掉）不要 */
+        /** HTTP 執行緒：收下一次搖桿 */
         synchronized void setStick(JSONObject json) {
             Stick next = new Stick(readRange(json, "x", -1.0, 1.0, null), readRange(json, "y", -1.0, 1.0, null),
-                    readRange(json, "turn", -1.0, 1.0, null), json.optBoolean("fieldRelative", true));
+                    readRange(json, "turn", -1.0, 1.0, null), json.optBoolean("fieldRelative", true),
+                    json.has("pod") ? host.findPod(json.optString("pod")) : -1);
             int seq = json.optInt("seq", 0);
             if (seq <= lastSeq) return;
             lastSeq = seq;
@@ -428,26 +360,32 @@ final class DriveTests {
 
         @Override
         String step(double tSec) {
-            JoystickDrive drive = host.drive;
-            SwerveSubsystem swerve = host.swerve;
-            // 5-1 最新的搖桿；太久沒更新 = 放開
+            // 4-1 最新的搖桿
             Stick now = stick;
             boolean fresh = (SwerveModule.nanoClock.getAsLong() - now.nanos) / 1e9 < kStickTimeoutSec;
             if (tSec - movedSec > kIdleSec) ended = true;
             if (!fresh) {
                 // ! 不能只把搖桿當成 0：鎖車頭還會繼續轉車
-                drive.reset();
-                swerve.stopModules();
+                host.drive.reset();
+                host.swerve.stopModules();
                 return null;
             }
+            if (now.x != 0.0 || now.y != 0.0 || now.turn != 0.0) movedSec = tSec;
+            apply(now);
+            return null;
+        }
+
+        /** 照搖桿輸出（每圈一次） */
+        void apply(Stick now) {
+            JoystickDrive drive = host.drive;
+            SwerveSubsystem swerve = host.swerve;
             double x = now.x, y = now.y, turn = now.turn;
-            if (x != 0.0 || y != 0.0 || turn != 0.0) movedSec = tSec;
             if (now.fieldRelative != fieldRelative) {
                 fieldRelative = now.fieldRelative;
                 drive.reset();   // 座標系改變
             }
 
-            // 5-2 網頁的「前」= 場地 +x（畫面上方）；JoystickDrive 會再加上駕駛視角，這裡先扣掉
+            // 4-2 網頁的「前」= 場地 +x（畫面上方）
             if (fieldRelative) {
                 double cos = Math.cos(TeleOpStartConstants.kDriverForwardHeadingRad);
                 double sin = Math.sin(TeleOpStartConstants.kDriverForwardHeadingRad);
@@ -456,16 +394,32 @@ final class DriveTests {
                 x = forward;
             }
 
-            // 5-3 跟 TeleOp 走同一條路
+            // 4-3 跟 TeleOp 走同一條路
             drive.update(x, y, turn, fieldRelative, swerve.getHeading(),
                     swerve.getVelXMps(), swerve.getVelYMps(), swerve.getVelOmegaRadPerSec());
             swerve.drive(drive.vxMps, drive.vyMps, drive.omegaRadPerSec, fieldRelative, drive.getControlDtSec());
-            return null;
         }
 
         @Override
         boolean isDone() {
             return ended;
+        }
+    }
+
+    // =====================================================================
+    // 5. Jog：一次轉一顆輪子，不跑 PID
+    // =====================================================================
+
+    /** 按住網頁的按鈕才會轉，放開、斷線、STOP 的處理跟 Live 一樣 */
+    static final class Jog extends Live {
+
+        Jog(SwerveTuner host, JSONObject json) {
+            super(host, "jog", false, json);
+        }
+
+        @Override
+        void apply(Stick now) {
+            host.jog(now.pod, now.turn, now.x);
         }
     }
 }

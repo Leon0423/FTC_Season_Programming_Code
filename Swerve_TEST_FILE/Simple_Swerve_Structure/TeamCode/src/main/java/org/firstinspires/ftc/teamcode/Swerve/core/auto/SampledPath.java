@@ -11,31 +11,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * 路徑表：把任何形狀的路徑每 1 cm 記一點，每點都有位置、行進方向、車頭朝向、速度上限
- *
- *   - 建立時（Init）全部算好，跑的時候只查表
- *   - 所有資料都用「從起點沿路徑走了多遠」查，叫做 progress（單位 m）
- *   - 原地轉 = 長度 0 的路徑，只有朝向有用
- *
- * 速度表怎麼來（每一點取最小的）：
- *   1. 使用者指定的速度
- *   2. 彎道：√(向心加速度上限 / 彎曲程度)，彎越急越慢
- *   3. 邊走邊轉：轉動也會用掉輪子的速度，而且角速度、角加速度都有上限
- *   4. 從終點往回算：每一點都要來得及煞車
- *
- * 單位：m、rad、m/s
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 建立：等距取點
- *   3. 建立：朝向與速度表
- *   4. 查表
- *   5. 最近點
- *   6. 形狀：貝茲（直線 = 只有頭尾兩點的貝茲）、平滑曲線、圓弧
- *   7. 圓角
- *   8. 點串工具：長度、方向、裁切
- */
+/** 路徑表：把任何形狀的路徑每 1 cm 記一點，每點都有位置、行進方向、車頭朝向、速度上限 */
 public final class SampledPath {
 
     // =====================================================================
@@ -44,31 +20,30 @@ public final class SampledPath {
 
     // 1-1 鎖死的小參數（不調）
     private static final int kPointsPerShape = 400;           // 每個形狀先切成幾小段
-    private static final double kSpacingMeters = 0.01;        // 單位 m：每隔多遠記一點
-    private static final double kMinSpeedMps = 0.10;          // 單位 m/s：再急的彎也不會低於這個速度
-    private static final double kMaxSharpTurnRad = Math.toRadians(120.0);   // 單位 rad：2 cm 內轉超過這麼多 = 掉頭
-    private static final double kHeadingSmoothMeters = 0.15;  // 單位 m：車頭開始轉、停止轉的地方，前後這麼長慢慢變化
-    private static final double kWheelSpeedBudgetMps =        // 單位 m/s：只用可達速度的 85%，留一點給修正
+    private static final double kSpacingMeters = 0.01;        // 每隔多遠記一點
+    private static final double kMinSpeedMps = 0.10;          // 再急的彎也不會低於這個速度
+    private static final double kMaxSharpTurnRad = Math.toRadians(120.0);
+    private static final double kHeadingSmoothMeters = 0.15;  // 車頭開始轉、停止轉的地方
+    private static final double kWheelSpeedBudgetMps =        // 只用可達速度的 85%
             DriveConstants.kMaxAchievableSpeedMps * 0.85;
 
     // 1-2 每一點的資料（長度都是 count）
     final int count;
     final double lengthMeters;
-    private final double stepMeters;      // 實際間距 ≈ kSpacingMeters，剛好能整除全長
+    private final double stepMeters;
     final double[] xMeters;
     final double[] yMeters;
-    final double[] tangentRad;            // 行進方向（連續值，不會從 π 跳到 −π）
-    private final double[] curvature;     // 彎曲程度 = 1 / 半徑，單位 1/m
+    final double[] tangentRad;            // 行進方向
+    private final double[] curvature;
     double[] headingRad;                  // 車頭朝向（連續值）
-    private double[] headingRate;         // 每走 1 m 車頭轉多少，單位 rad/m
+    private double[] headingRate;
     private double[] maxSpeedMps;         // 速度表
-    double topSpeedMps = 0.0;             // 速度表裡最快的速度：往路徑靠時也不能超過
+    double topSpeedMps = 0.0;
 
     // =====================================================================
     // 2. 建立：等距取點
     // =====================================================================
 
-    /** @param points 很密的點串 {x, y}，單位 m（第 6 區產生） */
     SampledPath(double[][] points) {
         // 2-1 決定要取幾點
         lengthMeters = length(points);
@@ -115,14 +90,8 @@ public final class SampledPath {
     // 3. 建立：朝向與速度表
     // =====================================================================
 
-    /**
-     * 填入每一點的朝向與使用者速度上限，並算出速度表
-     *
-     * @param headingRad    每一點的車頭朝向（連續值）
-     * @param speedLimitMps 每一點使用者指定的速度上限
-     */
+    /** 填入每一點的朝向與使用者速度上限，並算出速度表 */
     void setHeadingAndSpeed(double[] headingRad, double[] speedLimitMps, AutoGains gains) {
-        // * 「20% 以前不轉、之後馬上轉」實際上做不到，車頭會落後 50° 以上：先把轉折處修圓
         this.headingRad = smooth(headingRad);
         headingRate = slope(this.headingRad);
         double[] rateChange = slope(headingRate);
@@ -138,7 +107,6 @@ public final class SampledPath {
             if (turnPerMeter > 1e-3) {
                 speed = Math.min(speed, AutoConstants.kMaxAngularSpeedRadiansPerSecond / turnPerMeter);
             }
-            // 開始轉、停止轉：角加速度 = 速度² × 轉彎率的變化
             double change = Math.abs(rateChange[i]);
             if (change > 1e-3) {
                 speed = Math.min(speed, Math.sqrt(AutoConstants.kMaxAngularAccelerationRadiansPerSecondSquared / change));
@@ -156,7 +124,7 @@ public final class SampledPath {
         }
     }
 
-    /** 每一點換成前後的平均；越靠近頭尾範圍越小，所以起點、終點的角度不變 */
+    /** 每一點換成前後的平均 */
     private double[] smooth(double[] table) {
         int range = stepMeters > 0.0 ? (int) Math.round(kHeadingSmoothMeters / stepMeters) : 0;
         double[] result = new double[count];
@@ -211,7 +179,7 @@ public final class SampledPath {
         return lookUp(maxSpeedMps, progressMeters);
     }
 
-    /** 這個位置的加減速度上限（邊走邊轉時會比 limitMps2 低） */
+    /** 這個位置的加減速度上限 */
     double getAccelLimitMps2(double limitMps2, double progressMeters) {
         int i = stepMeters <= 0.0 ? 0 : (int) SwerveMath.clamp(progressMeters / stepMeters, 0.0, count - 1.0);
         return limitByTurning(limitMps2, i);
@@ -248,17 +216,12 @@ public final class SampledPath {
     // 5. 最近點
     // =====================================================================
 
-    /**
-     * 車子現在走到路徑的哪裡：從上一圈的位置往前後找，走到最近的那一點
-     * * 只在附近找，路徑繞回來很靠近時也不會跳到另一段
-     * * 可以往回走，被推回去時會重新走一次
-     */
+    /** 車子現在走到路徑的哪裡：從上一圈的位置往前後找，走到最近的那一點 */
     double findProgress(double x, double y, double lastProgressMeters) {
         if (stepMeters <= 0.0) return 0.0;
         int i = (int) Math.round(SwerveMath.clamp(lastProgressMeters / stepMeters, 0.0, count - 1.0));
         while (i < count - 1 && squaredDistance(i + 1, x, y) < squaredDistance(i, x, y)) i++;
         while (i > 0 && squaredDistance(i - 1, x, y) < squaredDistance(i, x, y)) i--;
-        // 再加上「超過這一點多少」，進度才會連續，不會一格一格跳
         double along = (x - xMeters[i]) * Math.cos(tangentRad[i]) + (y - yMeters[i]) * Math.sin(tangentRad[i]);
         return SwerveMath.clamp(i * stepMeters + SwerveMath.clamp(along, -stepMeters, stepMeters), 0.0, lengthMeters);
     }
@@ -277,7 +240,6 @@ public final class SampledPath {
         double[][] points = new double[kPointsPerShape + 1][];
         for (int k = 0; k <= kPointsPerShape; k++) {
             double t = (double) k / kPointsPerShape;
-            // 相鄰兩點一直取中間點，直到只剩一點（De Casteljau 演算法）
             double[][] work = new double[controls.length][];
             for (int i = 0; i < controls.length; i++) work[i] = controls[i].clone();
             for (int remaining = controls.length - 1; remaining > 0; remaining--) {
@@ -331,7 +293,7 @@ public final class SampledPath {
         return points.toArray(new double[0][]);
     }
 
-    /** 圓弧：從 start 經過 via 到 end；三點幾乎在一直線上就當成直線 */
+    /** 圓弧：從 start 經過 via 到 end */
     static double[][] arc(double[] start, double[] via, double[] end) {
         // 6-4 三點定圓：以 start 為原點求圓心
         double bx = via[0] - start[0], by = via[1] - start[1];
@@ -369,12 +331,11 @@ public final class SampledPath {
         return Math.abs(SwerveMath.angleWrapRad(startDirectionRad(after) - endDirectionRad(before)));
     }
 
-    /** 圓角：從 before 的終點平滑接到 after 的起點（頭尾方向都對得上，形狀接近圓弧） */
+    /** 圓角：從 before 的終點平滑接到 after 的起點 */
     static double[][] roundCorner(double[][] before, double[][] after) {
         double inRad = endDirectionRad(before), outRad = startDirectionRad(after);
         double turnRad = cornerRad(before, after);
         double[] from = before[before.length - 1], to = after[0];
-        // 把手長度：讓三次貝茲最接近圓弧的標準公式
         double handle = distance(from, to) * (4.0 / 3.0) * Math.tan(turnRad / 4.0)
                 / (2.0 * Math.sin(turnRad / 2.0));
         return bezier(new double[][]{
@@ -399,7 +360,7 @@ public final class SampledPath {
     static double[][] resample(double[][] points, double fromMeters, double toMeters, int count) {
         double[][] result = new double[count][];
         int segment = 0;
-        double passed = 0.0;   // 走到 points[segment] 時的距離
+        double passed = 0.0;
         for (int k = 0; k < count; k++) {
             double target = fromMeters + (toMeters - fromMeters) * k / (count - 1);
             while (segment < points.length - 2

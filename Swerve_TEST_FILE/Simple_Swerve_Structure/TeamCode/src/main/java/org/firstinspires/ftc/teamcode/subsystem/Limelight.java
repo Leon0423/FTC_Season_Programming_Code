@@ -8,24 +8,15 @@ import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.LimelightConstants;
 
-/**
- * Limelight 3A：依聯盟切換 pipeline，提供最新的目標角度
- *
- * * 影像由 SDK 的背景執行緒抓取，這裡只在有人要用時拿最新一筆，不佔主迴圈時間
- *
- * 檔案分區：
- *   1. 欄位與建構子
- *   2. 感測器讀取
- *   3. 生命週期
- */
+/** Limelight 3A：依聯盟切換 pipeline，提供最新的目標角度 */
 public class Limelight extends OpBehavior {
 
     // =====================================================================
     // 1. 欄位與建構子
     // =====================================================================
 
-    private final int pipeline;      // 這個聯盟要用的 pipeline
-    private volatile Limelight3A camera;      // 找不到時是 null；背景執行緒也會看
+    private final int pipeline;
+    private volatile Limelight3A camera;      // 找不到時是 null
 
     public Limelight(Alliance alliance) {
         pipeline = alliance == Alliance.RED ? LimelightConstants.kRedPipeline : LimelightConstants.kBluePipeline;
@@ -35,24 +26,24 @@ public class Limelight extends OpBehavior {
     // 2. 感測器讀取
     // =====================================================================
 
-    /** true = 現在看得到目標（影像太舊也算看不到，例如相機斷線） */
+    /** true = 現在看得到目標 */
     public boolean hasTarget() {
         return latest() != null;
     }
 
-    /** 目標在畫面中偏左右多少 (deg，右為正)；看不到時是 0，先用 hasTarget() 判斷 */
+    /** 目標在畫面中偏左右多少 (deg，右為正) */
     public double getTxDeg() {
         LLResult result = latest();
         return result != null ? result.getTx() : 0.0;
     }
 
-    /** 目標在畫面中偏上下多少 (deg，上為正)；看不到時是 0 */
+    /** 目標在畫面中偏上下多少 (deg，上為正) */
     public double getTyDeg() {
         LLResult result = latest();
         return result != null ? result.getTy() : 0.0;
     }
 
-    /** 最新一筆可用的結果；沒有目標或太舊就是 null */
+    /** 最新一筆可用的結果 */
     private LLResult latest() {
         LLResult result = camera != null ? camera.getLatestResult() : null;
         // ! 相機斷線時 SDK 會一直回傳最後一筆，不看時間的話會以為目標還在
@@ -79,7 +70,6 @@ public class Limelight extends OpBehavior {
         // ! pipelineSwitch 會等相機回應（最久 15 秒），不能在主迴圈做，所以丟到背景執行緒，切好就結束
         Limelight3A target = camera;
         new Thread(() -> {
-            // * 相機還在開機時會馬上失敗，所以每秒再試，直到成功或 OpMode 結束
             while (camera == target && !target.pipelineSwitch(pipeline)) {
                 RobotLog.ww("Limelight", "切換 pipeline " + pipeline + " 失敗，1 秒後再試");
                 try {

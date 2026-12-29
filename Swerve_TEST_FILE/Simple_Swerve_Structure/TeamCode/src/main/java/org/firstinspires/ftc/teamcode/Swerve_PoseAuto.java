@@ -20,27 +20,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 自寫 Swerve 自動（不用 Pedro Pathing）
- *
- * 要改路徑：只改 1-1 起點和第 3 區 buildPath()，其他不用動
- * 不想手寫：開 DesktopSim → 左邊清單的「自動路徑」，用滑鼠拖好，按「複製 Java」，貼過來取代整個 buildPath()（起點也在裡面，1-1 就用不到）
- *
- * 每一段：開到終點 → 停穩 → 做動作 → 等待（可選）→ 下一段；寫了 passThrough() 的段不停車
- * 被擋住：超過這段的時間上限就放棄這段，繼續下一段
- * 讀不到 Pinpoint 或里程輪：立刻停車，整場不再動（不知道自己在哪裡，亂開會撞）
- *
- * 座標：Pedro 場地座標（in / deg，逆時針為正，0° = 朝 +x），可直接從 Pedro Visualizer 抄點
- *
+ * 自寫 Swerve 自動
  * ! INIT 時車子要靜止不動（約 1 s）：正在校正 Pinpoint 的 IMU
  * ! 位置全靠 Pinpoint（驅動馬達沒有編碼器），先用「Test_3_Pinpoint」確認方向
- *
- * 檔案分區：
- *   1. 欄位
- *   2. OpObject 生命週期（Init / InitLoop / Start / Loop / Stop）
- *   3. 路徑設定（在這裡寫路徑）
- *   4. 狀態機
- *   5. Telemetry
- *   6. 內部類別 AutoState
  */
 @Autonomous(name = "Swerve_PoseAuto", group = "Swerve")
 public class Swerve_PoseAuto extends OpObject {
@@ -49,26 +31,26 @@ public class Swerve_PoseAuto extends OpObject {
     // 1. 欄位
     // =====================================================================
 
-    // 1-1 起點（Pedro 場地座標，從 Pedro Visualizer 抄）
+    // 1-1 起點
     // TODO: 換成實際場地起點
-    private static final double kStartXInches = 0.0;        // 單位 in
-    private static final double kStartYInches = 0.0;        // 單位 in
+    private static final double kStartXInches = 0.0;
+    private static final double kStartYInches = 0.0;
     private static final double kStartHeadingDeg = 0.0;     // 單位 deg，範圍 -180 ~ 180，逆時針為正
 
     // 1-2 每段速度上限（各段也可以自己填；24 in 的短段最高只跑到 ≈ 1.1 m/s）
-    private static final double kSegmentSpeedMps = 1.2;     // 單位 m/s
+    private static final double kSegmentSpeedMps = 1.2;
 
     // 1-3 底盤、路徑
     private SwerveSubsystem swerve;
     private Pose2d startPose;                                  // 單位 m / rad
     private final List<SegmentCommand> commands = new ArrayList<>();
-    private double[] pathXY;                                   // 畫在 Panels 場地上的點，單位 m
+    private double[] pathXY;
 
     // 1-4 狀態機
     private AutoState state = AutoState.RUN;
     private boolean started;                                   // 按過 START 了嗎
     private int segmentIndex = 0;                              // 目前第幾段（從 0 開始）
-    private long waitEndNanos;                                 // 單位 ns：等到這個時間才走下一段
+    private long waitEndNanos;                                 // 等到這個時間才走下一段
     private boolean wheelsAimed;                               // 等待時輪子是否已經轉好
     private final List<String> results = new ArrayList<>();    // 每段的結果，跑完後整張顯示
     private String imuWarning = "";
@@ -82,7 +64,7 @@ public class Swerve_PoseAuto extends OpObject {
         // 2-1 底盤
         swerve = new SwerveSubsystem(hardwareMap);
 
-        // 2-2 路徑（取樣和速度表都在 INIT 算好，開始後只查表）
+        // 2-2 路徑
         AutoGains gains = AutoGains.defaults();
         PathBuilder builder = buildPath(gains);
         startPose = builder.getStartPose();
@@ -124,7 +106,7 @@ public class Swerve_PoseAuto extends OpObject {
         PanelsView.stop();
         if (swerve == null) return;
         swerve.stopModules();
-        if (!started) return;   // 只按了 INIT 就 STOP：不能蓋掉上一次自動真正結束的位置
+        if (!started) return;
         // 2-5 時間到時車子可能還在滑：等它停穩再存最後位置，TeleOp 才接得準
         // ! 最多等 0.4 s：SDK 等超過 0.9 s 會強制重開 App
         // ! 圈數上限不可拿掉：測試用的時鐘在 Stop() 裡不會走，只看時間會卡死
@@ -143,31 +125,8 @@ public class Swerve_PoseAuto extends OpObject {
     // ? 被擋住沒到點時，目前仍會執行那段的動作。放置、夾取這類動作要不要改成「到點才做」？
     // ? 要的話在 action(...) 後面加 .onlyWhenArrived()，例如 .then(action(...).onlyWhenArrived())
 
-    // 範例：曲線 + 邊走邊轉 + 不停車。整段複製、改數字就能用（取代 buildPath() 的 return）
-    //
-    // return new PathBuilder(8.0, 64.0, 0.0, gains)
-    //         // 直線衝出去，不停車；經過 (32, 64) 時升起手臂（車子還在跑，等待秒數一定要是 0）
-    //         .line(32.0, 64.0).speed(1.4)
-    //         .passThrough()
-    //         .then(action("升手臂", 0.0, () -> { /* 手臂程式 */ }))
-    //         // 貝茲曲線到 (56, 96)，走到終點時車頭剛好轉到 90°
-    //         .curve(new double[][]{{56.0, 64.0}}, 56.0, 96.0).heading(90.0).speed(1.2)
-    //         .then(action("放置", 0.5, () -> { /* 夾爪打開 */ }).onlyWhenArrived())
-    //         // 倒車回來：車尾朝前進方向，車頭維持 90°
-    //         .line(56.0, 64.0)
-    //         .then(action("收手臂", 0.0, () -> { /* 手臂程式 */ }));
-    //
-    // 從 Pedro Visualizer 抄曲線：
-    //   new BezierCurve(new Pose(32, 64), new Pose(56, 64), new Pose(56, 96))
-    //   第一個 Pose 不抄（自動接上一段終點）、中間的抄進 {{ }}（可以很多個）、最後一個抄成終點
-    //   Linear heading → .heading(終點角度)、Tangential → .tangent()、Constant → 不用寫
 
-    /**
-     * 測試路徑（確認座標方向用，跑起來要跟 Visualizer 畫面一致）：
-     *   起點 (0, 0, 0°) → 往 +x 24 in → 往 +y 24 in → 原地轉到 90°
-     *
-     * 一段 = 形狀 + 想要的設定，每段的起點就是上一段的終點；全部寫法列在 PathBuilder 最上面
-     */
+    /** 測試路徑 */
     private static PathBuilder buildPath(AutoGains gains) {
         return new PathBuilder(kStartXInches, kStartYInches, kStartHeadingDeg, gains)
                 // 3-1 往 +x 24 in，車頭維持 0°
@@ -187,13 +146,7 @@ public class Swerve_PoseAuto extends OpObject {
                 }));
     }
 
-    /**
-     * 建立動作
-     *
-     * @param name    名稱（顯示用）
-     * @param waitSec 做完後等幾秒才走下一段；0 = 不等
-     * @param body    要做的事。! 不可以在裡面 sleep：車子會停止更新位置
-     */
+    /** 建立動作 */
     private static PathSegment.Action action(String name, double waitSec, Runnable body) {
         return new PathSegment.Action(name, waitSec, body);
     }
@@ -221,7 +174,7 @@ public class Swerve_PoseAuto extends OpObject {
         }
     }
 
-    /** 跑目前這段；結束後記錄結果、做動作 */
+    /** 跑目前這段 */
     private void runSegment() {
         SegmentCommand command = commands.get(segmentIndex);
         if (!command.isStarted()) command.initialize();
@@ -241,7 +194,7 @@ public class Swerve_PoseAuto extends OpObject {
         }
     }
 
-    /** 等待動作完成；同時先把輪子轉到下一段的方向，時間到就能直接出發 */
+    /** 等待動作完成 */
     private void waitForNext() {
         PathSegment next = commands.get(segmentIndex).segment;
         if (!wheelsAimed && !next.isTurn()) {
@@ -256,7 +209,7 @@ public class Swerve_PoseAuto extends OpObject {
     // 5. Telemetry
     // =====================================================================
 
-    /** INIT 畫面（OpObject 關掉了 autoClear，所以這裡要自己先 clear） */
+    /** INIT 畫面 */
     private void updateInitTelemetry() {
         telemetry.clear();
         if (!imuWarning.isEmpty()) telemetry.addLine(imuWarning);
@@ -276,13 +229,13 @@ public class Swerve_PoseAuto extends OpObject {
         PanelsView.publish(swerve, 0.0, pathXY);
     }
 
-    /** 主畫面，每秒 10 次；路徑、目標速度的曲線在 Panels 網頁看 */
+    /** 主畫面，每秒 10 次 */
     private void updateTelemetry() {
         double targetMps = 0.0;
         if (state == AutoState.RUN) {
             addSegmentLine("行駛中");
             SegmentCommand command = commands.get(segmentIndex);
-            if (command.isStarted()) {   // 剛換段的那一圈還沒開始，沒有數字可以顯示
+            if (command.isStarted()) {
                 PathFollower follower = command.getFollower();
                 targetMps = Math.abs(follower.getPlannedMps());
                 telemetry.addData("還差", "%.1f cm   %.1f°", DistanceUnit.METER.toCm(follower.getDistanceToEndMeters()),

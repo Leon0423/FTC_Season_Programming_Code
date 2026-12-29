@@ -14,23 +14,10 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Panels 網頁顯示（只看，不調參）：場地上的車子與路徑、四輪角度、速度
- *
- * 怎麼看：電腦連機器 Wi-Fi，開 Panels 網頁 → Field（場地）、Graph（曲線）、Telemetry（數字）
- *
- * 用法：Init 呼叫 start()，每 0.1 s 呼叫一次 publish()，Stop 呼叫 stop()
- *
  * ! Panels 送資料會等網路，電腦斷 Wi-Fi 時會卡住呼叫的人，
  * ! 所以主迴圈只把這一刻的數字放進 latest，由背景執行緒去送；沒人開網頁就不送
- * * 想多看一條曲線（例如升降高度）：在 publish() 加一行 frame.add("升降", 數值)
  * ! 機構不要自己呼叫 PanelsTelemetry 的 update()：會跟這裡搶，底盤的曲線會不見
  * ! 不要用 @Configurable 調參：Constants 是 static final，網頁改了不會生效；調參用 OpMode「Swerve_Tuner」的網頁
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 開始 / 結束
- *   3. 主迴圈：交出資料
- *   4. 背景執行緒：送到網頁
- *   5. 內部類別 Frame
  */
 public final class PanelsView {
 
@@ -38,13 +25,13 @@ public final class PanelsView {
     // 1. 欄位
     // =====================================================================
 
-    private static final double kInchesPerMeter = 1.0 / 0.0254;   // Panels 場地用 inch
+    private static final double kInchesPerMeter = 1.0 / 0.0254;
     private static final double kRobotRadiusInches = 8.0;         // 畫面上的車子大小，只影響顯示
     private static final long kPeriodMs = 100;                    // 送出週期
 
-    private static volatile Frame latest;                  // 只留最新一張，來不及送的直接蓋掉
+    private static volatile Frame latest;
     private static ScheduledExecutorService worker;
-    private static final double[] shownDeg = new double[8];   // 畫面上的角度（展開成連續值，跨 ±180° 不會跳線）
+    private static final double[] shownDeg = new double[8];   // 畫面上的角度
 
     private PanelsView() {
     }
@@ -73,12 +60,7 @@ public final class PanelsView {
     // 3. 主迴圈：交出資料
     // =====================================================================
 
-    /**
-     * 交出這一刻的資料（沒有人開 Panels 網頁時直接略過）
-     *
-     * @param targetMps 這一圈要求的車速 (m/s)
-     * @param pathXY    要畫的路徑點 {x0, y0, x1, y1, ...} (m)；沒有就傳 null
-     */
+    /** 交出這一刻的資料 */
     public static void publish(SwerveSubsystem swerve, double targetMps, double[] pathXY) {
         if (worker == null || Panels.INSTANCE.getClientsCount() == 0) return;
         Frame frame = new Frame();

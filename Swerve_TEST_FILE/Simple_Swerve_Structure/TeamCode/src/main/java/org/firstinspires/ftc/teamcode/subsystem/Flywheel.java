@@ -2,24 +2,16 @@ package org.firstinspires.ftc.teamcode.subsystem;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 
 import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
 import org.firstinspires.ftc.teamcode.arch.utils.Debug;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
 
-/**
- * 飛輪：依目標距離查表決定轉速，也可以指定固定轉速
- *
- * 用法：RegisterBehavior(flywheel) 之後呼叫 spinByDistance() 或 spinAt(rpm)；預設停著，不會自己轉
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 建構子
- *   3. 命令與狀態
- *   4. 生命週期
- *   5. 內部計算
- */
+import java.util.Arrays;
+
+/** 飛輪：依目標距離查表決定轉速，也可以指定固定轉速 */
 public class Flywheel extends OpBehavior {
 
     // =====================================================================
@@ -30,15 +22,20 @@ public class Flywheel extends OpBehavior {
         OFF, FIXED, BY_DISTANCE, OPEN_LOOP
     }
 
-    private static final double kWriteToleranceRpm = 10.0;   // 單位 RPM：目標變化比這個小就不重送（鎖死，不調）
+    private static final double kWriteToleranceRpm = 10.0;
 
-    private final AimTarget aim;
+    private final AimTarget aim;                 // 知不知道距離
+    private final AimTarget.TurretAim target;    // 這一座砲台離瞄準點多遠
+    private final String motorName;
+    private final DcMotorSimple.Direction direction;
     private DcMotorEx motor;           // 找不到時是 null
     private Mode mode = Mode.OFF;
-    private double fixedRpm = 0.0;     // 單位 RPM：FIXED 模式的轉速
-    private double targetRpm = 0.0;    // 單位 RPM：這一圈的目標；0 = 停
-    private double writtenRpm = 0.0;   // 單位 RPM：上次寫進馬達的目標；0 = 停
+    private double fixedRpm = 0.0;     // FIXED 模式的轉速
+    private double targetRpm = 0.0;    // 這一圈的目標
+    private double writtenRpm = 0.0;   // 上次寫進馬達的目標
     private PIDFCoefficients pidf = FlywheelConstants.pidf();
+    private static double rpmOffset = FlywheelConstants.kRpmOffset;   // 單位 RPM
+    private static double[] tableInches = FlywheelConstants.kDistanceInches, tableRpm = FlywheelConstants.kRpm;   // 距離 → 轉速
     private double openLoopPower = 0.0;   // 範圍 0 ~ 1：OPEN_LOOP 模式的功率
     private boolean openLoop = false;     // true = 馬達現在是 RUN_WITHOUT_ENCODER
 
@@ -46,9 +43,16 @@ public class Flywheel extends OpBehavior {
     // 2. 建構子
     // =====================================================================
 
-    /** @param aim 距離從這裡來；只用 spinAt() 的話可以傳 null */
-    public Flywheel(AimTarget aim) {
-        this.aim = aim;
+    public Flywheel(Turret turret) {
+        this(turret, FlywheelConstants.kMotorName, FlywheelConstants.kDirection);
+    }
+
+    /** 第二個飛輪用：馬達名稱與方向自己填，其他設定（PIDF、距離表）共用 */
+    public Flywheel(Turret turret, String motorName, DcMotorSimple.Direction direction) {
+        aim = turret == null ? null : turret.getAim();
+        target = turret == null ? null : turret.getTarget();
+        this.motorName = motorName;
+        this.direction = direction;
     }
 
     // =====================================================================
@@ -66,16 +70,36 @@ public class Flywheel extends OpBehavior {
         fixedRpm = rpm;
     }
 
-    /** 直接給功率，不管轉速（範圍 0 ~ 1）；只有調參用 */
+    /** 直接給功率，不管轉速（範圍 0 ~ 1） */
     public void runOpenLoop(double power) {
         mode = Mode.OPEN_LOOP;
         openLoopPower = power;
     }
 
-    /** 換 P、F（單位見 FlywheelConstants 3-1）；只有調參用，比賽用 FlywheelConstants 的值 */
+    /** 換 P、F（單位見 FlywheelConstants 3-1） */
     public void setPidf(double kP, double kF) {
         pidf = new PIDFCoefficients(kP, FlywheelConstants.kI, FlywheelConstants.kD, kF);
         if (motor != null) motor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+    }
+
+    /** 依距離查到的轉速再加多少 (RPM)，見 FlywheelConstants.kRpmOffset */
+    public static void setRpmOffset(double rpm) {
+        rpmOffset = rpm;
+    }
+
+    public static double getRpmOffset() {
+        return rpmOffset;
+    }
+
+    /** 換掉「距離 (in) → 轉速 (RPM)」的表，馬上生效 */
+    public static void setTable(double[] distanceInches, double[] rpm) {
+        tableInches = distanceInches.clone();
+        tableRpm = rpm.clone();
+    }
+
+    /** true = 現在用的就是這張表 */
+    static boolean isTable(double[] distanceInches, double[] rpm) {
+        return Arrays.equals(tableInches, distanceInches) && Arrays.equals(tableRpm, rpm);
     }
 
     /** true = 找得到馬達 */
@@ -88,7 +112,7 @@ public class Flywheel extends OpBehavior {
         mode = Mode.OFF;
     }
 
-    /** 目標轉速 (RPM)；0 = 停 */
+    /** 目標轉速 (RPM) */
     public double getTargetRpm() {
         return targetRpm;
     }
@@ -104,7 +128,7 @@ public class Flywheel extends OpBehavior {
      */
     public boolean isAtSpeed() {
         if (motor == null) return true;
-        targetRpm = resolveTargetRpm();   // * 同一圈剛換轉速時，不能拿舊的目標來比
+        targetRpm = resolveTargetRpm();
         return targetRpm > 0.0 && Math.abs(getCurrentRpm() - targetRpm) <= FlywheelConstants.kReadyToleranceRpm;
     }
 
@@ -116,12 +140,12 @@ public class Flywheel extends OpBehavior {
     public void Init() {
         targetRpm = writtenRpm = 0.0;
         openLoop = false;
-        motor = m_object.hardwareMap.tryGet(DcMotorEx.class, FlywheelConstants.kMotorName);
+        motor = m_object.hardwareMap.tryGet(DcMotorEx.class, motorName);
         if (motor == null) {
-            m_object.reportHardwareWarning("Flywheel", "找不到馬達 \"" + FlywheelConstants.kMotorName + "\"，已略過");
+            m_object.reportHardwareWarning("Flywheel", "找不到馬達 \"" + motorName + "\"，已略過");
             return;
         }
-        motor.setDirection(FlywheelConstants.kDirection);
+        motor.setDirection(direction);
         motor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
         motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
@@ -174,8 +198,7 @@ public class Flywheel extends OpBehavior {
             case FIXED:
                 return Math.max(0.0, fixedRpm);
             case BY_DISTANCE:
-                // * 目標座標還沒填就不轉，不要拿錯的距離去查表；算過之後 Pinpoint 斷線就沿用最後的距離
-                return aim != null && aim.hasDistance() ? rpmForDistance(aim.getDistanceInches()) : 0.0;
+                return aim != null && aim.hasDistance() ? rpmForDistance(target.getDistanceInches()) + rpmOffset : 0.0;
             default:
                 return 0.0;
         }
@@ -187,16 +210,16 @@ public class Flywheel extends OpBehavior {
      */
     private void coast() {
         motor.setPower(0);
-        if (openLoop) motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);   // 要在斷電之前：換模式會重新通電
+        if (openLoop) motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         openLoop = false;
-        motor.setMotorDisable();   // 下一次 setVelocity() 會自動重新啟用
+        motor.setMotorDisable();
         writtenRpm = 0.0;
     }
 
     /** 距離 (in) → 轉速 (RPM)：表格中間用直線內插，超出範圍用頭尾的值 */
     static double rpmForDistance(double distanceInches) {
-        double[] dist = FlywheelConstants.kDistanceInches;
-        double[] rpm = FlywheelConstants.kRpm;
+        double[] dist = tableInches;
+        double[] rpm = tableRpm;
         if (distanceInches <= dist[0]) return rpm[0];
         for (int i = 1; i < dist.length; i++) {
             if (distanceInches <= dist[i]) {

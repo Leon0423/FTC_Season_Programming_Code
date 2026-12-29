@@ -13,47 +13,7 @@ import java.util.Locale;
 
 /**
  * 路徑建立工具：一段一段接起來，最後 build()
- *
- * 座標：Pedro 場地座標（in、deg，逆時針為正，0° = 朝 +x），可直接從 Pedro Visualizer 抄點
- *
- * <pre>
- *   new PathBuilder(8, 64, 0, gains)
- *       .line(32, 64).passThrough()                              // 直線，不停車接下一段
- *       .curve(new double[][]{{48, 64}}, 48, 88).heading(90)     // 貝茲曲線，邊走邊轉到 90°
- *       .then(action("放置", 0.5, () -> claw.open()))            // 停車後做動作，再等 0.5 s
- *       .turn(180)                                               // 原地轉
- *       .build();
- * </pre>
- * action(...) 是 Swerve_PoseAuto 裡的小方法；別的檔要寫 new PathSegment.Action("放置", 0.5, () -> claw.open())
- *
- * 一段要選的東西（每段先寫形狀，後面接想要的設定，順序不拘）：
- *   形狀   line 直線、curve 貝茲曲線、spline 通過每一點的平滑曲線、arc 圓弧、turn 原地轉
- *   朝向   不寫 = 維持上一段的角度
- *          heading 走到終點時轉到這個角度、headingAt 在途中指定位置轉到指定角度
- *          tangent 車頭朝前進方向、tangentReversed 車尾朝前進方向、facePoint 一直看著某一點
- *   速度   speed（不寫 = AutoConstants.kDefaultSegmentSpeedMps）
- *   串接   不寫 = 到終點停穩；passThrough = 不停車
- *   動作   then（一段只能寫一個）
- *
- * 寫錯會在 INIT 直接報錯：原路折返（要拆成兩段）、圓弧超過 300°、then 寫兩次、
- *                         換段時車頭要突然跳超過 15°（例如前一段朝 0°，下一段寫 tangentReversed）
- *
  * ! 圓弧的中間點和終點寫反不一定會報錯，車子會繞遠的那一邊：先在模擬器看一次路線
- *
- * passThrough 怎麼過彎：
- *   轉角 ≤ 120°：自動變成圓角，車子不會經過角落本身（90° 轉角大約少走 2.5 in）
- *                一定要經過那一點就不要用 passThrough，或改用 spline
- *   轉角 > 120°：在角落停下來、轉好輪子就走，不等停穩
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 建構子
- *   3. 形狀
- *   4. 朝向
- *   5. 速度、串接、動作
- *   6. build：組合成 PathSegment
- *   7. 工具方法
- *   8. 內部類別 Piece
  */
 public final class PathBuilder {
 
@@ -66,24 +26,18 @@ public final class PathBuilder {
     private static final double kMaxRoundCornerRad = Math.toRadians(120.0);            // 超過就停下來轉輪子
     private static final double kStraightRad = Math.toRadians(2.0);                    // 比這小就當成直直接下去
     private static final double kMaxStartTurnRad = Math.toRadians(15.0);               // 換段時車頭最多可以跳多少
-    private static final double kFacePointMinMeters = 0.03;                            // 離 facePoint 這麼近就不再重算朝向
+    private static final double kFacePointMinMeters = 0.03;
 
     // 1-2 狀態
     private final AutoGains gains;
     private final Pose2d startPose;                        // 單位 m / rad
     private final List<Piece> pieces = new ArrayList<>();
-    private double[] lastPoint;                            // 目前接到哪裡 {x, y}，單位 m
+    private double[] lastPoint;
 
     // =====================================================================
     // 2. 建構子
     // =====================================================================
 
-    /**
-     * @param startXInches    起點 x (in)
-     * @param startYInches    起點 y (in)
-     * @param startHeadingDeg 起點車頭角度 (deg)
-     * @param gains           算速度表用
-     */
     public PathBuilder(double startXInches, double startYInches, double startHeadingDeg, AutoGains gains) {
         this.gains = gains;
         lastPoint = toMeters(startXInches, startYInches);
@@ -103,7 +57,6 @@ public final class PathBuilder {
     /** 直線到 (x, y) */
     public PathBuilder line(double xInches, double yInches) {
         double[] end = toMeters(xInches, yInches);
-        // 終點就是現在的位置 → 原地轉
         if (Math.hypot(end[0] - lastPoint[0], end[1] - lastPoint[1]) < 1e-6) return addTurn();
         return add("直線", SampledPath.bezier(new double[][]{lastPoint, end}));
     }
@@ -118,11 +71,7 @@ public final class PathBuilder {
         return line(xInches, yInches, headingDeg).speed(speedMps);
     }
 
-    /**
-     * 貝茲曲線到 (x, y)
-     *
-     * @param controlsInches 中間的控制點 {{x, y}, ...}，照 Pedro Visualizer 的順序抄（不含起點、終點）
-     */
+    /** 貝茲曲線到 (x, y) */
     public PathBuilder curve(double[][] controlsInches, double xInches, double yInches) {
         return add("曲線", SampledPath.bezier(join(controlsInches, xInches, yInches)));
     }
@@ -157,16 +106,12 @@ public final class PathBuilder {
     // 4. 朝向（設定最後一段）
     // =====================================================================
 
-    /** 走到終點時車頭轉到 headingDeg，途中照走過的距離慢慢轉；跟上一段一樣就是整段維持 */
+    /** 走到終點時車頭轉到 headingDeg，途中照走過的距離慢慢轉 */
     public PathBuilder heading(double headingDeg) {
         return headingAt(new double[][]{{1.0, headingDeg}});
     }
 
-    /**
-     * 在途中指定位置轉到指定角度
-     *
-     * @param progressAndDeg {{走了幾成 0 ~ 1, 角度 deg}, ...}，例如 {{0.2, 0}, {0.6, 90}} = 20% 前維持 0°，60% 時轉到 90°
-     */
+    /** 在途中指定位置轉到指定角度 */
     public PathBuilder headingAt(double[][] progressAndDeg) {
         for (double[] point : progressAndDeg) requireFinite(point[1]);
         lastPiece().headingMode = HeadingMode.POINTS;
@@ -197,7 +142,7 @@ public final class PathBuilder {
     // 5. 速度、串接、動作（設定最後一段）
     // =====================================================================
 
-    /** 這段最快多快 (m/s)；有效範圍約 0.1 ~ 極速的 85%，超出範圍會自動夾住 */
+    /** 這段最快多快 (m/s) */
     public PathBuilder speed(double speedMps) {
         lastPiece().speedMps = requirePositive(speedMps);
         return this;
@@ -215,7 +160,7 @@ public final class PathBuilder {
         return passThrough();
     }
 
-    /** 到這段終點要做的動作；接在 passThrough() 的段 = 經過時做（車子還在跑，動作不能等待） */
+    /** 到這段終點要做的動作 */
     public PathBuilder then(PathSegment.Action action) {
         // ! 後面的會蓋掉前面的，而且不會有任何提示，所以直接報錯
         if (lastPiece().action != null) {
@@ -292,7 +237,6 @@ public final class PathBuilder {
             lastHeadingRad += SwerveMath.angleWrapRad(raw - lastHeadingRad);
             headingRad[i] = lastHeadingRad;
             speedLimitMps[i] = piece.speedMps;
-            // 接點前後 1 cm 內不能超過 passThrough(速度)
             for (int joint = 0; joint < group.size() - 1; joint++) {
                 if (Math.abs(progress - endMeters[joint]) <= 0.01) {
                     speedLimitMps[i] = Math.min(speedLimitMps[i], group.get(joint).passSpeedMps);
@@ -314,7 +258,7 @@ public final class PathBuilder {
         return new PathSegment(describe(group, target), path, target, settle, last.action, waypoints);
     }
 
-    /** 把幾段的點接成一串；endMeters[i] 填入第 i 段結束時走了多遠（圓角算到中間） */
+    /** 把幾段的點接成一串 */
     private static double[][] connect(List<Piece> group, double[] endMeters) {
         List<double[]> all = new ArrayList<>();
         double total = 0.0;

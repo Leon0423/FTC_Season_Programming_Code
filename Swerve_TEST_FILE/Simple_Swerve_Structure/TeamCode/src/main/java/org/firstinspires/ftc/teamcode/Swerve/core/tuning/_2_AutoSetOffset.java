@@ -9,29 +9,8 @@ import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
 
 /**
  * 測試 2：自動設定零點 offset + 驅動馬達方向
- *
- * * 有電腦時用 Swerve_Tuner 網頁的「輪子零點」「輪子方向」就好，做的事一樣；這個給只有手把時用
  * ! 要先跑完測試 1，把電壓範圍填進 Constants 再跑這個（offset 依賴電壓範圍）
  * ! 測馬達方向前先把車架高，輪子離地
- *
- * 設定 offset（INIT 就能做，不用按 START）：
- *   1. 四顆輪子都擺正朝前
- *   2. A：存成 offset（Control Hub SharedPreferences，單位 rad，重開機也在）
- *      X：清除存檔，改回 Constants（PodConfig 的 fallbackOffsetDeg）
- *   3. 存完後「角度」應接近 0°
- *   4. 想要備用值：把畫面上的 fallbackOffsetDeg 抄進 Constants 那顆 PodConfig
- *      （存檔存 rad、Constants 寫 deg；讀取時只在 SwerveModule.loadOffset() 換算一次）
- *
- * 驅動馬達方向（按 START 之後）：
- *   5. 按住 B：四顆驅動馬達一起正轉（放開就停）
- *   6. 每顆輪子都應該「往前滾」；往後滾的那顆，把 Constants 那顆 PodConfig 的 driveMotorReversed 反過來
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 主流程 runOpMode
- *   3. 按鍵處理
- *   4. 馬達方向測試
- *   5. Telemetry
  */
 @TeleOp(name = "Test_2_AutoSetOffset", group = "Swerve Test")
 public class _2_AutoSetOffset extends LinearOpMode {
@@ -40,7 +19,6 @@ public class _2_AutoSetOffset extends LinearOpMode {
     // 1. 欄位
     // =====================================================================
 
-    // * 測試功率，架高空轉看得清楚就好，不用太大
     private static final double kDriveTestPower = 0.3;   // 範圍 0 ~ 1
 
     private final SwerveModule[] modules = new SwerveModule[4];   // 順序 FL, FR, BL, BR
@@ -54,13 +32,13 @@ public class _2_AutoSetOffset extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        // 2-1 建立模組（會自動讀 offset：SharedPreferences 優先，沒有就用 Constants）
+        // 2-1 建立模組
         SwerveSubsystem.enableBulkRead(hardwareMap);
         for (int i = 0; i < 4; i++) {
             modules[i] = new SwerveModule(hardwareMap, DriveConstants.kAllPods[i]);
         }
 
-        // 2-2 INIT 和 START 後都能存 / 清 offset；馬達測試只在 START 後
+        // 2-2 INIT 和 START 後都能存 / 清 offset
         while (!isStopRequested()) {
             for (SwerveModule m : modules) m.update(); // 更新角度快取
             handleButtons();
@@ -124,7 +102,6 @@ public class _2_AutoSetOffset extends LinearOpMode {
 
         // 5-1 目前角度（存檔後應接近 0）
         telemetry.addLine();
-        // * 顯示目前使用中的 offset 與來源：有存檔時 Constants 的備用值完全不會被讀
         for (SwerveModule m : modules) {
             String source = m.isOffsetSaved() ? "存檔" : "Constants";
             telemetry.addLine(String.format("%s 角度 %.1f°  offset %.1f°（%s）",
@@ -132,7 +109,7 @@ public class _2_AutoSetOffset extends LinearOpMode {
                     Math.toDegrees(m.getOffsetRad()), source));
         }
 
-        // 5-2 備用值（輪子擺正時的 raw 角度）
+        // 5-2 備用值
         telemetry.addLine();
         telemetry.addLine("== 備用值（可填 Constants）==");
         for (SwerveModule m : modules) {

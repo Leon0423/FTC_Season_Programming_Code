@@ -2,7 +2,6 @@ package org.firstinspires.ftc.teamcode;
 
 import static com.pedropathing.api.Paths.curve;
 import static com.pedropathing.api.Paths.line;
-import static com.pedropathing.api.Paths.through;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
@@ -14,41 +13,26 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
+import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveSubsystem;
 import org.firstinspires.ftc.teamcode.Swerve.pedro.PedroConstants;
 import org.firstinspires.ftc.teamcode.arch.op.OpObject;
 import org.firstinspires.ftc.teamcode.arch.utils.Debug;
+import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
+import org.firstinspires.ftc.teamcode.subsystem.Flywheel;
+import org.firstinspires.ftc.teamcode.subsystem.Intake;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
+import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Swerve 自動（Pedro Pathing）
- *
- * 要改路線只改 2. buildSteps()：每一行 addStep() 就是一段，由上往下跑
- *
- * 座標：場地座標，in / rad，逆時針為正；startPose 是車子一開始在場地的哪裡
- *
- * 動作有兩種，都寫成 2-2 的 function：
- *   定點動作      addStep(..., 停留秒數, this::arrive1)       到點後做，車子停在原地等「停留秒數」
- *   邊走邊做      addStep(...).whileDriving(0.5, this::drive2)  這段走到 50% 時做，車子不會停
- *
- * 流程：走路徑（途中做邊走邊做的動作）→ 到點做動作 → 停留 → 下一段；最後一段正常到點，會自己守住位置（逾時就不會）
- *   - 逾時：每段給 2 s + 路徑長 / 10，走不到就停車、跳下一段（避免被擋住後整場不動）
- *   - 讀不到 Pinpoint 超過 0.2 s：直接結束自動，不再移動
- *
- * Auto → TeleOp：每圈 SwerveSubsystem.savePose(目前位置)，TeleOp 建 SwerveSubsystem 時接手
+ * Swerve 自動
  * ! 不要在這裡建 SwerveSubsystem（會搶 Pinpoint）
  * ! 按 INIT 時車子要靜止：Pinpoint 正在校正 IMU
- *
- * 檔案分區：
- *   1. 欄位
- *   2. 路線（學生改這裡）
- *   3. OpObject 生命週期（Init / InitLoop / Start / Loop / Stop）
- *   4. 步驟流程
- *   5. Auto → TeleOp 位置交接
- *   6. Telemetry
- *   7. 內部類別：Step
  */
 @Autonomous(name = "Swerve_Autonomous", group = "Swerve")
 public class Swerve_Autonomous extends OpObject {
@@ -57,20 +41,36 @@ public class Swerve_Autonomous extends OpObject {
     // 1. 欄位
     // =====================================================================
 
-    /** 還沒按 START / 走路徑中 / 到點後停留 / 全部跑完 / 讀不到位置而結束 */
-    private enum State { WAITING, DRIVING, PAUSING, DONE, LOST }
+    /** 還沒按 START / 走路徑中 / 到點後停留 / 射球：對準、飛輪加速、送球 / 全部跑完 / 讀不到位置而結束 */
+    private enum State { WAITING, DRIVING, PAUSING, AIMING, SPINNING, FEEDING, DONE, LOST }
+
+    // 1-0 時間參數（單位 s）
+    private static final double kCollectWaitSec = 1.5;       // 到點後等球吸進來
+    private static final double kStartAimSettleSec = 0.5;    // ! 位置型伺服沒有編碼器，命令一送出就算對準，要多等它轉到
+    private static final double kAimSettleSec = 0.2;
+    private static final double kAimTimeoutSec = 1.0;
+    private static final double kSpinTimeoutSec = 2.0;       // 轉速一直到不了也照射
+    // TODO: 實車量射完 4 顆要多久（沒有球的感測器，只能用時間算）
+    private static final double kFeedSec = 2.0;
 
     // 1-1 硬體
     private Follower follower;
     private PedroConstants.SafePinpoint pinpoint;
     private PedroConstants.CompensatedSwerve drivetrain;       // 電池電壓從這裡拿，不另外讀
 
-    // 1-2 步驟與狀態
-    private Pose startPose = Pose.zero();                      // 起點 (in / rad)，buildSteps() 會設定
+    // 1-2 機構
+    private AimTarget aim;
+    private Turret turret;
+    private Flywheel flywheel;
+    private Intake intake;
+    private Alliance alliance = Alliance.BLUE;
+
+    // 1-3 步驟與狀態
+    private Pose startPose = Pose.zero();
     private final List<Step> steps = new ArrayList<>();
     private int stepIndex = 0;                                 // 目前第幾段（從 0 開始）
     private State state = State.WAITING;
-    private final ElapsedTime stateTimer = new ElapsedTime();  // 進入目前狀態多久
+    private long stateStartNanos;                              // 什麼時候進入目前狀態
     private int timeoutCount = 0;                              // 有幾段是逾時結束的
 
     // =====================================================================
@@ -79,11 +79,6 @@ public class Swerve_Autonomous extends OpObject {
 
     /**
      * 2-1 所有路徑都寫在這裡
-     *   直線：line(起點, 終點)；曲線：curve(起點, 控制點, 終點)
-     *   經過這些點的曲線：through(起點, 中間點, 終點)
-     *   朝向：.constant(角度) 固定不轉；.linear(起點, 終點) 邊走邊轉
-     *   限速：最後加 .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.4))，數字越小越慢（0.4 大約是最高速的 6 成，0.7 以上等於沒限）
-     *
      * ! 要繞過東西的曲線一定要限速：全速走曲線會往內切約 2 ~ 4 in（模擬值），可能撞到要繞開的東西
      * ! 不能只原地轉（起點和終點同一點，INIT 會出錯）：要邊走邊轉，而且至少走 6 in
      * ! 走不到 6 in 又要轉很多時，到點那一刻車頭還沒轉完，動作不要放在這一段
@@ -91,55 +86,49 @@ public class Swerve_Autonomous extends OpObject {
     private void buildSteps() {
         startPose = new Pose(133.5, 54, Math.toRadians(-90));
 
-        // TODO: 有定點動作的那一段，把停留秒數 0 改成動作需要的時間；0 = 不等，動作一開始車子就走下一段
-        // * 其他段也想邊走邊做：同樣在最後加 .whileDriving(走到幾成, 動作)，一段可以加很多個
         addStep("第 1 段", line(new Pose(133.5, 54), new Pose(134, 10))
-                .linear(Math.toRadians(270), Math.toRadians(-90)), 0, this::arrive1);
-        addStep("第 2 段", through(new Pose(134, 10), new Pose(42, 30), new Pose(22.5, 63.5))
-                .linear(Math.toRadians(270), Math.toRadians(180)), 0, this::arrive2)
-                .whileDriving(0.5, this::drive2);
-        addStep("第 3 段", through(new Pose(22.5, 63.5), new Pose(43, 58), new Pose(10.5, 47.5))
-                .constant(Math.toRadians(180)), 0, this::arrive3)
-                .whileDriving(0.5, this::drive3);
-        addStep("第 4 段", curve(new Pose(10.5, 47.5), new Pose(49.5, 25.5), new Pose(96, 26.5))
-                .linear(Math.toRadians(180), Math.toRadians(-90)), 0, () -> { })
-                .whileDriving(0.5, this::drive4);
+                .linear(Math.toRadians(270), Math.toRadians(-90)), kCollectWaitSec, () -> { })
+                .whileDriving(0.0, this::startIntake);
+        addStep("第 2 段", curve(new Pose(134, 10), new Pose(72, 25), new Pose(28.5, 47.5))
+                .linear(Math.toRadians(270), Math.toRadians(180))
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.61)), 0, () -> { })
+                .thenShoot();
+        addStep("第 3 段", line(new Pose(28.5, 47.5), new Pose(10.5, 47.5))
+                .constant(Math.toRadians(180))
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.61)), kCollectWaitSec, () -> { })
+                .whileDriving(0.0, this::lowerRake)
+                .whileDriving(0.0, this::startIntake)
+                .thenShoot();
+        addStep("第 4 段", curve(new Pose(10.5, 47.5), new Pose(19, 42), new Pose(96, 26.5))
+                .linear(Math.toRadians(180), Math.toRadians(-90))
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.61)), 0, () -> { });
         addStep("第 5 段", line(new Pose(96, 26.5), new Pose(96, 12.5))
-                .constant(Math.toRadians(270)), 0, this::arrive5);
-        addStep("第 6 段", curve(new Pose(96, 12.5), new Pose(38.5, 32), new Pose(22.5, 63.5))
-                .constant(Math.toRadians(270)), 0, this::arrive6)
-                .whileDriving(0.5, this::drive6);
-        addStep("第 7 段", line(new Pose(22.5, 63.5), new Pose(22.5, 10))
-                .constant(Math.toRadians(270)), 0, this::arrive7);
+                .constant(Math.toRadians(270))
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.61)), kCollectWaitSec, () -> { })
+                .whileDriving(0.0, this::startIntake)
+                .thenShoot();
+        addStep("第 6 段", curve(new Pose(96, 12.5), new Pose(76.5, 20.5), new Pose(50.5, 9))
+                .linear(Math.toRadians(270), Math.toRadians(90))
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.61)), 0, () -> { })
+                .whileDriving(0.5, this::raiseRake);
     }
 
     // 2-2 動作：每個 function 只會被呼叫一次
-    // ! 裡面只能「下命令」就結束，例如 intake.setMode(Intake.Mode.INTAKE)
-    // ! 不可以寫 sleep() 或 while 等待：整個迴圈會卡住，底盤也跟著失控
-    // TODO: 這裡還沒有掛機構；要用時照 Swerve_TeleOp 的 2-2 在 Init() 建立並 RegisterBehavior()
+    // ! 裡面只能「下命令」就結束，不可以寫 sleep() 或 while 等待：整個迴圈會卡住，底盤也跟著失控
 
-    // ───────────── 定點動作：到點後做 ─────────────
-    private void arrive1() { }   // TODO: 定點｜右下角 (134, 10)，車頭 270°
-    private void arrive2() { }   // TODO: 定點｜左側 (22.5, 63.5)，車頭 180°
-    private void arrive3() { }   // TODO: 定點｜最左邊 (10.5, 47.5)，車頭 180°
-    private void arrive5() { }   // TODO: 定點｜下方 (96, 12.5)，車頭 270°
-    private void arrive6() { }   // TODO: 定點｜回到左側 (22.5, 63.5)，車頭 270°
-    private void arrive7() { }   // TODO: 定點｜終點 (22.5, 10)，車頭 270°
+    private void startIntake() {
+        intake.setMode(Intake.Mode.INTAKE);
+    }
 
-    // ───────────── 邊走邊做：走到一半時做，車子不會停 ─────────────
-    private void drive2() { }    // TODO: 邊走邊做｜右下 → 左側的長路
-    private void drive3() { }    // TODO: 邊走邊做｜繞過 (43, 58) 轉彎的地方
-    private void drive4() { }    // TODO: 邊走邊做｜最左邊 → 下方
-    private void drive6() { }    // TODO: 邊走邊做｜下方 → 左側
+    // TODO: 鏟花手臂的 subsystem 還沒寫；寫好後在這裡放下手臂（只下命令，車子邊走邊放）
+    private void lowerRake() { }
+
+    // TODO: 鏟花手臂的 subsystem 還沒寫；寫好後在這裡收起手臂
+    private void raiseRake() { }
 
     /**
      * 加一段
-     *
-     * @param name     畫面顯示的名稱
-     * @param path     路徑
-     * @param pauseSec 到點後停留多久 (s)
-     * @param onArrive 這段結束時做一次的動作
-     *                 ! 被擋住、逾時也會做。放置、夾取這種到點才能做的，後面加 .onlyWhenArrived()
+     * ! 被擋住、逾時也會做。放置、夾取這種到點才能做的，後面加 .onlyWhenArrived()
      */
     private Step addStep(String name, Path path, double pauseSec, Runnable onArrive) {
         Step step = new Step(name, path, pauseSec, onArrive);
@@ -158,16 +147,30 @@ public class Swerve_Autonomous extends OpObject {
         pinpoint = (PedroConstants.SafePinpoint) follower.localizer;
         drivetrain = (PedroConstants.CompensatedSwerve) follower.drivetrain;
         follower.setPose(startPose);
+
+        aim = new AimTarget(follower, alliance);
+        turret = new Turret(aim, TurretConstants.kMain);
+        flywheel = new Flywheel(turret);
+        intake = new Intake();
+        RegisterBehavior(aim);        // ! 要第一個掛，砲台和飛輪才會用到這一圈的瞄準結果
+        RegisterBehavior(turret);
+        RegisterBehavior(flywheel);
+        RegisterBehavior(intake);
     }
 
     @Override
     public void InitLoop() {
-        follower.update();   // 還沒有路徑，只更新位置，車子不會動
+        // ! Start + B 是 Driver Station 指定手把的組合鍵，不能當成選紅方
+        if (gamepad1.x) alliance = Alliance.BLUE;
+        if (gamepad1.b && !gamepad1.start) alliance = Alliance.RED;
+        aim.setAlliance(alliance);
+        follower.update();
         telemetry.clear();
         String unsavedPods = drivetrain.getUnsavedPods();
         telemetry.addLine(pinpoint.isLost() ? "! 讀不到 Pinpoint：檢查 I2C 線與里程輪線，接好後重新按 INIT"
                 : !unsavedPods.isEmpty() ? "! 先不要按 START：" + unsavedPods + " 還沒存零點，用調參網頁「輪子零點」存"
                 : "可以開始");
+        telemetry.addData("聯盟", alliance == Alliance.BLUE ? "藍（按 B 改紅）" : "紅（按 X 改藍）");
         telemetry.addData("Pinpoint", pinpoint.statusText());
         telemetry.addData("路線", "共 %d 段", steps.size());
         addPoseTelemetry();
@@ -176,7 +179,9 @@ public class Swerve_Autonomous extends OpObject {
     @Override
     public void Start() {
         follower.setPose(startPose);
-        startStep(0);
+        stepIndex = -1;          // -1 = 還在起點：先射球
+        turret.autoAim();
+        setState(State.AIMING);
     }
 
     @Override
@@ -192,7 +197,6 @@ public class Swerve_Autonomous extends OpObject {
         if (follower == null) return;
         stopDriving();
         if (state == State.WAITING || state == State.LOST) return;   // 沒開始過或位置不能相信，不存
-        // * 斷電後車子還會滑、轉一小段，等它停下再存位置，TeleOp 的朝向才對
         // ! 最多等 0.5 s：SDK 等超過 0.9 s 會強制重開 App。圈數上限不可拿掉：測試用的時鐘不會走，只看時間會卡死
         ElapsedTime sliding = new ElapsedTime();
         for (int i = 0; i < 500 && sliding.seconds() < 0.5; i++) {
@@ -211,32 +215,57 @@ public class Swerve_Autonomous extends OpObject {
         // ! 不會自己恢復：Pinpoint 斷電重開後位置會從 (0, 0, 0) 重新算，繼續走會走錯地方
         if (state != State.LOST && pinpoint.isLost()) {
             stopDriving();
+            flywheel.stopWheel();
+            intake.setMode(Intake.Mode.OFF);
             setState(State.LOST);
         }
 
-        // 4-2 走路徑中：先做邊走邊做的動作；到點或逾時 → 做動作、開始停留
+        // 4-2 走路徑中：先做邊走邊做的動作
         if (state == State.DRIVING) {
             Step step = steps.get(stepIndex);
             boolean arrived = !follower.isBusy();
             step.runDrivingActions(follower.completion());
-            if (arrived || stateTimer.seconds() > step.timeoutSec) {
+            if (arrived || stateSec() > step.timeoutSec) {
                 if (!arrived) {
                     timeoutCount++;
-                    stopDriving();   // 被擋住時不要一直推；正常到點則保持守住位置
+                    stopDriving();   // 被擋住時不要一直推
                 }
-                step.runDrivingActions(1.0);   // 還沒做的補做，免得「關掉滾輪」這種動作被漏掉
+                step.runDrivingActions(1.0);
                 if (arrived || !step.onlyWhenArrived) step.onArrive.run();
                 setState(State.PAUSING);
             }
         }
 
-        // 4-3 停留時間到 → 下一段
-        if (state == State.PAUSING && stateTimer.seconds() >= steps.get(stepIndex).pauseSec) {
+        // 4-3 停留時間到 → 要射球就先射，不然直接下一段
+        if (state == State.PAUSING && stateSec() >= steps.get(stepIndex).pauseSec) {
+            if (steps.get(stepIndex).shoot) {
+                setState(State.AIMING);
+            } else {
+                intake.setMode(Intake.Mode.IDLE);
+                startStep(stepIndex + 1);
+            }
+        }
+
+        // 4-4 射球：對準砲台 → 飛輪加速 → 送球
+        if (state == State.AIMING) {
+            intake.setMode(Intake.Mode.IDLE);
+            double sec = stateSec();
+            if (sec >= (stepIndex < 0 ? kStartAimSettleSec : kAimSettleSec) && turret.isAtTarget(TurretConstants.kReadyToleranceDeg) || sec >= kAimTimeoutSec) {
+                if (aim.hasDistance()) flywheel.spinByDistance();
+                else flywheel.spinAt(FlywheelConstants.kNoTargetRpm);
+                setState(State.SPINNING);
+            }
+        } else if (state == State.SPINNING && (flywheel.isAtSpeed() || stateSec() >= kSpinTimeoutSec)) {
+            intake.setMode(Intake.Mode.SHOOT);
+            setState(State.FEEDING);
+        } else if (state == State.FEEDING && stateSec() >= kFeedSec) {
+            intake.setMode(Intake.Mode.IDLE);
+            flywheel.stopWheel();
             startStep(stepIndex + 1);
         }
     }
 
-    /** 開始第 index 段；沒有下一段就結束（正常到點的話，Follower 會繼續守住最後的位置） */
+    /** 開始第 index 段 */
     private void startStep(int index) {
         if (index >= steps.size()) {
             setState(State.DONE);
@@ -249,7 +278,12 @@ public class Swerve_Autonomous extends OpObject {
 
     private void setState(State newState) {
         state = newState;
-        stateTimer.reset();
+        stateStartNanos = SwerveModule.nanoClock.getAsLong();
+    }
+
+    /** 進入目前狀態多久 (s) */
+    private double stateSec() {
+        return (SwerveModule.nanoClock.getAsLong() - stateStartNanos) / 1e9;
     }
 
     /** 立刻停車 */
@@ -279,12 +313,12 @@ public class Swerve_Autonomous extends OpObject {
     // 6. Telemetry
     // =====================================================================
 
-    /** 自動中的畫面（約 0.1 s 更新一次；迴圈時間由 OpObject 顯示） */
+    /** 自動中的畫面 */
     private void addTelemetry() {
         telemetry.addData("狀態", stateText());
         if (state == State.DRIVING) {
             telemetry.addData("還差", "%.1f in｜%.1f / %.1f s", follower.pose().distance(
-                    steps.get(stepIndex).path.endPose()), stateTimer.seconds(), steps.get(stepIndex).timeoutSec);
+                    steps.get(stepIndex).path.endPose()), stateSec(), steps.get(stepIndex).timeoutSec);
         }
         addPoseTelemetry();
         telemetry.addData("逾時段數", timeoutCount);
@@ -303,8 +337,10 @@ public class Swerve_Autonomous extends OpObject {
     private String stateText() {
         if (state == State.LOST) return "! 讀不到 Pinpoint，已停車：檢查 I2C 線與里程輪線";
         if (state == State.DONE) return "全部跑完";
-        return String.format("第 %d / %d 段：%s｜%s", stepIndex + 1, steps.size(),
-                steps.get(stepIndex).name, state == State.DRIVING ? "行駛中" : "停留中");
+        String doing = state == State.DRIVING ? "行駛中" : state == State.PAUSING ? "停留中"
+                : state == State.AIMING ? "砲台對準中" : state == State.SPINNING ? "飛輪加速中" : "射球中";
+        if (stepIndex < 0) return "起點｜" + doing;
+        return String.format("第 %d / %d 段：%s｜%s", stepIndex + 1, steps.size(), steps.get(stepIndex).name, doing);
     }
 
     // =====================================================================
@@ -315,30 +351,36 @@ public class Swerve_Autonomous extends OpObject {
     private static final class Step {
         final String name;
         final Path path;
-        final double pauseSec;      // 單位 s
+        final double pauseSec;
         final Runnable onArrive;
-        final double timeoutSec;    // 單位 s：走超過這麼久就放棄
+        final double timeoutSec;    // 走超過這麼久就放棄
         boolean onlyWhenArrived;    // true = 逾時就不做動作
+        boolean shoot;              // true = 停留完射球
         private final List<Double> drivingAt = new ArrayList<>();         // 走到幾成（0 ~ 1）時做
-        private final List<Runnable> drivingActions = new ArrayList<>();  // 跟 drivingAt 一一對應；做完就移除
+        private final List<Runnable> drivingActions = new ArrayList<>();
 
         Step(String name, Path path, double pauseSec, Runnable onArrive) {
             this.name = name;
             this.path = path;
             this.pauseSec = pauseSec;
             this.onArrive = onArrive;
-            // 鎖死，不調：基本 2 s，再加上用很慢的 10 in/s 走完全程的時間
             this.timeoutSec = 2.0 + path.curve.length() / 10.0;
         }
 
-        /** 真的到點才做動作；被擋住就跳過 */
+        /** 真的到點才做動作 */
         Step onlyWhenArrived() {
             onlyWhenArrived = true;
             return this;
         }
 
+        /** 停留完射球 */
+        Step thenShoot() {
+            shoot = true;
+            return this;
+        }
+
         /**
-         * 邊走邊做：這段走到 progress（0 = 起點、0.5 = 一半、1 = 終點）時做一次，車子不會停
+         * 邊走邊做：這段走到 progress時做一次，車子不會停
          * ! 被擋住、逾時也會在這段結束時補做
          */
         Step whileDriving(double progress, Runnable action) {
