@@ -70,20 +70,20 @@ function drawAimLine(g, to, r, turret) {
 function drawTurret(g, turret, k) {
   const ring = 2.5 * k, pinion = 0.9 * k, a = -rad(turret.deg);
   const gear = (size, teeth, fill) => {
-    for (let i = 0; i < teeth; i++) { const b = i * 2 * Math.PI / teeth; line(g, [[Math.cos(b) * size * 0.8, Math.sin(b) * size * 0.8], [Math.cos(b) * size, Math.sin(b) * size]], '#221d10', 0.3 * k); }
-    g.beginPath(); g.arc(0, 0, size * 0.9, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = '#221d10'; g.lineWidth = Math.max(1, 0.12 * k); g.stroke();
+    for (let i = 0; i < teeth; i++) { const b = i * 2 * Math.PI / teeth; line(g, [[Math.cos(b) * size * 0.8, Math.sin(b) * size * 0.8], [Math.cos(b) * size, Math.sin(b) * size]], '#232023', 0.3 * k); }
+    g.beginPath(); g.arc(0, 0, size * 0.9, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = '#232023'; g.lineWidth = Math.max(1, 0.12 * k); g.stroke();
   };
   g.save();
   g.translate(turret.x * k, -turret.y * k);
-  g.save(); g.translate(ring + pinion * 0.8, 0); g.rotate(-a * ring / pinion); gear(pinion, 8, '#cfc4a3'); line(g, [[0, 0], [pinion * 0.7, 0]], '#221d10', 0.2 * k); g.restore();
+  g.save(); g.translate(ring + pinion * 0.8, 0); g.rotate(-a * ring / pinion); gear(pinion, 8, '#cfc4a3'); line(g, [[0, 0], [pinion * 0.7, 0]], '#232023', 0.2 * k); g.restore();
   g.rotate(a);
   gear(ring, 28, '#fff1bd');
-  g.strokeStyle = '#221d10'; g.lineWidth = Math.max(1, 0.14 * k);
+  g.strokeStyle = '#232023'; g.lineWidth = Math.max(1, 0.14 * k);
   const box = (x, y, w, h, round, fill) => { g.beginPath(); g.roundRect(x * k, y * k, w * k, h * k, round * k); g.fillStyle = fill; g.fill(); g.stroke(); };
   box(0, -0.75, 4.4, 1.5, 0.2, '#ffce1f');
-  box(3.7, -0.95, 0.9, 1.9, 0.2, turretReady(turret) ? '#38b552' : '#221d10');
+  box(3.7, -0.95, 0.9, 1.9, 0.2, turretReady(turret) ? '#38b552' : '#232023');
   box(-1.6, -1.35, 3, 2.7, 0.6, '#ffce1f');
-  g.beginPath(); g.arc(0, 0, 0.45 * k, 0, 7); g.fillStyle = '#221d10'; g.fill();
+  g.beginPath(); g.arc(0, 0, 0.45 * k, 0, 7); g.fillStyle = '#232023'; g.fill();
   g.restore();
 }
 
@@ -165,14 +165,14 @@ function drawAimPreview(g, [left, top, size], [carX], opening, goal, r, turret, 
   g.translate((onLeft ? left + gap : left + size - w - gap) + w * (1 - grow) / 2, top + (onLeft ? 22 : gap) + high * (1 - grow) / 2);   // 22：讓開左上角的座標軸文字
   g.scale(grow, grow);
   g.beginPath(); g.roundRect(0, 0, w, high, 8); g.clip();
-  g.fillStyle = '#221d10'; g.fill();
+  g.fillStyle = '#232023'; g.fill();
   const map = goalMap(w, h, aimView.side, 0);
-  drawBasket(g, map, opening, mixColor([110, 176, 235], [238, 90, 85], aimView.red), '#221d10', show);
+  drawBasket(g, map, opening, mixColor([110, 176, 235], [238, 90, 85], aimView.red), '#232023', show);
   g.setLineDash([]);
   for (const spot of aimView.aims) {
     const at = map.to(spot);
     g.beginPath(); g.arc(...at, (info.ballIn ?? 3.6) / 2 * map.k, 0, 7); g.fillStyle = '#ffce1f55'; g.fill(); g.strokeStyle = '#fff1bd'; g.lineWidth = 1; g.stroke();
-    g.beginPath(); g.arc(...at, 3, 0, 7); g.fillStyle = '#ffce1f'; g.fill(); g.strokeStyle = '#221d10'; g.stroke();
+    g.beginPath(); g.arc(...at, 3, 0, 7); g.fillStyle = '#ffce1f'; g.fill(); g.strokeStyle = '#232023'; g.stroke();
   }
   const paint = mixColor([238, 90, 85], [56, 181, 82], aimView.pass);
   g.beginPath(); g.roundRect(1.5, 1.5, w - 3, high - 3, 6.5); g.strokeStyle = paint; g.lineWidth = 3; g.stroke();
