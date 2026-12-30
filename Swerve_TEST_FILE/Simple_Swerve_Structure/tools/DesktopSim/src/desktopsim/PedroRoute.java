@@ -17,6 +17,7 @@ import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
@@ -226,23 +227,12 @@ final class PedroRoute {
         }
 
         // 3-3 限速
-        double ratio = speedRatio(piece.speedMps);
-        if (ratio < 1.0) {
+        if (!Double.isInfinite(piece.speedMps)) {
+            double ratio = SwerveDesktopSim.clamp(Math.round(piece.speedMps / AutoConstants.kTopSpeedMps * 100) / 100.0, 0.01, 1.0);
             path = path.with(PedroConstants.foresightConfig.maxPathSpeed.at(ratio));
-            code += ".with(PedroConstants.foresightConfig.maxPathSpeed.at(" + number(ratio) + "))";
+            code += ".with(PedroConstants.foresightConfig.maxPathSpeed.at(" + ratio + "))";
         }
         return new Shape(path, code);
-    }
-
-    /** 想要的車速 (m/s) → Pedro 的 maxPathSpeed */
-    private static double speedRatio(double mps) {
-        if (Double.isInfinite(mps)) return 1.0;
-        double power10 = PedroConstants.foresightConfig.coast.get().calculate(10, 10);
-        double power20 = PedroConstants.foresightConfig.coast.get().calculate(20, 20);
-        double kV = (power20 - power10) / 10, kS = 2 * power10 - power20;
-        double ratio = mps / DriveConstants.kMaxAchievableSpeedMps * (1 - kS)
-                / (kV * PedroConstants.foresightConfig.maxAchievableForwardVelocity.get());
-        return SwerveDesktopSim.clamp(Math.round(ratio * 100) / 100.0, 0.01, 0.99);
     }
 
     /** 大約每 1 in 一點：x、y (in)、車頭 (deg)、速度上限 (m/s) */

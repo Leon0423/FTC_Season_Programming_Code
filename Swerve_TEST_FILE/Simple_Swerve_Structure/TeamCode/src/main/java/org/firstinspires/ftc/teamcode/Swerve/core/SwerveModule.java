@@ -11,6 +11,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
 
@@ -51,6 +52,7 @@ public class SwerveModule {
     private double driveKvPowerPerMps = DriveConstants.kDriveKvPowerPerMps;
     private double maxDrivePower = 1.0;      // 往前（輪向）最多給多少，範圍 0 ~ 1
     private double maxReversePower = 1.0;    // 往後最多給多少，範圍 0 ~ 1
+    private double spinPower = 0.0;          // 推估的輪速，換算成功率
 
     // 1-4 時鐘（單位 ns）：實車用系統時間，DesktopSim 會換成模擬時間
     public static LongSupplier nanoClock = System::nanoTime;
@@ -217,7 +219,7 @@ public class SwerveModule {
 
     /** 設定模組目標：速度 (m/s) + 角度 */
     void setDesiredState(double speedMps, double angleRad, double voltageScale, double driveScale,
-                         double groundMps, boolean flip) {
+                         double groundMps, boolean flip, boolean smallTurnDeadband) {
         // 6-1 速度太小就停止，避免輪子亂轉
         if (Math.abs(speedMps) < ModuleConstants.kMinDriveSpeedMps) {
             stop();
@@ -227,12 +229,12 @@ public class SwerveModule {
         // 6-2 速度 → 12 V 下的功率→ 電壓補償 → 四輪共用降速
         double power12 = driveKsPower * Math.signum(speedMps) + driveKvPowerPerMps * speedMps;
         applyState(power12 * voltageScale * driveScale, angleRad, false,
-                speedMps, groundMps, flip);
+                speedMps, groundMps, flip, smallTurnDeadband);
     }
 
     /** 以功率設定模組目標 */
     public void setDesiredPower(double angleRad, double power, boolean ignoreAngle) {
-        applyState(power, angleRad, ignoreAngle, 0.0, 0.0, shouldFlip(getSideErrorRad(angleRad), 0.0));
+        applyState(power, angleRad, ignoreAngle, 0.0, 0.0, shouldFlip(getSideErrorRad(angleRad), 0.0), false);
     }
 
     /**
@@ -242,7 +244,7 @@ public class SwerveModule {
     public void runTurnOnly(double targetRad) {
         lastTargetRad = targetRad;
         setDrivePower(0);
-        setTurnPower(calculateTurn(cachedAngleRad, targetRad));
+        setTurnPower(calculateTurn(cachedAngleRad, targetRad, false));
     }
 
     /**
@@ -362,7 +364,7 @@ public class SwerveModule {
 
     /** 共用輸出流程：最佳化 → 收油煞車 → 轉向 → 驅動功率 */
     private void applyState(double power, double angleRad, boolean ignoreAngle,
-                            double targetMps, double groundMps, boolean flip) {
+                            double targetMps, double groundMps, boolean flip, boolean smallTurnDeadband) {
         // 6-3 最佳化：選好要用輪子的哪一邊，少轉一點
         if (flip) driveFlipped = !driveFlipped;
         double targetRad = SwerveMath.angleWrapRad(driveFlipped ? angleRad + Math.PI : angleRad);
@@ -384,7 +386,7 @@ public class SwerveModule {
             setTurnPower(0);
             turnController.reset();
         } else {
-            setTurnPower(calculateTurn(cachedAngleRad, targetRad));
+            setTurnPower(calculateTurn(cachedAngleRad, targetRad, smallTurnDeadband));
         }
 
         // 6-6 驅動馬達輸出
@@ -448,10 +450,10 @@ public class SwerveModule {
     }
 
     /** 算轉向伺服功率 (-1 ~ 1) */
-    private double calculateTurn(double currentRad, double targetRad) {
+    private double calculateTurn(double currentRad, double targetRad, boolean smallDeadband) {
         double dtSec = (angleNanos - lastTurnNanos) / 1e9;
         lastTurnNanos = angleNanos;
-        return turnController.calculate(targetRad, currentRad, dtSec, turnPidf, turnHalfSpeedPower);
+        return turnController.calculate(targetRad, currentRad, dtSec, turnPidf, turnHalfSpeedPower, smallDeadband);
     }
 
     /**
@@ -463,6 +465,15 @@ public class SwerveModule {
         double spinPower = groundMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
         maxDrivePower = SwerveMath.clamp((maxPushPower + spinPower) * perVolt, kMinBrakePower, 1.0);
         maxReversePower = SwerveMath.clamp((maxPushPower - spinPower) * perVolt, kMinBrakePower, 1.0);
+    }
+
+    /**
+     * 起步柔和（手動用）：只壓剛起步那一下的電流，約 0.5 s 後自動放滿，推人、頂牆時還是有全力
+     * * 轉速用「給過的功率」推估，不看里程計：Pinpoint 壞掉時才不會變沒力
+     */
+    void limitStartCurrent(double maxPushPower, double dtSec) {
+        spinPower += (lastDrivePower - spinPower) * SwerveMath.clamp(dtSec / OIConstants.kDriveLagSec, 0.0, 1.0);
+        limitDriveCurrent(maxPushPower, spinPower * DriveConstants.kPhysicalMaxSpeedMetersPerSecond, DriveConstants.kNominalVoltageVolts);
     }
 
     /** 驅動馬達寫入 */

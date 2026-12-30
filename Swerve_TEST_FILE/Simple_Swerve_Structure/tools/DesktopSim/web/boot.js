@@ -3,7 +3,7 @@
 // 1. 什麼時候播、播哪一招   5. 每個零件在哪裡
 // 2. 時間表                 6. 畫一格
 // 3. 著色器                 7. 開始與結束
-// 4. 車子怎麼開、輪子朝哪裡
+// 4. 車子怎麼開、輪子朝哪裡   8. 音效
 // =====================================================================
 (() => {
   'use strict';
@@ -12,22 +12,23 @@
   // =====================================================================
   if (location.pathname !== '/' || window !== top || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const memory = (key, value, box = 'sessionStorage') => { try { return value === undefined ? window[box].getItem(key) : window[box].setItem(key, value); } catch { return null; } };
+  /** 只有「重新整理」和「第一次直接打開」才播；從別頁切過來、按上一頁都不播。回傳 null = 不播 */
   function choose() {
-    // ! 調參網頁正在接真的機器：不能蓋住 STOP，只用透明的那一招
-    if (memory('swerve-tuner-mode') === 'robot') return 'park';
-    const turn = memory('boot-turn'), cameFrom = document.referrer && new URL(document.referrer).hostname === location.hostname;
+    if (memory('swerve-tuner-mode') === 'robot') return null;   // ! 正在接真的機器：不能蓋住 STOP
+    const how = performance.getEntriesByType('navigation')[0]?.type, turn = memory('boot-turn');
+    const fromHere = document.referrer && new URL(document.referrer).hostname === location.hostname;
+    if (how !== 'reload' && (turn !== null || fromHere || how === 'back_forward')) return null;
     memory('boot-turn', +turn + 1);
-    return turn === null && !cameFrom ? 'build' : ['drift', 'spin', 'burst'][turn % 3];
+    return turn === null ? 'build' : ['drift', 'spin', 'burst'][turn % 3];
   }
 
   // =====================================================================
   // 2. 時間表（單位 s）
   // =====================================================================
-  const kMoves = {build: {from: 0, hit: 1.34}, spin: {from: 0.95, hit: 1.42}, burst: {from: 0.95, hit: 1.54}, drift: {from: 0.95, hit: 1.42}, park: {from: 0, hit: 9}};
+  const kMoves = {build: {from: 0, hit: 1.34}, spin: {from: 0.95, hit: 1.42}, burst: {from: 0.95, hit: 1.54}, drift: {from: 0.95, hit: 1.42}};
   const kScanSec = 0.55;
   const kLandFrom = 0.42, kLandSpread = 0.5, kLandSec = 0.42;
   const kDockFrom = 1.95, kEnd = 2.7;          // 鏡頭拉到正上方，縮小降落
-  const kParkSec = 1.4;                        // park：從右邊開到標誌
   let kind = 'build', time = 0, hit = 0;
   const kPixels = 'boot-pixels', pixels = () => +memory(kPixels, undefined, 'localStorage') || 1.3e6;
 
@@ -61,7 +62,7 @@
   in vec3 world, side, paint; in float level;
   uniform vec3 eye; uniform float solid, scan, flash, alpha; uniform int lines;      // alpha < 1 = 壓克力
   out vec4 color;
-  const vec3 glow = vec3(1.0, 0.74, 0.08);
+  const vec3 glow = vec3(0.97, 0.80, 0.36);
   void main() {
     float front = scan - world.y;
 #ifndef BUILT
@@ -71,7 +72,7 @@
     if (lines == 1) {
       float hot = exp(-front * 0.45), wire = 1.0 - smoothstep(-0.05, 0.05, edge);
       float k = clamp(max(wire, alpha < 1.0 ? 0.55 : 0.0) + hot + flash, 0.0, 1.0);     // 壓克力的邊像側面打光，一直是亮的
-      vec3 c = mix(vec3(0.05, 0.04, 0.02), glow + hot * 0.6, k);
+      vec3 c = mix(vec3(0.045, 0.04, 0.045), glow + hot * 0.6, k);
       float a = mix(0.45, 0.8, k);
       color = vec4(c * a, a);
       return;
@@ -81,7 +82,7 @@
 #ifndef BUILT
     if (edge < 0.0) {                                // 還沒裝好：暗色的全息影像，擋住後面的線才不會亂成一團
       if (alpha < 1.0) discard;
-      color = vec4(vec3(0.075, 0.06, 0.02) + glow * pow(1.0 - max(dot(n, toEye), 0.0), 2.0) * 0.34, 1.0);
+      color = vec4(vec3(0.07, 0.062, 0.07) + glow * pow(1.0 - max(dot(n, toEye), 0.0), 2.0) * 0.34, 1.0);
       return;
     }
 #endif
@@ -109,7 +110,7 @@
     float line = (grid(10.0) * 0.10 + grid(60.96) * 0.34) * fade * (1.0 + hit * 5.0) + hit * 0.42;
     vec2 q = max(abs(spot - car) - 13.0, 0.0);
     float shade = exp(-dot(q, q) / 40.0) * 0.6 * show;
-    color = vec4(vec3(1.0, 0.77, 0.1) * line, line + shade * (1.0 - line));
+    color = vec4(vec3(0.97, 0.85, 0.47) * line, line + shade * (1.0 - line));
   }`;
   const kSparkVertex = `#version 300 es
   uniform mat4 view; uniform float age, swirl; out float heat;   // swirl = 往轉圈的方向甩多少 rad
@@ -132,14 +133,6 @@
   // =====================================================================
   const kPlateCm = 33.2, kWheelCm = 2.8;
   let to;
-  const parkPx = () => Math.min(220, innerHeight * 0.26);
-  /** park：開到畫面的哪裡（px），車頭 deg（逆時針，0 = 朝右） */
-  function parkAt(t) {
-    const k = clamp01(t / (kParkSec - 0.15)), go = 1 - (1 - k) ** 1.7, w = innerWidth, h = innerHeight;
-    const curve = (a, b, c) => mix(mix(a, b, go), mix(b, c, go), go);
-    return {x: curve(w + parkPx(), to.x + w * 0.12, to.x), y: curve(h * 0.5, h * 0.85, to.y),
-      size: mix(parkPx(), to.size, smooth(clamp01((go - 0.45) / 0.55))), deg: to.deg + 450 * (1 - smooth(k))};
-  }
   /** 第 t 秒車子的 [前, 左, 車頭] */
   function pose(t) {
     const at = (from, sec) => clamp01((t - from) / sec);
@@ -148,11 +141,10 @@
       const away = (36 * Math.max(1.6, innerWidth / innerHeight) + 30) * (1 - at(0.95, 0.62)) ** 3;
       return [away * Math.sin(0.7), -away * Math.cos(0.7), -Math.PI * (1 - smooth(at(0.95, 0.8)))];
     }
-    if (kind === 'park') { const p = parkAt(t), cm = kPlateCm / parkPx(); return [p.x * cm, -p.y * cm, p.deg * Math.PI / 180]; }
     return [0, 0, 0];
   }
   const wheels = [0, 1, 2, 3].map(() => ({}));
-  /** 四顆輪子現在的方向與滾了多少：spin、drift、park 照 swerve 運動學，由車子怎麼動反推 */
+  /** 四顆輪子現在的方向與滾了多少：spin、drift 照 swerve 運動學，由車子怎麼動反推 */
   function moveWheels(model, dtSec) {
     const cross = Math.PI / 4 * (1 - spring(part(hit + 0.02, kind === 'build' ? 0.62 : 0.42)));   // X 字 → 轉正
     const now = pose(time), soon = pose(time + 0.004), [left, front] = model.module;
@@ -169,7 +161,7 @@
       const want = Math.atan2(y1 - y0, x1 - x0) - now[2];
       if (speed > 1) wheel.turn = want + Math.PI * Math.round((wheel.turn - want) / Math.PI);
       if (trust === 1) wheel.rest = Math.PI * Math.round(wheel.turn / Math.PI);
-      wheel.steerRad = mix(wheel.rest + (kind === 'park' ? 0 : side * cross), wheel.turn, trust);
+      wheel.steerRad = mix(wheel.rest + side * cross, wheel.turn, trust);
       wheel.rollRad += Math.sign(Math.cos(want - wheel.turn)) * speed * dtSec / kWheelCm;
     });
   }
@@ -267,7 +259,7 @@
       sharp: 0,
       draw({view, eye, place, floorShow}) {
         const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(this.sharp / (canvas.clientWidth * canvas.clientHeight)));
-        const [front, left, yaw] = kind === 'park' ? [0, 0, 0] : pose(time), car = times(shift(left, 0, front), turnY(yaw));   // park 是直接在畫面上移動
+        const [front, left, yaw] = pose(time), car = times(shift(left, 0, front), turnY(yaw));
         const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
         gl.viewport(0, 0, w, h);
@@ -332,11 +324,10 @@
   const kLetters = [...'SWERVE'].map((c, i) => `<span style="--i:${i}">${c}</span>`).join('');
   const kStyle = `<style>
     #boot { position:fixed; inset:0; z-index:9999; overflow:hidden; cursor:pointer; }
-    #boot.park { pointer-events:none; }
-    #boot i { position:absolute; inset:0; background:radial-gradient(120% 90% at 50% 42%,#40340f 0,#1d1808 45%,#0c0a04 100%) #0c0a04; opacity:.99; }
+    #boot i { position:absolute; inset:0; background:radial-gradient(120% 90% at 50% 42%,#3b3437 0,#232023 45%,#131113 100%) #131113; opacity:.99; }
     #boot b { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding-bottom:22vh; white-space:nowrap; user-select:none;
-      font:700 min(27vw,62vh)/1 Bahnschrift,"DIN Condensed",Impact,sans-serif; font-stretch:75%; letter-spacing:.01em; color:#241d0a; -webkit-text-stroke:4px #7d6210; paint-order:stroke; }
-    #boot b + b { color:#ffc400; }
+      font:700 min(27vw,62vh)/1 Bahnschrift,"DIN Condensed",Impact,sans-serif; font-stretch:75%; letter-spacing:.01em; color:#2a262a; -webkit-text-stroke:4px #6d6470; paint-order:stroke; }
+    #boot b + b { color:#f8da78; }
     #boot b + b span { opacity:.004; }
     #boot b span { display:inline-block; will-change:transform,opacity; animation:boot-in .6s calc(var(--i) * .05s) cubic-bezier(.16,1,.3,1) both; }
     #boot canvas { position:absolute; inset:0; width:100%; height:100%; opacity:0; }
@@ -348,6 +339,8 @@
     clearTimeout(guard);
     layer.remove();
     layer = null;
+    speaker?.disconnect();                       // 按掉動畫，聲音一起停
+    speaker = null;
     document.body.classList.remove('booting');
     removeEventListener('keydown', finish, true);
     if (canvas) canvas.width = canvas.height = 1;   // 顯示卡的記憶體還回去
@@ -364,11 +357,10 @@
   const kFov = 0.56;                           // 單位 rad
   function frame() {
     const w = canvas.clientWidth, h = canvas.clientHeight, tall = Math.max(1, h / w * 1.25);   // 直的螢幕要離遠一點才放得下
-    const parked = kind === 'park' && parkAt(time), dock = parked ? 1 : easeInOut(part(kDockFrom, kEnd - kDockFrom - 0.1));
+    const dock = easeInOut(part(kDockFrom, kEnd - kDockFrom - 0.1));
     if (to === undefined && time > kDockFrom) to = landing();
-    const goal = parked || to;
     // 7-1 鏡頭：繞著車子轉，最後到正上方，車頭對準網頁上那台車的方向
-    const deg = (goal ? goal.deg : 90) * Math.PI / 180, last = Math.atan2(-Math.cos(deg), -Math.sin(deg));
+    const deg = (to ? to.deg : 90) * Math.PI / 180, last = Math.atan2(-Math.cos(deg), -Math.sin(deg));
     const orbit = mix(-1.5, 0.75, easeOut(part(0, 2.3))), home = last + 2 * Math.PI * Math.round((orbit + 0.5 - last) / (2 * Math.PI));
     const shake = time > hit ? Math.exp(-(time - hit) * 13) * Math.sin((time - hit) * 95) : 0;
     const yaw = mix(orbit, home, dock), pitch = mix(mix(0.2, 0.5, smooth(part(0.2, 1.3))), Math.PI / 2, dock);
@@ -379,15 +371,14 @@
     const eye = [Math.sin(yaw) * Math.cos(pitch) * far, up + Math.sin(pitch) * far, Math.cos(yaw) * Math.cos(pitch) * far];
     // 7-2 縮小、移到目標上
     let place = [1, 1, 0, 0];
-    if (goal) {
-      const small = mix(1, goal.size / (kPlateCm * f * h / 2 / far), dock);
-      place = [small, small, (2 * goal.x / w - 1) * dock, (1 - 2 * goal.y / h) * dock];
+    if (to) {
+      const small = mix(1, to.size / (kPlateCm * f * h / 2 / far), dock);
+      place = [small, small, (2 * to.x / w - 1) * dock, (1 - 2 * to.y / h) * dock];
     }
-    stage.draw({view, eye, place, floorShow: parked ? 0 : smooth(part(0, 0.4)) * (1 - smooth(part(kDockFrom, 0.3)))});
+    stage.draw({view, eye, place, floorShow: smooth(part(0, 0.4)) * (1 - smooth(part(kDockFrom, 0.3)))});
     // 7-3 背景與大字
-    const total = parked ? kParkSec : kEnd, open = smooth(part(kDockFrom + 0.2, 0.42));
-    canvas.style.opacity = Math.min(part(kMoves[kind].from, 0.12), goal || time < kDockFrom ? 1 - part(total - 0.12, 0.12) : 1 - open);
-    if (parked) return;
+    const open = smooth(part(kDockFrom + 0.2, 0.42));
+    canvas.style.opacity = Math.min(part(kMoves[kind].from, 0.12), to || time < kDockFrom ? 1 - part(kEnd - 0.12, 0.12) : 1 - open);
     const shown = 1 - smooth(part(kDockFrom - 0.1, 0.35)), gold = time > hit ? shown * (0.22 + 0.78 * (1 - part(hit, 0.3))) : 0.004;
     layer.querySelector('i').style.opacity = 1 - open;
     layer.querySelectorAll('span').forEach((letter, i) => letter.style.opacity = i < 6 ? shown : gold);
@@ -396,13 +387,12 @@
   }
 
   const nextFrame = () => new Promise(requestAnimationFrame);
-  const loading = (async () => {
+  const load = async () => {
     const reply = await fetch('/boot.bin.gz');
     if (!reply.ok) throw new Error('讀不到模型');
     const raw = await new Response(reply.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), length = new DataView(raw).getUint32(0, true);
     return [JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, length))), new Uint8Array(raw, 4 + length)];
-  })();
-  loading.catch(() => {});                     // 錯誤在 play() 裡處理
+  };
 
   async function play(next) {
     if (layer) return;
@@ -411,35 +401,34 @@
     to = undefined;
     for (const wheel of wheels) Object.assign(wheel, {turn: 0, rest: 0, steerRad: 0, rollRad: 0});
     // 7-4 先蓋住
-    const cover = kind !== 'park', mine = layer = document.createElement('div');
+    try { audio ??= new AudioContext(); audio.resume(); } catch { /* 沒有聲音也照播 */ }
+    const mine = layer = document.createElement('div');
     layer.id = 'boot';
-    layer.className = kind;
     layer.setAttribute('aria-hidden', 'true');
-    layer.innerHTML = kStyle + (cover ? `<i></i><b>${kLetters}</b><b>${kLetters}</b>` : '');
+    layer.innerHTML = kStyle + `<i></i><b>${kLetters}</b><b>${kLetters}</b>`;
     document.body.prepend(layer);
     addEventListener('keydown', finish, true);
     layer.addEventListener('click', finish);      // ! 不能用 pointerdown：觸控時手指離開才會點擊，會按到底下的按鈕
     guard = setTimeout(finish, 6000);
     try {
-      const [model, body] = await loading;
+      const [model, body] = await load();
       // 7-5 * 慢的事都在開始之前做完：網頁第一次排版與重畫、顯示卡第一次用著色器，各要 0.1 ~ 0.3 s
       const until = performance.now() + 800;
       do await nextFrame(); while ((document.readyState !== 'complete' || !landing()) && performance.now() < until);
       await nextFrame();
       if (layer !== mine) return;
-      if (!cover) to = landing();
-      if (!cover && !to) return finish();
-      if (cover) document.body.classList.add('booting');
+      document.body.classList.add('booting');
       if (!stage || stage.gl.isContextLost()) stage = createStage(canvas = document.createElement('canvas'), model, body);
       layer.append(canvas);
       stage.sharp = pixels();
       const from = time;
-      for (time of cover ? [hit + 0.1, from] : [from]) { moveWheels(model, 0); frame(); }
+      for (time of [hit + 0.1, from]) { moveWheels(model, 0); frame(); }
       stage.gl.readPixels(0, 0, 1, 1, stage.gl.RGBA, stage.gl.UNSIGNED_BYTE, new Uint8Array(4));   // 等顯示卡真的畫完
       time = from;
       for (const wheel of wheels) Object.assign(wheel, {turn: 0, rest: 0, rollRad: 0});
       canvas.style.opacity = 0;
       // 7-6 開始
+      playSound();
       let last = 0, before = 0, drawn = 0;
       requestAnimationFrame(function step(now) {
         if (layer !== mine) return;
@@ -450,7 +439,7 @@
         const dtSec = last ? Math.min(now - last, 100) / 1000 : 0;   // 卡一下的時候不要整段跳過去
         last = now;
         time += dtSec;
-        if (time >= (cover ? kEnd : kParkSec)) {
+        if (time >= kEnd) {
           const frameMs = (time - from) * 1000 / drawn, most = frameMs < 14.5 ? 2.6e6 : 1.3e6;
           memory(kPixels, frameMs > 18.5 ? Math.max(stage.sharp * 0.6, 6e5) : frameMs < 17.5 ? Math.max(stage.sharp, Math.min(stage.sharp * 1.6, most)) : stage.sharp, 'localStorage');
           return finish();
@@ -461,8 +450,101 @@
     } catch (e) { console.warn('開機動畫', e); if (layer === mine) finish(); }
   }
 
-  play(choose());
-  new MutationObserver(([change]) => { if (document.body.dataset.page === 'home' && change.oldValue !== 'home') play('park'); })
-    .observe(document.body, {attributeFilter: ['data-page'], attributeOldValue: true});
-  addEventListener('pageshow', e => { if (e.persisted) play('park'); });   // 按瀏覽器的上一頁回來
+  // =====================================================================
+  // 8. 音效（時間單位 s，跟著第 2 區的時間表）
+  //    全部用 WebAudio 現場合成，沒有用到別人的錄音：零件扣上、齒輪咬合、撞到底、馬達拉高轉速
+  // =====================================================================
+  let audio = null, speaker = null;
+  function playSound() {
+    // ! 瀏覽器不准自動播放時（剛打開網頁、還沒點過）就靜音，不要排進去，不然之後會一次爆出來
+    if (audio?.state !== 'running') return;
+    speaker = audio.createGain();
+    speaker.connect(audio.destination);
+    compose(audio, speaker, audio.currentTime - time);
+  }
+  /** 照現在這一招排好整段聲音；start = 時間表的 0 秒在 ctx 的第幾秒 */
+  function compose(ctx, out, start) {
+    // 8-1 總輸出：壓住最大聲的地方，再加一點空間感
+    const master = ctx.createGain(), squeeze = ctx.createDynamicsCompressor(), room = ctx.createConvolver(), wet = ctx.createGain(), rate = ctx.sampleRate;
+    const noise = ctx.createBuffer(1, rate * 2, rate), echo = ctx.createBuffer(2, rate * 0.7, rate);
+    noise.getChannelData(0).forEach((_, i, data) => { data[i] = Math.random() * 2 - 1; });
+    for (const ch of [0, 1]) echo.getChannelData(ch).forEach((_, i, data) => { data[i] = (Math.random() * 2 - 1) * Math.exp(-i / rate / 0.11); });
+    room.buffer = echo;
+    master.gain.value = 0.55;                    // 總音量，範圍 0 ~ 1
+    wet.gain.value = 0.16;
+    master.connect(squeeze).connect(out);
+    master.connect(room).connect(wet).connect(squeeze);
+    // 8-2 一個聲音 = 音源 → 濾波 → 音量曲線 → 左右
+    const play = (source, at, sec, {peak, attack = 0.005, filter, pan = 0, curve}) => {
+      const from = Math.max(start + at, ctx.currentTime), gain = ctx.createGain(), side = ctx.createStereoPanner();
+      gain.gain.setValueAtTime(0.0001, from);
+      gain.gain.exponentialRampToValueAtTime(peak, from + attack);
+      if (curve === 'hold') gain.gain.setValueAtTime(peak, from + sec * 0.8);
+      gain.gain.exponentialRampToValueAtTime(0.0001, from + sec);
+      side.pan.value = pan;
+      let last = source;
+      if (filter) {
+        const [type, a, b = a, q = 1] = filter, node = ctx.createBiquadFilter();
+        node.type = type; node.Q.value = q;
+        node.frequency.setValueAtTime(a, from); node.frequency.exponentialRampToValueAtTime(b, from + sec);
+        last = last.connect(node);
+      }
+      last.connect(gain).connect(side).connect(master);
+      source.start(from); source.stop(from + sec + 0.02);
+    };
+    const tone = (type, at, sec, a, b, more) => {
+      const osc = ctx.createOscillator(), from = Math.max(start + at, ctx.currentTime);
+      osc.type = type;
+      osc.frequency.setValueAtTime(a, from); osc.frequency.exponentialRampToValueAtTime(b, from + sec);
+      play(osc, at, sec, more);
+    };
+    const hiss = (at, sec, more) => { const source = ctx.createBufferSource(); source.buffer = noise; source.loop = true; play(source, at, sec, more); };
+    // 8-3 金屬：幾個不成倍數的音一起響，越高的越快消失
+    const metal = (at, hz, peak, ringSec, pan = 0) => {
+      [1, 2.76, 5.4, 8.93].forEach((n, i) => tone('sine', at, ringSec / (1 + i * 0.7), hz * n, hz * n * 0.995, {peak: peak / (1 + i * 0.8), attack: 0.001, pan}));
+      hiss(at, 0.035, {peak: peak * 0.9, attack: 0.001, filter: ['highpass', 2600], pan});
+    };
+    /** 零件飛過來扣上：咻 → 喀、喀 */
+    const snap = (at, i) => {
+      const pan = i % 2 ? 0.55 : -0.55;
+      hiss(at - 0.2, 0.22, {peak: 0.1, attack: 0.16, filter: ['bandpass', 500, 2600, 1.4], pan});
+      metal(at, 620 + i * 70, 0.13, 0.12, pan);
+      metal(at + 0.045, 940 + i * 90, 0.17, 0.16, pan);
+    };
+    /** 齒輪：齒頻的方波加上它的倍頻，轉速從 a 到 b（齒 / 秒） */
+    const mesh = (at, sec, a, b, peak) => {
+      tone('square', at, sec, a, b, {peak: peak * 0.5, attack: sec * 0.25, filter: ['bandpass', a * 3, b * 3, 0.9], curve: 'hold'});
+      tone('sawtooth', at, sec, a * 2.01, b * 2.01, {peak: peak * 0.3, attack: sec * 0.3, filter: ['bandpass', a * 5, b * 5, 1.6], curve: 'hold', pan: 0.25});
+      hiss(at, sec, {peak: peak * 0.35, attack: sec * 0.3, filter: ['bandpass', a * 7, b * 7, 2.5], curve: 'hold', pan: -0.25});
+    };
+    /** 馬達：低頻的嗡聲、兩個差一點點的鋸齒波、最上面的高頻嘯聲 */
+    const motor = (at, sec, a, b, peak, attack) => {
+      for (const [n, pan] of [[1, -0.35], [1.012, 0.35]]) tone('sawtooth', at, sec, a * n, b * n, {peak: peak * 0.34, attack, filter: ['lowpass', a * 5, b * 5, 2], curve: 'hold', pan});
+      tone('triangle', at, sec, a * 0.5, b * 0.5, {peak: peak * 0.5, attack, curve: 'hold'});
+      tone('sine', at, sec, a * 7.1, b * 7.1, {peak: peak * 0.07, attack, curve: 'hold'});
+    };
+    // 8-4 依照動畫排：零件合體（或開進來）→ 咬合 → 馬達拉高轉速 → 降落收尾
+    const {from} = kMoves[kind];
+    if (kind === 'build') {
+      for (let i = 0; i < 6; i++) snap(kLandFrom + kLandSec * 0.8 + kLandSpread * i / 5, i);
+      mesh(0.45, hit - 0.45, 420, 130, 0.16);    // 四顆輪子轉回正
+    } else if (kind === 'burst') {
+      hiss(from, 0.3, {peak: 0.3, attack: 0.03, filter: ['bandpass', 2400, 400, 0.8]});
+      for (let i = 0; i < 4; i++) snap(from + 0.3 + i * 0.06, i);
+    } else {
+      motor(from, hit - from, 90, kind === 'drift' ? 260 : 420, 0.3, 0.12);
+      hiss(from, hit - from, {peak: 0.16, attack: 0.2, filter: ['bandpass', 1800, 900, 1.2]});   // 輪胎
+    }
+    tone('sine', hit, 0.55, 130, 36, {peak: 0.8, attack: 0.002});                                // 撞到底
+    hiss(hit, 0.18, {peak: 0.4, attack: 0.001, filter: ['lowpass', 3200, 300]});
+    metal(hit, 330, 0.3, 0.5);
+    mesh(hit + 0.06, kDockFrom - hit, 240, 900, 0.2);
+    motor(hit + 0.06, kDockFrom - hit + 0.02, 85, 540, 0.34, 0.25);
+    motor(kDockFrom + 0.06, kEnd - kDockFrom - 0.12, 540, 95, 0.26, 0.02);
+    mesh(kDockFrom + 0.06, kEnd - kDockFrom - 0.12, 900, 160, 0.12);
+    metal(kEnd - 0.1, 1250, 0.12, 0.2);                                                         // 停好，鎖上
+  }
+
+  const chosen = choose();
+  if (chosen) play(chosen);
 })();

@@ -4,7 +4,6 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -61,7 +60,7 @@ public final class Hub {
 
     // 1-3 AI：要換模型改這裡
     private static final String kClaudeModel = "claude-opus-5-6";
-    private static final String kTuneModel = "claude-sonnet-5-6";   // 自動調參評分用
+    private static final String kTuneModel = "claude-sonnet-5-6";   // 自動調參評分、遙控模擬器裡的「問 AI」用
     private static final String kEffort = "medium";
     private static final String kDecideEffort = "low";
     private static final int kDecideSec = 60;
@@ -376,10 +375,11 @@ public final class Hub {
     // 6. 問 AI
     // =====================================================================
 
-    /** POST {"engine":"claude"|"codex","system":"…","prompt":"…","quick":true} */
-    private static void ask(HttpExchange exchange) throws IOException, JSONException {
+    /** POST {"engine":"claude"|"codex","system":"…","prompt":"…","quick":true 自動調參評分,"live":true 遙控模擬器裡問} */
+    static void ask(HttpExchange exchange) throws IOException, JSONException {
         JSONObject json = new JSONObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
         boolean codex = json.getString("engine").equals("codex"), quick = json.optBoolean("quick");
+        String claudeModel = quick || json.optBoolean("live") ? kTuneModel : kClaudeModel;
         AtomicReference<Process> slot = quick ? deciding : asking;
         String effort = quick ? kDecideEffort : kEffort;
         int limitSec = quick ? kDecideSec : kAskSec;
@@ -393,7 +393,7 @@ public final class Hub {
             line(out, new JSONObject().put("error", "這台電腦沒有裝 " + account.name).put("setup", true));
             return;
         }
-        line(out, new JSONObject().put("by", codex ? "codex" : "claude").put("model", quick && !codex ? kTuneModel : account.model).put("service", account.service));
+        line(out, new JSONObject().put("by", codex ? "codex" : "claude").put("model", codex ? account.model : claudeModel).put("service", account.service));
 
         // 6-1 在空的資料夾執行，才不會讀到專案的設定
         Path folder = Files.createTempDirectory("swerve-ask"), system = folder.resolve("system.txt");
@@ -406,7 +406,7 @@ public final class Hub {
                     "-c", "model_reasoning_effort=" + effort, "--json", "-"));
         } else {
             Files.writeString(system, json.getString("system"));
-            command.addAll(List.of("-p", "--model", quick ? kTuneModel : kClaudeModel, "--effort", effort, "--system-prompt-file", system.toString(),
+            command.addAll(List.of("-p", "--model", claudeModel, "--effort", effort, "--system-prompt-file", system.toString(),
                     "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
                     "--output-format", "stream-json", "--include-partial-messages", "--verbose"));
         }

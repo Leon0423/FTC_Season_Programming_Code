@@ -30,7 +30,8 @@ public class Turret extends OpBehavior {
     // 1-2 小參數（鎖死，不調）
     private static final double kMinRateRadPerSec = Math.toRadians(5.0);
     private static final double kPowerWriteTolerance = 0.015;              // 變化比這小就不重送指令
-    private static final double kPositionWriteTolerance = 0.0015;
+    // ! 不可以太大：差比這小就不送，砲台會停在偏左或偏右的地方（0.0005 約 0.2°，0.0015 約 0.6°）
+    private static final double kPositionWriteTolerance = 0.0005;
 
     private static final double kLimitMarginRad = Math.toRadians(3.0);
 
@@ -56,7 +57,7 @@ public class Turret extends OpBehavior {
     // 1-4 設定與目標
     private final TurretConfig config;
     private final boolean isServo;              // true = SERVO 型
-    private final double positionPerRad;
+    private double positionPerRad;
     private final AimTarget aim;
     private final AimTarget.TurretAim target;   // 這一座的瞄準結果
     private Mode mode = Mode.OFF;
@@ -65,6 +66,8 @@ public class Turret extends OpBehavior {
     private double openLoopPower = 0.0;
     private double targetRad = 0.0;             // 這一圈的目標（相對車頭）
     private double targetRateRadPerSec = 0.0;   // 目標自己在動的速度
+    private double trimRad;                     // 目標角度修正，逆時針（往左）為正
+    private double missRad = 0.0;               // 目標在轉不到的地方時，還差多少
 
     // 1-5 硬體
     private CRServo crServo;
@@ -77,6 +80,8 @@ public class Turret extends OpBehavior {
     private double leadSec = TurretConstants.kServoLeadSec;
     private double minPosition = TurretConstants.kMinPosition, maxPosition = TurretConstants.kMaxPosition;
     private double wantedPosition;                 // 量伺服時要轉到的 position
+    private double estimatedPosition = Double.NaN; // 沒有編碼器，用轉速估計伺服真的轉到哪裡
+    private long estimateNanos;
 
     // 1-6 CR 型的控制狀態
     private final PIDFController pid = new PIDFController(TurretConstants.kP, 0.0, TurretConstants.kD)
@@ -110,7 +115,8 @@ public class Turret extends OpBehavior {
         target = aim == null ? null : aim.addTurret(config);
         isServo = config.type == TurretConstants.Type.SERVO;
         centerPosition = config.centerPosition;
-        positionPerRad = config.direction * TurretConstants.kGearRatio / Math.toRadians(TurretConstants.kServoRangeDeg);
+        setServoRange(TurretConstants.kServoRangeDeg);
+        setAngleTrim(aim == null ? 0.0 : TurretConstants.kAngleTrimDeg);   // 量零點、調 PID 時不修正
         setRange(config.encoderOffsetDeg, config.minAngleDeg, config.maxAngleDeg);
     }
 
@@ -156,6 +162,16 @@ public class Turret extends OpBehavior {
     public void setServo(double centerPosition, double leadSec) {
         this.centerPosition = centerPosition;
         this.leadSec = leadSec;
+    }
+
+    /** 換 SERVO 型 position 0 → 1 時伺服轉多少 (deg) */
+    public void setServoRange(double rangeDeg) {
+        positionPerRad = config.direction * TurretConstants.kGearRatio / Math.toRadians(rangeDeg);
+    }
+
+    /** 換目標角度修正 (deg)：正 = 往左多轉，負 = 往右多轉 */
+    public void setAngleTrim(double trimDeg) {
+        trimRad = Math.toRadians(trimDeg);
     }
 
     /** 換 SERVO 型的兩端 position (0 ~ 1) */
@@ -246,7 +262,18 @@ public class Turret extends OpBehavior {
      * ! SERVO 型沒有編碼器，回傳的是下達的位置；還沒下過命令、或找不到伺服時是 NaN
      */
     public double getAngleDeg() {
-        return Math.toDegrees(readAngleRad());
+        double angleRad = readAngleRad() - trimRad;
+        return Math.toDegrees(isServo ? SwerveMath.angleWrapRad(angleRad) : angleRad);
+    }
+
+    /** 目標角度修正 (deg)，往左為正 */
+    public double getAngleTrimDeg() {
+        return Math.toDegrees(trimRad);
+    }
+
+    /** 目標在轉不到的地方時，車頭要轉幾度才瞄得到 (deg，逆時針為正)；轉得到 = 0 */
+    public double getMissDeg() {
+        return Math.toDegrees(missRad);
     }
 
     public AimTarget.TurretAim getTarget() {
@@ -273,34 +300,46 @@ public class Turret extends OpBehavior {
 
     /**
      * true = 離目標 toleranceDeg 以內（至少 0.5°）
-     * ! SERVO 型沒有編碼器，命令一送出就會是 true，射球前要自己多等一下
+     * ! SERVO 型沒有編碼器，是用 kServoSpeedDegPerSec 估計的：被卡住、被推歪都看不出來
      * ! 可能一直到不了（卡住、超出範圍），等待時一定要加逾時；找不到伺服、編碼器時固定回傳 true，不會讓自動卡住
      */
     public boolean isAtTarget(double toleranceDeg) {
         if (crServo == null && servo == null) return true;
         if (!updateTarget()) return false;
-        double currentRad = readAngleRad();
+        double currentRad = isServo ? estimateAngleRad() : readAngleRad();
         if (crServo != null && Double.isNaN(currentRad)) return true;
-        return Math.abs(SwerveMath.angleWrapRad(targetRad - currentRad)) <= Math.toRadians(Math.max(0.5, Math.abs(toleranceDeg)));
+        return Math.abs(SwerveMath.angleWrapRad(targetRad + trimRad - currentRad)) <= Math.toRadians(Math.max(0.5, Math.abs(toleranceDeg)));
     }
 
-    /** 目前角度 (rad) */
+    /** SERVO 型：估計真的轉到哪裡 (rad)，還沒送過命令是 NaN */
+    private double estimateAngleRad() {
+        long now = SwerveModule.nanoClock.getAsLong();
+        double stepMax = Math.toRadians(TurretConstants.kServoSpeedDegPerSec) * Math.abs(positionPerRad) * Math.max(0.0, (now - estimateNanos) / 1e9);
+        estimateNanos = now;
+        estimatedPosition += SwerveMath.clamp(writtenPosition - estimatedPosition, -stepMax, stepMax);
+        return (estimatedPosition - centerPosition) / positionPerRad;
+    }
+
+    /** 目前角度 (rad)，還沒扣掉 trimRad */
     private double readAngleRad() {
         if (isServo) return SwerveMath.angleWrapRad((writtenPosition - centerPosition) / positionPerRad);
-        double headingRad = SwerveMath.angleWrapRad((readRawRad() - offsetRad) * config.encoderDirection);
+        // ! 編碼器轉的圈數跟砲台不一樣，先用編碼器的角度算，最後才除以齒輪比
+        double ratio = TurretConstants.kEncoderGearRatio;
+        double encoderRad = SwerveMath.angleWrapRad((readRawRad() - offsetRad) * config.encoderDirection);
         long now = SwerveModule.nanoClock.getAsLong();
         double dtSeconds = (now - angleNanos) / 1e9;
         angleNanos = now;
         if (Double.isNaN(angleRad)) {
             if (!measured) {
-                minRad = headingRad - kUnmeasuredEndRad;
-                maxRad = headingRad + kUnmeasuredEndRad;
+                minRad = encoderRad / ratio - kUnmeasuredEndRad;
+                maxRad = encoderRad / ratio + kUnmeasuredEndRad;
             }
             encoderLost = false;
-            angleRad = toRange(headingRad);
+            double middleRad = (minRad + maxRad) / 2.0 * ratio;
+            angleRad = (middleRad + SwerveMath.angleWrapRad(encoderRad - middleRad)) / ratio;
             return angleRad;
         }
-        double movedRad = SwerveMath.angleWrapRad(headingRad - angleRad);
+        double movedRad = SwerveMath.angleWrapRad(encoderRad - angleRad * ratio) / ratio;
         encoderLost = Math.abs(movedRad) > kJumpRad + kMaxRateRadPerSec * dtSeconds;
         if (!encoderLost) angleRad += movedRad;
         return angleRad;
@@ -325,7 +364,8 @@ public class Turret extends OpBehavior {
     @Override
     public void Init() {
         writtenPower = 0.0;
-        writtenPosition = Double.NaN;
+        writtenPosition = estimatedPosition = Double.NaN;
+        missRad = 0.0;
         angleRad = Double.NaN;
         lostSec = 0.0;
         resetStall();
@@ -353,9 +393,15 @@ public class Turret extends OpBehavior {
     @Override
     public void Loop() {
         boolean hasTarget = updateTarget();
+        missRad = 0.0;
         if (crServo != null) loopCr(hasTarget);
         if (servo != null && mode == Mode.POSITION) stepToPosition();
-        else if (servo != null && hasTarget) writePosition(resolvePosition(targetRad));
+        else if (servo != null && hasTarget) {
+            double position = resolvePosition(targetRad + trimRad);
+            missRad = SwerveMath.angleWrapRad(targetRad + trimRad - (position - centerPosition) / positionPerRad);
+            if (Math.abs(missRad) < 1e-6) missRad = 0.0;
+            writePosition(position);
+        }
 
         if (Debug.isLogCycle() && mode != Mode.OFF && mode != Mode.POSITION) {
             Debug.Log(hasTarget ? String.format("砲台 %.0f° / %.0f°", getAngleDeg(), getTargetDeg())
@@ -426,8 +472,9 @@ public class Turret extends OpBehavior {
 
         // 7-1 沒目標、讀不到角度、線快被扯到、卡住休息中 → 不出力
         double currentRad = readAngleRad();
-        double wantedRad = toRange(targetRad);
+        double wantedRad = toRange(targetRad + trimRad);
         double goalRad = keepInside(wantedRad, currentRad);
+        if (hasTarget && !Double.isNaN(currentRad)) missRad = SwerveMath.angleWrapRad(wantedRad - goalRad);
         double errorRad = goalRad - currentRad;
         if (!hasTarget || Double.isNaN(currentRad) || isUnsafe(currentRad, dtSeconds)
                 || isStalled(currentRad, errorRad, now, dtSeconds)) {
@@ -554,6 +601,10 @@ public class Turret extends OpBehavior {
 
     private void writePosition(double position) {
         if (Math.abs(position - writtenPosition) <= kPositionWriteTolerance) return;
+        if (Double.isNaN(estimatedPosition)) {   // 開機後第一次不知道伺服在哪裡，當作要轉半圈
+            estimatedPosition = position + 0.5;
+            estimateNanos = SwerveModule.nanoClock.getAsLong();
+        } else estimateAngleRad();               // 先算完上一個命令走到哪裡
         servo.setPosition(position);
         writtenPosition = position;
     }

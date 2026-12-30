@@ -37,27 +37,27 @@
 
 /* ===== 1. 顏色與字 ===== */
 :root {
-  --bg: #ffd12e; --bg-2: #ffb51c; --bg-3: #ffe67a; --road: #f3a100; --lane: #fff3c0; --seam: rgba(110, 74, 0, .2);
-  --panel: #fffdf5; --raised: #fbf1cd; --line: rgba(64, 46, 0, .14); --strong-line: rgba(64, 46, 0, .34);
-  --ink: #1d1808; --ink-2: #51472a; --ink-3: #685a33; --accent: #ffc400; --accent-ink: #7a5600; --accent-soft: rgba(255, 196, 0, .24);
-  --button: #1d1808; --button-ink: #ffdb57; --glow: rgba(120, 82, 0, .35);
-  --FL: #257de0; --FR: #f0622a; --BL: #00a884; --BR: #c03fb0; --ref: #857b62;
-  --good: #0b8a2a; --ok: #e8890c; --bad: #cf3031;
-  --good-soft: #dff2d9; --ok-soft: #ffe6bf; --bad-soft: #fde0da;
-  --shadow: 0 1px 0 rgba(255, 255, 255, .8) inset, 0 3px 0 rgba(96, 64, 0, .16);
+  --bg: #eeebef; --bg-2: #e4e0e6; --bg-3: #fbeebd; --road: #cfc7d2; --lane: #f7f4f8; --seam: rgba(35,32,35,.05);
+  --panel: #fcfbfc; --raised: #efebf0; --line: rgba(35,32,35,.13); --strong-line: rgba(35,32,35,.34);
+  --ink: #232023; --ink-2: #5c5460; --ink-3: #6b6270; --accent: #f8da78; --accent-ink: #775400; --accent-soft: rgba(248,218,120,.34);
+  --button: #232023; --button-ink: #f8da78; --glow: rgba(35,32,35,.28);
+  --FL: #1c7a88; --FR: #b24f18; --BL: #4a7f12; --BR: #6a59c9; --ref: #857d8a;
+  --good: #43730f; --ok: #a3530f; --bad: #bf2f56;
+  --good-soft: #e3f1cf; --ok-soft: #fae3d3; --bad-soft: #fadde5;
+  --shadow: 0 1px 2px rgba(35,32,35,.08);
   --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #1b160a; --bg-2: #100d06; --bg-3: #4a3a08; --road: #33290f; --lane: #5c4a14; --seam: rgba(255, 214, 80, .1);
-  --panel: #221d10; --raised: #30291a; --line: rgba(255, 236, 170, .12); --strong-line: rgba(255, 236, 170, .3);
-  --ink: #fbf5e3; --ink-2: #cfc4a3; --ink-3: #a89d78; --accent: #ffce1f; --accent-ink: #ffd84a; --accent-soft: rgba(255, 206, 31, .16);
-  --button: #ffce1f; --button-ink: #1d1808; --glow: rgba(255, 206, 31, .3);
-  --FL: #3f8fe8; --FR: #e8642a; --BL: #16a583; --BR: #cf5fd0; --ref: #a1966f;
-  --good: #38b552; --ok: #f09a2a; --bad: #ee5a55;
-  --good-soft: #1f3319; --ok-soft: #3f2c10; --bad-soft: #452019;
-  --shadow: 0 1px 0 rgba(255, 240, 190, .05) inset, 0 3px 0 rgba(0, 0, 0, .35);
+  --bg: #1a181b; --bg-2: #141215; --bg-3: #3a343b; --road: #2b272c; --lane: #4a434c; --seam: rgba(246,242,244,.04);
+  --panel: #232023; --raised: #2f2b30; --line: rgba(246,242,244,.12); --strong-line: rgba(246,242,244,.3);
+  --ink: #f6f2f4; --ink-2: #bdb4bf; --ink-3: #9d939f; --accent: #f8da78; --accent-ink: #f8da78; --accent-soft: rgba(248,218,120,.15);
+  --button: #f8da78; --button-ink: #232023; --glow: rgba(0,0,0,.5);
+  --FL: #8edce6; --FR: #ef9e72; --BL: #b1dc80; --BR: #a99deb; --ref: #9d939f;
+  --good: #b1dc80; --ok: #ef9e72; --bad: #ee6c8a;
+  --good-soft: #2f3a24; --ok-soft: #40302a; --bad-soft: #42262e;
+  --shadow: none;
   color-scheme: dark;
 }
 * { box-sizing: border-box; scrollbar-color: var(--strong-line) transparent; }
@@ -81,7 +81,7 @@ a { color: var(--accent-ink); }
 .scene .lane-bed { fill: none; stroke: var(--road); stroke-width: 116; opacity: .75; }
 .scene .lane-mid { fill: none; stroke: var(--lane); stroke-width: 6; stroke-dasharray: 34 30; stroke-linecap: round; opacity: .8; }
 .scene .track-art g { opacity: .35; }   /* 淡一點，從文字後面經過時還讀得到 */
-.scene .tyre { fill: #1d1808; } .scene .plate { fill: var(--panel); stroke: #1d1808; stroke-width: 3; } .scene .nose { fill: var(--accent); stroke: #1d1808; stroke-width: 2; }
+.scene .tyre { fill: #232023; } .scene .plate { fill: var(--panel); stroke: #232023; stroke-width: 3; } .scene .nose { fill: var(--accent); stroke: #232023; stroke-width: 2; }
 
 /* ===== 3. 整頁排版 ===== */
 .layout { display: grid; grid-template-columns: 262px minmax(0, 1fr) 312px; max-width: 1560px; margin: 0 auto; }
@@ -108,65 +108,65 @@ a { color: var(--accent-ink); }
 .path-frame { flex: 1; width: 100%; min-height: 0; margin-top: 10px; border: 0; }
 
 /* ===== 4. 上方列 ===== */
-.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; height: 70px; padding: 0 24px 6px; background: #1d1808; color: #fbf5e3; }
-.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: repeating-linear-gradient(-45deg, #ffc400 0 14px, #1d1808 14px 28px); background-size: 39.6px 100%; }
+.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; height: 70px; padding: 0 24px 6px; background: #232023; color: #f6f2f4; }
+.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: repeating-linear-gradient(90deg, #f8da78 0 28px, #39343a 28px 56px); background-size: 56px 100%; }
 body.testing .top::after { animation: stripes .7s linear infinite; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; font-weight: 800; font-size: 18px; white-space: nowrap; }
 .brand svg { width: 30px; height: 30px; }
-.status { display: flex; align-items: center; gap: 18px; min-width: 0; overflow: hidden; margin-left: auto; font-size: 14px; color: #d6caa6; white-space: nowrap; }
+.status { display: flex; align-items: center; gap: 18px; min-width: 0; overflow: hidden; margin-left: auto; font-size: 14px; color: #bdb4bf; white-space: nowrap; }
 .status b { color: #fff; font-weight: 600; margin-left: 5px; }
 .status .low b { color: #ff9b8f; }
-.pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 99px; background: #39301a; color: #fff; font-size: 14px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 99px; background: #39343a; color: #fff; font-size: 14px; }
 .pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #45c95f; }
 .pill.off::before { background: #ff6a61; }
-.pill.busy::before { background: #ffc400; animation: pulse .6s infinite alternate; }
+.pill.busy::before { background: #f8da78; animation: pulse .6s infinite alternate; }
 /* 模擬練習、真的機器：兩格的切換，亮的那一格是現在用的 */
-.modes { display: flex; flex: none; margin-left: auto; padding: 3px; border-radius: 99px; background: #39301a; }
+.modes { display: flex; flex: none; margin-left: auto; padding: 3px; border-radius: 99px; background: #39343a; }
 .modes:not([hidden]) ~ .status { margin-left: 0; }
-.modes button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 99px; background: none; color: #d6caa6; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.modes button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 99px; background: none; color: #bdb4bf; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .modes button:hover { color: #fff; }
-.modes button[aria-pressed="true"] { background: #ffc400; color: #1d1808; }
-.top .ghost { border-color: rgba(255, 240, 190, .4); }
-.top .ghost:not(:disabled):hover { background: #39301a; }
-.top :focus-visible { outline-color: #ffc400; }
+.modes button[aria-pressed="true"] { background: #f8da78; color: #232023; }
+.top .ghost { border-color: rgba(246, 242, 244, .4); }
+.top .ghost:not(:disabled):hover { background: #39343a; }
+.top :focus-visible { outline-color: #f8da78; }
 .icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; }
-.icon:hover { background: #39301a; }
-.restart { display: flex; align-items: center; gap: 8px; flex: none; height: 44px; padding: 0 16px 0 12px; border: 2px solid rgba(255, 240, 190, .4); border-radius: 99px; background: none; color: #fbf5e3; font-weight: 700; text-decoration: none; white-space: nowrap; }
-.restart:hover { background: #39301a; }
-.icon svg, .restart svg { width: 23px; height: 23px; fill: none; stroke: #fbf5e3; stroke-width: 2.2; stroke-linecap: round; }
+.icon:hover { background: #39343a; }
+.restart { display: flex; align-items: center; gap: 8px; flex: none; height: 44px; padding: 0 16px 0 12px; border: 2px solid rgba(246, 242, 244, .4); border-radius: 99px; background: none; color: #f6f2f4; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.restart:hover { background: #39343a; }
+.icon svg, .restart svg { width: 23px; height: 23px; fill: none; stroke: #f6f2f4; stroke-width: 2.2; stroke-linecap: round; }
 .stop { display: flex; flex: none; align-items: center; gap: 10px; height: 44px; padding: 0 18px; border: 0; border-radius: 99px; background: #c92c2d; color: #fff; font-weight: 800; }
 .stop:hover { background: #b22425; }
 .stop:active { transform: scale(.96); }
 kbd { font: 500 12px var(--font); padding: 1px 7px; border-radius: 6px; background: rgba(255, 255, 255, .2); }
-.menu { display: grid; gap: 4px; place-content: center; flex: none; width: 44px; height: 44px; padding: 0; border: 1.5px solid rgba(255, 240, 190, .4); border-radius: 12px; background: none; }
-.menu:hover, .menu[aria-expanded="true"] { background: #39301a; }
+.menu { display: grid; gap: 4px; place-content: center; flex: none; width: 44px; height: 44px; padding: 0; border: 1.5px solid rgba(246, 242, 244, .4); border-radius: 12px; background: none; }
+.menu:hover, .menu[aria-expanded="true"] { background: #39343a; }
 .menu i { display: block; width: 18px; height: 2px; border-radius: 2px; background: #fff; }
 
 /* ===== 5. 步驟清單（一章一個收合） ===== */
 .overall { margin: 10px 0 14px; font-size: 14px; color: var(--ink-2); }
 .bar-of { opacity: .6; } .bar-of.now { opacity: 1; } .bar-of + .bar-of { margin-top: 10px; }
 .track { height: 10px; margin-top: 8px; border-radius: 10px; background: var(--raised); overflow: hidden; }
-.track i { display: block; height: 100%; border-radius: 10px; background: repeating-linear-gradient(90deg, var(--accent) 0 16px, #ffdf6b 16px 24px); transition: width .6s cubic-bezier(.2, .8, .2, 1); }
-.overall .next { width: 100%; margin-top: 12px; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--accent); color: #1d1808; font-size: 14px; font-weight: 700; text-align: left; }
+.track i { display: block; height: 100%; border-radius: 10px; background: repeating-linear-gradient(90deg, var(--accent) 0 16px, #f8da78 16px 24px); transition: width .6s cubic-bezier(.2, .8, .2, 1); }
+.overall .next { width: 100%; margin-top: 12px; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--accent); color: #232023; font-size: 14px; font-weight: 700; text-align: left; }
 .chapter { border-top: 1px solid var(--line); }
 .chapter > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 4px; font-size: 15px; font-weight: 700; color: var(--ink); list-style: none; }
 .chapter > summary small { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--ink-3); }
 .chapter > div { padding-bottom: 8px; }
 .tool-step { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 6px 4px; border: 0; background: none; color: var(--ink); font-size: 15px; font-weight: 700; text-align: left; }
 .tool-step svg { width: 20px; height: 20px; margin-left: auto; fill: none; stroke: var(--accent-ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.tool-step[aria-current] { margin: 4px 0; padding: 6px 10px; border-radius: 11px; background: var(--accent); color: #1d1808; } .tool-step[aria-current] svg { stroke: #1d1808; }
+.tool-step[aria-current] { margin: 4px 0; padding: 6px 10px; border-radius: 11px; background: var(--accent); color: #232023; } .tool-step[aria-current] svg { stroke: #232023; }
 .chapter.skipped > summary b, .chapter.skipped .rail-step { opacity: .5; }
 .skip { margin: 2px 8px 0; padding: 6px 0; border: 0; background: none; font-size: 13px; color: var(--ink-3); text-decoration: underline; text-underline-offset: 3px; }
 .rail-step { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 8px; border: 0; border-radius: 11px; background: none; text-align: left; font-size: 15px; color: var(--ink-2); transition: background .15s, transform .15s; }
 .rail-step:hover { background: var(--raised); transform: translateX(2px); }
-.rail-step[aria-current] { background: var(--accent); color: #1d1808; font-weight: 700; }
-.rail-step[aria-current] .mark:not(.good):not(.ok):not(.bad) { border-color: #1d1808; color: #1d1808; }
+.rail-step[aria-current] { background: var(--accent); color: #232023; font-weight: 700; }
+.rail-step[aria-current] .mark:not(.good):not(.ok):not(.bad) { border-color: #232023; color: #232023; }
 .rail-box > .small { width: 100%; margin-top: 12px; }
 .mark { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--strong-line); font: 700 12px/1 var(--font); }
 .mark.good { background: var(--good); border-color: var(--good); color: #fff; }
-.mark.ok { background: var(--ok); border-color: var(--ok); color: #1d1808; }
+.mark.ok { background: var(--ok); border-color: var(--ok); color: #232023; }
 .mark.bad { background: var(--bad); border-color: var(--bad); color: #fff; }
-:root[data-theme="dark"] :is(.mark.good, .mark.bad, .road .done .sign) { color: #1d1808; }
+:root[data-theme="dark"] :is(.mark.good, .mark.bad, .road .done .sign) { color: #232023; }
 .mark.pending { border: 1.5px dashed var(--ink-3); color: var(--ink-2); }
 
 /* ===== 6. 首頁 ===== */
@@ -184,12 +184,12 @@ kbd { font: 500 12px var(--font); padding: 1px 7px; border-radius: 6px; backgrou
 .section .answer { background: var(--panel); }
 /* 6-1 路線圖：一條路、一章一個路牌，小車停在目前這一章 */
 .road { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); margin-top: 18px; padding: 66px 12px 20px; border: 1px solid var(--line); border-radius: 26px; background: var(--panel); box-shadow: var(--shadow); }
-.road::before { content: ""; position: absolute; left: 0; right: 0; top: 76px; height: 34px; background: repeating-linear-gradient(90deg, #ffc400 0 22px, transparent 22px 44px) 0 50% / 44px 4px repeat-x, #3a3322; }
+.road::before { content: ""; position: absolute; left: 0; right: 0; top: 76px; height: 34px; background: repeating-linear-gradient(90deg, #f8da78 0 22px, transparent 22px 44px) 0 50% / 44px 4px repeat-x, #39343a; }
 .road button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 6px 10px; border: 0; border-radius: 16px; background: none; text-align: center; }
-.road .sign { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 12px; border: 4px solid #1d1808; border-radius: 50%; background: #fff; color: #1d1808; font-weight: 800; font-size: 18px; transition: transform .2s cubic-bezier(.3, 1.8, .5, 1); }
+.road .sign { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 12px; border: 4px solid #232023; border-radius: 50%; background: #fff; color: #232023; font-weight: 800; font-size: 18px; transition: transform .2s cubic-bezier(.3, 1.8, .5, 1); }
 .road button:hover .sign { transform: scale(1.14); }
 .road .done .sign { background: var(--good); color: #fff; }
-.road .here .sign { background: #ffc400; }
+.road .here .sign { background: #f8da78; }
 .road .token { position: absolute; top: -56px; width: 58px; animation: bounce 1.5s ease-in-out infinite; }
 .road b { font-size: 16px; line-height: 1.35; }
 .road span.what { font-size: 14px; line-height: 1.5; color: var(--ink-2); }
@@ -227,7 +227,7 @@ details.clicked[open] > .fold-body, .chapter.clicked[open] > div { animation: un
 .inner li { margin-top: 8px; }
 .inner ul { padding-left: 20px; }
 code { font: .92em/1.5 var(--mono); padding: 1px 6px; border-radius: 6px; background: var(--raised); overflow-wrap: anywhere; }
-pre { margin: 0; padding: 16px 18px; border-radius: 14px; background: #1d1808; color: #fbf0cf; overflow-x: auto; font: 13.5px/1.65 var(--mono); }
+pre { margin: 0; padding: 16px 18px; border-radius: 14px; background: #232023; color: #f6f2f4; overflow-x: auto; font: 13.5px/1.65 var(--mono); }
 pre code { padding: 0; background: none; font: inherit; overflow-wrap: normal; }
 .step kbd { background: var(--raised); color: var(--ink); border: 1px solid var(--strong-line); border-bottom-width: 3px; font-size: 13px; padding: 1px 8px; white-space: nowrap; }
 .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
@@ -250,7 +250,7 @@ pre code { padding: 0; background: none; font: inherit; overflow-wrap: normal; }
 .do-now { margin: 16px 0; padding: 16px 20px; border-radius: 20px; background: var(--accent-soft); }
 .do-now small { font-weight: 700; } .do-now h2 { margin: 2px 0 4px; font-size: 22px; } .do-now p { margin: 0; }
 .hold { touch-action: none; user-select: none; -webkit-user-select: none; }
-.small.hold { border-color: var(--accent); background: var(--raised); } .hold:not(:disabled):active { background: var(--accent); color: #1d1808; }   /* 按住才會動的，一眼就要分得出來 */
+.small.hold { border-color: var(--accent); background: var(--raised); } .hold:not(:disabled):active { background: var(--accent); color: #232023; }   /* 按住才會動的，一眼就要分得出來 */
 .shoot .big-number { margin: 0; }
 /* 7-1 試開：地墊、搖桿 */
 .play { padding: 16px; border: 1px solid var(--line); border-radius: 28px; background: var(--panel); box-shadow: var(--shadow); }
@@ -262,7 +262,7 @@ pre code { padding: 0; background: none; font: inherit; overflow-wrap: normal; }
 .stick.flat { height: 50px; }
 .stick:active { cursor: grabbing; }
 .stick .pad { fill: var(--raised); stroke: var(--strong-line); stroke-width: 2; }
-.stick .knob { fill: var(--accent); stroke: #1d1808; stroke-width: 3; }
+.stick .knob { fill: var(--accent); stroke: #232023; stroke-width: 3; }
 .real { padding: 7px 18px; border: 0; border-radius: 99px; background: var(--button); color: var(--button-ink); font-weight: 700; }
 .real-row { margin-top: 10px; }
 .play.is-real { border: 3px solid var(--bad); }
@@ -285,13 +285,13 @@ h1 { font-size: clamp(29px, 3.4vw, 40px); line-height: 1.22; font-weight: 800; m
 .card { margin-top: 20px; padding: 24px; border: 1px solid var(--line); border-radius: 24px; background: var(--panel); box-shadow: var(--shadow); }
 .card > h2 { font-size: 18px; margin-bottom: 12px; }
 .card > .where + .row { margin-top: 12px; }
-.prepare { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: center; }
+.prepare { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 28px; align-items: center; }
 .prepare.plain { grid-template-columns: 1fr; }
 .prepare.tight .how { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 28px; }   /* 即時面板才是主角，說明不要佔太高 */
 .row + .where, .look + .primary.short { margin-top: 14px; }
 .how { list-style: none; counter-reset: how; display: grid; gap: 10px; margin: 0; padding: 0; }
 .how li { counter-increment: how; display: flex; gap: 12px; }
-.how li::before { content: counter(how); flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-top: 1px; border-radius: 50%; background: var(--accent); color: #1d1808; font: 800 14px/1 var(--font); }
+.how li::before { content: counter(how); flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-top: 1px; border-radius: 50%; background: var(--accent); color: #232023; font: 800 14px/1 var(--font); }
 .how + .params { margin-top: 18px; }
 .looks { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 16px; }
 .looks > div { display: grid; gap: 2px; align-content: start; font-size: 14px; line-height: 1.5; }
@@ -330,11 +330,10 @@ h1 { font-size: clamp(29px, 3.4vw, 40px); line-height: 1.22; font-weight: 800; m
 .param b { margin-left: 6px; color: var(--ink); font-weight: 700; }
 .space { width: 100%; height: auto; display: block; }
 .space .area { fill: var(--raised); stroke: var(--strong-line); stroke-dasharray: 4 4; }
-.space .start { fill: none; stroke: var(--strong-line); stroke-dasharray: 3 3; }
-.space .robot { fill: var(--accent); stroke: #1d1808; stroke-width: 2; }
-.space .nose { fill: #1d1808; }
-.space .mover { transform-box: fill-box; transform-origin: center; animation: 6s ease-in-out infinite; }
-.space text { font: 600 13px var(--font); fill: var(--ink-2); }
+.space :is(.ghost, .mover) rect { fill: var(--panel); stroke: var(--strong-line); stroke-width: 1.5; } .space .ghost path { fill: var(--strong-line); } .space .ghost { opacity: .75; }
+.space .mover rect { fill: var(--accent); stroke: #232023; stroke-width: 2; } .space .mover path { fill: #232023; } .space .mover { opacity: .8; }
+.space .grid { stroke: var(--line); fill: none; } .space .way { fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; } .space .way.c-ref { stroke-width: 2; stroke-dasharray: 5 5; } .space .head { fill: var(--c); stroke: var(--panel); stroke-width: 1; }
+.way-box ul { display: grid; gap: 4px; margin-top: 10px; list-style: none; font-size: 14px; line-height: 1.4; } .way-box li { display: flex; gap: 8px; align-items: baseline; } .way-box i { flex: none; width: 14px; height: 4px; border-radius: 2px; background: var(--c); transform: translateY(-4px); }
 .go, .primary { width: 100%; min-height: 60px; padding: 12px 24px; border: 0; border-radius: 99px; background: var(--button); color: var(--button-ink); font-size: 19px; font-weight: 800; transition: transform .15s cubic-bezier(.3, 1.6, .5, 1), box-shadow .2s; }
 .go { margin-top: 22px; }
 .go:not(:disabled):hover, .primary:not(:disabled):hover { transform: translateY(-2px); box-shadow: 0 14px 30px -10px var(--glow); }
@@ -403,11 +402,11 @@ th { font-weight: 600; color: var(--ink-3); }
 .code-line { padding: 12px 14px; border-radius: 14px; background: var(--raised); margin-top: 8px; }
 .code-line .name { font-size: 13px; color: var(--ink-2); }
 .code-line code { display: block; padding: 0; background: none; font: 14px/1.6 var(--mono); }
-.toast { position: fixed; left: 50%; bottom: 28px; z-index: 40; max-width: min(560px, 92vw); padding: 12px 22px; border: 2px solid #ffc400; border-radius: 18px; background: #1d1808; color: #fff; transform: translate(-50%, 120px); opacity: 0; transition: .35s cubic-bezier(.3, 1.5, .5, 1); visibility: hidden; display: flex; align-items: center; gap: 14px; width: max-content; }
+.toast { position: fixed; left: 50%; bottom: 28px; z-index: 40; max-width: min(560px, 92vw); padding: 12px 22px; border: 2px solid #f8da78; border-radius: 18px; background: #232023; color: #fff; transform: translate(-50%, 120px); opacity: 0; transition: .35s cubic-bezier(.3, 1.5, .5, 1); visibility: hidden; display: flex; align-items: center; gap: 14px; width: max-content; }
 .toast.on { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
 .toast.bad { border-color: #fff; background: #b3201f; font-weight: 700; }
-.toast .ghost { border-color: #ffc400; color: #ffdb57; }
-.toast .ghost:not(:disabled):hover { background: #39301a; }
+.toast .ghost { border-color: #f8da78; color: #f8da78; }
+.toast .ghost:not(:disabled):hover { background: #39343a; }
 .toast.bad .ghost { border-color: #fff; color: #fff; }
 .toast.bad .ghost:not(:disabled):hover { background: #7d1414; }
 .party { position: fixed; inset: 0; z-index: 35; overflow: hidden; pointer-events: none; }
@@ -422,7 +421,7 @@ td .small { min-height: 32px; padding: 2px 12px; }
 /* 9-1 這台車能多快 */
 .split { display: flex; gap: 4px; margin: 14px 0; }
 .split div { flex: 1 1 0; min-width: 62px; display: grid; padding: 8px 10px; border-radius: 10px; background: var(--raised); font-size: 13px; line-height: 1.4; }
-.split .steady { background: var(--accent); color: #1d1808; }
+.split .steady { background: var(--accent); color: #232023; }
 .gain-bars { display: grid; gap: 8px; margin: 10px 0 14px; }
 .gain-bars div { display: grid; grid-template-columns: 64px minmax(0, 1fr) 92px; gap: 12px; align-items: center; font-size: 15px; }
 .gain-bars i { height: 12px; min-width: 3px; border-radius: 6px; background: var(--accent); }
@@ -446,10 +445,10 @@ td .small { min-height: 32px; padding: 2px 12px; }
 .param-row input { width: 100%; min-height: 38px; padding: 4px 8px; border: 1.5px solid var(--strong-line); border-radius: 10px; background: var(--raised); color: inherit; font: 700 16px var(--font); text-align: right; font-variant-numeric: tabular-nums; }
 .param-row.wheel input { padding: 4px; font-size: 14px; }   /* D 有四位小數，四欄才放得下 */
 .param-row input.waiting { border-style: dashed; border-color: var(--accent); }
-.restart[aria-expanded="true"] { background: #ffc400; border-color: #ffc400; color: #1d1808; } .restart[aria-expanded="true"] svg { stroke: #1d1808; }
+.restart[aria-expanded="true"] { background: #f8da78; border-color: #f8da78; color: #232023; } .restart[aria-expanded="true"] svg { stroke: #232023; }
 
 /* ===== 9-2 搜尋、設定、帶我看一圈 ===== */
-.popup { position: fixed; inset: 70px 0 0; z-index: 30; padding: 5vh 16px 16px; overflow-y: auto; background: rgba(20, 15, 2, .5); }
+.popup { position: fixed; inset: 70px 0 0; z-index: 30; padding: 5vh 16px 16px; overflow-y: auto; background: rgba(15, 13, 16, .5); }
 .popup-box { width: min(620px, 100%); margin: 0 auto; padding: 18px; border: 1px solid var(--line); border-radius: 24px; background: var(--panel); box-shadow: 0 30px 70px -20px #000; animation: rise .22s cubic-bezier(.2, .8, .2, 1); }
 .popup-box:focus { outline: none; }
 .popup-box h3 { margin-top: 22px; font-size: 16px; }
@@ -458,7 +457,7 @@ td .small { min-height: 32px; padding: 2px 12px; }
 .search-line input { flex: 1; min-width: 0; min-height: 48px; padding: 8px 18px; border: 2px solid var(--accent); border-radius: 99px; background: var(--raised); color: inherit; font: inherit; }
 .found { list-style: none; max-height: min(56vh, 480px); margin-top: 12px; overflow-y: auto; }
 .found li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 0 12px; align-items: baseline; padding: 9px 12px; border-radius: 12px; cursor: pointer; }
-.found li[aria-selected="true"] { background: var(--accent); color: #1d1808; }
+.found li[aria-selected="true"] { background: var(--accent); color: #232023; }
 .found .group { font-size: 13px; color: var(--ink-3); }
 .found .hint { grid-column: 2; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
 .found [aria-selected="true"] :is(.group, .hint) { color: #3c3000; }
@@ -470,12 +469,12 @@ td .small { min-height: 32px; padding: 2px 12px; }
 .switch::after { content: ""; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); transition: transform .2s cubic-bezier(.3, 1.6, .5, 1); }
 .switch[aria-checked="true"] { background: var(--accent); }
 .switch[aria-checked="true"]::after { transform: translateX(26px); }
-:root[data-theme="dark"] .switch[aria-checked="true"]::after { background: #1d1808; }
+:root[data-theme="dark"] .switch[aria-checked="true"]::after { background: #232023; }
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 10px 0 14px; font-size: 15px; }
 .keys dd { margin: 0; }
 .tour { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
-.tour-ring { position: absolute; border: 4px solid #ffc400; border-radius: 24px; box-shadow: 0 0 0 200vmax rgba(20, 15, 2, .55); }
-.tour-card { position: absolute; width: min(340px, calc(100vw - 24px)); padding: 18px; border: 2px solid #ffc400; border-radius: 20px; background: var(--panel); pointer-events: auto; }
+.tour-ring { position: absolute; border: 4px solid #f8da78; border-radius: 24px; box-shadow: 0 0 0 200vmax rgba(15, 13, 16, .55); }
+.tour-card { position: absolute; width: min(340px, calc(100vw - 24px)); padding: 18px; border: 2px solid #f8da78; border-radius: 20px; background: var(--panel); pointer-events: auto; }
 .tour-card b { font-size: 18px; }
 .tour-card .between { margin-top: 14px; }
 
@@ -490,7 +489,7 @@ td .small { min-height: 32px; padding: 2px 12px; }
 .knob-name { font-weight: 700; }
 .knob-why { min-height: 1.5em; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
 .tuning + .charts { margin-top: 12px; }
-.ask-open { position: fixed; right: 24px; bottom: 24px; z-index: 30; min-height: 52px; padding: 0 24px; border: 3px solid #ffc400; border-radius: 99px; background: #1d1808; color: #ffdb57; font-weight: 800; box-shadow: 0 10px 26px -8px var(--glow); }
+.ask-open { position: fixed; right: 24px; bottom: 24px; z-index: 30; min-height: 52px; padding: 0 24px; border: 3px solid #f8da78; border-radius: 99px; background: #232023; color: #f8da78; font-weight: 800; box-shadow: 0 10px 26px -8px var(--glow); }
 .ask { position: fixed; right: 24px; bottom: 24px; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: min(390px, calc(100vw - 24px)); max-height: min(620px, calc(100vh - 110px)); padding: 16px; border: 2px solid var(--accent); border-radius: 22px; background: var(--panel); box-shadow: 0 20px 50px -12px var(--glow); }
 .ask-head { display: flex; align-items: center; gap: 8px; } .ask-head .row { flex: 1; margin: 0; flex-wrap: nowrap; gap: 6px; }
 .ask-log { flex: 1; min-height: 60px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; font-size: 15px; }
@@ -560,11 +559,11 @@ button.legend-item[aria-pressed="false"] { opacity: .4; text-decoration: line-th
 .car .trail { fill: none; stroke: var(--accent); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
 .car .plate { fill: var(--panel); stroke: var(--ink); stroke-width: 3; }
 .car .beam { stroke: var(--strong-line); stroke-width: 5; }
-.car .hub { fill: #2b2412; } .car .led { fill: #ffc400; }
-.car .front { fill: var(--accent); stroke: #1d1808; stroke-width: 2; }
-.car .tyre { fill: var(--c); stroke: #1d1808; stroke-width: 2; }
+.car .hub { fill: #2f2b30; } .car .led { fill: #f8da78; }
+.car .front { fill: var(--accent); stroke: #232023; stroke-width: 2; }
+.car .tyre { fill: var(--c); stroke: #232023; stroke-width: 2; }
 .car .tread { stroke: rgba(0, 0, 0, .38); stroke-width: 2.5; }
-.car .tip-dot { fill: #fff; stroke: #1d1808; stroke-width: 1.5; }
+.car .tip-dot { fill: #fff; stroke: #232023; stroke-width: 1.5; }
 .car .arrow { fill: none; stroke: var(--c); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
 .car .arrow-edge { fill: none; stroke: var(--panel); stroke-width: 12; stroke-linecap: round; stroke-linejoin: round; }
 .car .ghost-roll .arrow { opacity: .5; }
@@ -573,18 +572,18 @@ button.legend-item[aria-pressed="false"] { opacity: .4; text-decoration: line-th
 .mech .dial, .mech .fill, .mech .zone { fill: none; stroke: var(--line); stroke-width: 11; stroke-linecap: round; }
 .mech .fill { stroke: var(--accent); } .mech .fill.ready { stroke: var(--good); }
 .mech .zone { stroke: var(--good); stroke-width: 19; stroke-linecap: butt; opacity: .45; }
-.mech .rim { fill: #2b2412; stroke: var(--ink); stroke-width: 3; } .mech .web { fill: var(--FR); }
-.mech .spoke { stroke: #2b2412; stroke-width: 9; } .mech .spoke.first { stroke: #fff3c0; }
-.mech .blur { fill: none; stroke: #ffe9a6; stroke-width: 9; stroke-dasharray: 60 18; }
+.mech .rim { fill: #2f2b30; stroke: var(--ink); stroke-width: 3; } .mech .web { fill: var(--FR); }
+.mech .spoke { stroke: #2f2b30; stroke-width: 9; } .mech .spoke.first { stroke: #fdf3d0; }
+.mech .blur { fill: none; stroke: #fdf0bd; stroke-width: 9; stroke-dasharray: 60 18; }
 .mech .wind, .mech .swoosh { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
 .mech .swoosh { stroke-width: 15; opacity: .45; }
-.mech .hub-face, .mech .muzzle { fill: #ffc400; stroke: #1d1808; stroke-width: 3; }
-.mech .barrel { fill: var(--FR); stroke: #1d1808; stroke-width: 2.5; }
-.mech .dark { fill: #2b2412; stroke: var(--ink-3); stroke-width: 1.5; }
+.mech .hub-face, .mech .muzzle { fill: #f8da78; stroke: #232023; stroke-width: 3; }
+.mech .barrel { fill: var(--FR); stroke: #232023; stroke-width: 2.5; }
+.mech .dark { fill: #2f2b30; stroke: var(--ink-3); stroke-width: 1.5; }
 .mech .white { fill: #fff; }
-.mech .line { fill: none; stroke: #1d1808; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-.mech .ball circle { fill: #ffdb57; stroke: #1d1808; stroke-width: 2.5; }
-.mech .stars { fill: #ffc400; stroke: #1d1808; stroke-width: 1; pointer-events: none; }
+.mech .line { fill: none; stroke: #232023; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.mech .ball circle { fill: #f8da78; stroke: #232023; stroke-width: 2.5; }
+.mech .stars { fill: #f8da78; stroke: #232023; stroke-width: 1; pointer-events: none; }
 .mech .dial-line { fill: none; stroke: var(--strong-line); stroke-width: 2; }
 .mech .aim { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 5 6; opacity: .7; }
 .mech .range { fill: var(--good); opacity: .2; }
@@ -632,7 +631,7 @@ button.legend-item[aria-pressed="false"] { opacity: .4; text-decoration: line-th
   .prepare, .prepare.tight .how { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .pods, .pod-form { grid-template-columns: minmax(0, 1fr); }
   .pod-form .pod-map { max-width: 200px; margin: 0 auto; }
-  .space, .prepare .car { max-width: 230px; margin: 0 auto; }
+  .way-box, .prepare .car { max-width: 290px; margin: 0 auto; }
   .metrics { --cols: 2 !important; }
   .chart { padding: 14px 10px 8px; }
   .three { grid-template-columns: minmax(0, 1fr); }
@@ -641,7 +640,7 @@ button.legend-item[aria-pressed="false"] { opacity: .4; text-decoration: line-th
   .fold-body { padding: 4px 16px 18px; }
   /* 路線圖改成直的 */
   .road { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 16px 14px; }
-  .road::before { left: 24px; right: auto; top: 0; bottom: 0; width: 34px; height: auto; background: repeating-linear-gradient(#ffc400 0 22px, transparent 22px 44px) 50% 0 / 4px 44px repeat-y, #3a3322; }
+  .road::before { left: 24px; right: auto; top: 0; bottom: 0; width: 34px; height: auto; background: repeating-linear-gradient(#f8da78 0 22px, transparent 22px 44px) 50% 0 / 4px 44px repeat-y, #39343a; }
   .road::before { border-radius: 0; } .road { overflow: hidden; }
   .road button { display: grid; grid-template-columns: 54px minmax(0, 1fr); justify-items: start; gap: 0 14px; padding: 8px 0; text-align: left; }
   .road .sign { grid-row: 1 / 4; align-self: center; margin: 0 0 0 4px; }
@@ -691,19 +690,12 @@ button.legend-item[aria-pressed="false"] { opacity: .4; text-decoration: line-th
 @keyframes rise { from { transform: translateY(10px); opacity: 0; } }
 @keyframes unfold { from { transform: translateY(-8px); opacity: 0; } }
 @keyframes bounce { 50% { transform: translateY(-6px); } }
-@keyframes stripes { to { background-position: 39.6px 0; } }
+@keyframes stripes { to { background-position: 56px 0; } }
 @keyframes fly { 20% { opacity: 1; } to { transform: translate(var(--x), var(--y)) rotate(var(--r)); opacity: 0; } }
-/* 13-1 空地圖裡的小車：--f 往前多遠、--l 往左多遠（單位 px） */
-@keyframes dash { 0%, 8% { transform: none; } 40%, 55% { transform: translateY(calc(-1 * var(--f))); } 92%, 100% { transform: none; } }
-@keyframes spin { 0%, 8% { transform: none; } 44%, 56% { transform: rotate(-360deg); } 92%, 100% { transform: none; } }
-@keyframes dashspin { 0%, 8% { transform: none; } 40%, 55% { transform: translateY(calc(-1 * var(--f))) rotate(-180deg); } 92%, 100% { transform: none; } }
-@keyframes square { 0%, 6% { transform: none; } 25%, 30% { transform: translate(0, calc(-1 * var(--f))); } 48%, 54% { transform: translate(calc(-1 * var(--l)), calc(-1 * var(--f))); } 72%, 78% { transform: translate(calc(-1 * var(--l)), 0); } 96%, 100% { transform: none; } }
-@keyframes curve { 0%, 8% { transform: none; } 22% { transform: translate(calc(-.18 * var(--l)), calc(-.5 * var(--f))); } 34% { transform: translate(calc(-.82 * var(--l)), calc(-.5 * var(--f))); } 46%, 56% { transform: translate(calc(-1 * var(--l)), calc(-1 * var(--f))); } 92%, 100% { transform: none; } }
-@keyframes push { 0%, 6% { transform: none; } 30%, 40% { transform: translateY(calc(-1 * var(--f))); } 50%, 56% { transform: none; } 80%, 90% { transform: translateX(calc(-1 * var(--l))); } 100% { transform: none; } }
 @keyframes turn { to { transform: rotate(360deg); } }
 @keyframes from-right { from { transform: translateX(36px); opacity: 0; } }
 @keyframes from-left { from { transform: translateX(-36px); opacity: 0; } }
-/* 13-2 設定裡的「大字」「背景動畫」 */
+/* 13-1 設定裡的「大字」「背景動畫」 */
 [data-big] :is(.step, .rail-box, .side-box, .popup-box, .banner) { zoom: 1.18; }
 [data-still] :is(.mat, .token, .top::after) { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
@@ -737,7 +729,7 @@ button.legend-item[aria-pressed="false"] { opacity: .4; text-decoration: line-th
 </div>
 <header class="top">
   <button id="menu" class="menu" aria-label="步驟清單" title="打開、收起步驟清單" aria-expanded="false" aria-controls="rail"><i></i><i></i><i></i></button>
-  <button id="home" class="brand" type="button" aria-label="Swerve 調參，回首頁"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#ffc400"/><path d="M8 13l4-5M24 13l-4-5M8 19l4 5M24 19l-4 5" stroke="#1d1808" stroke-width="5" stroke-linecap="round"/></svg><span>Swerve 調參</span></button>
+  <button id="home" class="brand" type="button" aria-label="Swerve 調參，回首頁"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#f8da78"/><path d="M8 13l4-5M24 13l-4-5M8 19l4 5M24 19l-4 5" stroke="#232023" stroke-width="5" stroke-linecap="round"/></svg><span>Swerve 調參</span></button>
   <div id="modes" class="modes" role="group" aria-label="切換模式" hidden><button type="button" data-mode="practice">模擬<span>練習</span></button><button type="button" data-mode="robot"><span>真的</span>機器</button></div>
   <a id="drive-sim" class="restart" target="_blank" aria-label="遙控模擬器，會開在新的分頁" title="遙控模擬器：開模擬的車、看四個輪子的圖表，會開在新的分頁" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 0 10c-2 0-2.6-2-5-2s-3 2-5 2A5 5 0 0 1 7 7zM8 10v4M6 12h4M16 12h.01"/></svg><span>遙控模擬器</span></a>
   <div class="status"><span id="link" class="pill off" aria-live="polite"></span><span id="numbers" class="numbers"></span></div>
@@ -2511,9 +2503,8 @@ const Steps = (() => {
   /** 示意圖：四顆輪子同一個角度（單位 deg） */
   const allWheels = deg => ({ deg: [deg, deg, deg, deg] });
 
-  const FULL_MPS = 2.1822;
   const METRIC = {
-    pedroMaxSpeedInPerSec: [2.54 / FULL_MPS, '%', 0],          // 100% = 全功率能跑多快
+    pedroMaxSpeedInPerSec: [.0254, 'm/s', 2],
     pedroNaturalDecelInPerSec2: [.0254, 'm/s²', 2],
     pedroBrakeDecelInPerSec2: [.0254, 'm/s²', 2],
     pedroTranslationToleranceIn: [2.54, 'cm', 1],
@@ -2691,9 +2682,36 @@ const Steps = (() => {
     },
   };
 
+  // 4-0 這一步車子會怎麼走（給步驟卡上的圖）：每一趟 = { name, points: [[往前 in, 往左 in, 車頭 deg], …] }
+  /** 依序走直線到每個點；邊走邊轉的話車頭跟著進度轉 */
+  function straight(name, ...stops) {
+    const points = [stops[0]];
+    stops.slice(1).forEach((to, i) => { const from = stops[i]; for (let k = 1; k <= 12; k++) points.push(from.map((v, n) => v + (to[n] - v) * k / 12)); });
+    return { name, points, stops };
+  }
+  /** 貝茲曲線：控制點都是 [往前 in, 往左 in] */
+  function bend(name, controls, fromDeg = 0, toDeg = fromDeg) {
+    const at = t => { let list = controls; while (list.length > 1) list = list.slice(1).map((b, i) => [list[i][0] + (b[0] - list[i][0]) * t, list[i][1] + (b[1] - list[i][1]) * t]); return list[0]; };
+    const points = Array.from({ length: 33 }, (_, i) => [...at(i / 32), fromDeg + (toDeg - fromDeg) * i / 32]);
+    return { name, points, stops: [points[0], points[32]] };
+  }
+  /** 自寫自動的路線：直接從要送出去的內容換算，圖跟車子走的一定一樣 */
+  function routeTrips(...keys) {
+    return keys.flatMap(key => {
+      let at = [0, 0, 0];
+      const { label, route } = ROUTES[key], pieces = route.map(piece => {
+        const to = [piece.xIn ?? at[0], piece.yIn ?? at[1], piece.headingDeg ?? at[2]], from = at;
+        at = to;
+        return piece.type === 'curve' ? bend(label, [from.slice(0, 2), ...piece.controlsIn, to.slice(0, 2)], from[2], to[2]) : straight(label, from, to);
+      });
+      const go = { name: label, points: pieces.flatMap(p => p.points), stops: [pieces[0].stops[0], ...pieces.map(p => p.stops[1])] };
+      return at.some(v => Math.abs(v) > .01) ? [go, { ...straight('開回起點', at, [0, 0, 0]), back: true }] : [go];
+    });
+  }
+
   const pinpoint = {
-    id: 'pinpoint', chapter: 'hardware', kind: 'pinpoint', motion: 'push', title: '里程計（Pinpoint）', goal: '方向、車頭、裝在哪裡，在這一頁一次填好。用手推、用手轉，不用先調任何參數。',
-    params: [], space: { front: 1.5, back: .5, left: 1.5, right: .5 }, tips: ['車子放在地上，按「開始」：馬達會放鬆，用手就推得動', '照 1、2、3 推，推完停一秒就自動記下來，不用回來按電腦', '只看方向，手不準不會算失敗。沒聽到嗶聲 = 太短了：至少推 40 公分、轉滿兩圈'],
+    id: 'pinpoint', chapter: 'hardware', kind: 'pinpoint', trips: () => [straight('1　往前推', [0, 0, 0], [40, 0, 0]), straight('2　往左推', [0, 0, 0], [0, 40, 0]), straight('3　原地往左轉兩圈', [0, 0, 0], [0, 0, 720])], title: '里程計（Pinpoint）', goal: '方向、車頭、裝在哪裡，在這一頁一次填好。用手推、用手轉，不用先調任何參數。',
+    params: [], space: { front: 1.5, back: .5, left: 1.5, right: .5 }, tips: ['車子放在地上，按「開始」：馬達會放鬆，用手就推得動', '照 1、2、3 推，推多遠、停多久都可以，推好自己按「結束」才會記下來', '只看方向，手不準不會算失敗。建議推 50 公分以上、轉滿兩圈'],
   };
 
   const test1 = {
@@ -2713,8 +2731,7 @@ const Steps = (() => {
     if (Math.hypot(cm, other) < 10) return { grade: 'bad', text: `幾乎沒有讀數：看 ${name} 里程輪有沒有壓到地、線有沒有插好，再按「重測」。` };
     if (Math.abs(other) > 2 * far) return { grade: 'bad', text: '動到的是另一個方向：兩顆里程輪的線插反了，對調之後按「重測」。' };
     if (Math.abs(other) > .7 * far) return { grade: 'bad', again: true, text: '推得太斜，看不出方向：再推一次。' };
-    const odd = far < 75 || far > 130;
-    return { grade: odd ? 'ok' : 'good', flip: cm < 0, text: odd ? '如果真的推了 1 公尺：檢查 kPinpointPodType 是不是選對的輪子。' : '' };
+    return { grade: far < 30 ? 'ok' : 'good', flip: cm < 0, text: far < 30 ? '推得有點短，方向可以用；想更確定就重測，推遠一點。' : '方向好了。地上量的距離跟這個差很多的話，檢查 kPinpointPodType 是不是選對的輪子。' };
   }
 
   /** 用手往左轉兩圈 */
@@ -2951,7 +2968,7 @@ const Steps = (() => {
   // =====================================================================
 
   const breakaway = {
-    id: 'breakaway', chapter: 'drive', kind: 'test', motion: 'dash', title: '量起動功率', goal: '功率慢慢加，看停著的車子要多少才推得動。只會動幾公分，也順便確認前後沒有反。',
+    id: 'breakaway', chapter: 'drive', kind: 'test', trips: () => [straight('往前推動一點點', [0, 0, 0], [2, 0, 0]), straight('往後推回來', [2, 0, 0], [0, 0, 0])], title: '量起動功率', goal: '功率慢慢加，看停著的車子要多少才推得動。只會動幾公分，也順便確認前後沒有反。',
     params: [], space: { front: .5, back: .5, left: .5, right: .5 }, tips: ['車子只會動幾公分', '放在比賽用的地墊上'],
     plan: () => [{ label: '前後各推兩次', path: '/api/breakaway', body: {} }],
     charts: ([{ result }]) => [{ title: '功率與移動距離', x: '功率', y: 'mm', yMin: 0, series: [['往前', 0, 'a'], ['往後', 1, 'b']].map(([name, odd, color]) => ({
@@ -2967,7 +2984,7 @@ const Steps = (() => {
   };
 
   const feedforward = {
-    id: 'feedforward', chapter: 'drive', kind: 'test', motion: 'dash', title: '量 kS、kV', goal: '用幾種功率直走，算出兩個數字：kS = 抵掉摩擦的功率，kV = 每快 1 m/s 要多給的功率。',
+    id: 'feedforward', chapter: 'drive', kind: 'test', trips: () => [straight('往前跑 1.3 秒再滑行', [0, 0, 0], [60, 0, 0]), straight('倒退回來', [60, 0, 0], [0, 0, 0])], title: '量 kS、kV', goal: '用幾種功率直走，算出兩個數字：kS = 抵掉摩擦的功率，kV = 每快 1 m/s 要多給的功率。',
     params: ['ksPower', 'kvPowerPerMps'], space: { front: 3, back: .5, left: .5, right: .5 }, tips: ['每次都會先往前、再退回來', '四周淨空，車速約 1.4 m/s'],
     looks: [['line', '點都排在一條線上', '可以相信'], ['scatter', '點散開', '程式會先丟掉最怪的那一次']],
     plan({ memo }) {
@@ -3011,7 +3028,7 @@ const Steps = (() => {
   };
 
   const heading = {
-    id: 'heading', chapter: 'drive', kind: 'test', motion: 'spin', title: '鎖車頭', goal: '手動開車時，放開旋轉搖桿後，車頭要很快停在該停的方向，不左右擺。',
+    id: 'heading', chapter: 'drive', kind: 'test', trips: () => [straight('左右各轉 5°、15°、45°、90°', ...[0, 5, 0, 15, 0, 45, 0, 90, 0].map(deg => [0, 0, deg])), straight('推旋轉搖桿再放開，左右各一次', ...[0, 60, 0].map(deg => [0, 0, deg]))], title: '鎖車頭', goal: '手動開車時，放開旋轉搖桿後，車頭要很快停在該停的方向，不左右擺。',
     params: ['headingKP'], space: { front: 1, back: 1, left: 1, right: 1 }, tips: ['車子會原地轉，人不要靠近'],
     looks: [['good', '很快轉到就停住', 'OK'], ['over', '轉過頭再回來', 'kP 太大'], ['slow', '慢慢才轉到', 'kP 太小'], ['stuck', '差一點就停了', 'kS 還沒量好']],
     practice: state => state.ksPower < .02 ? [] : [{ label: 'kP 太小', changes: { headingKP: 1 } }, { label: 'kP 太大', changes: { headingKP: 9 } }],
@@ -3083,11 +3100,11 @@ const Steps = (() => {
 
   /** 自寫自動 共用的外殼：只有路線、標準、建議不同 */
   const AUTO_TIPS = ['車子放在地墊上，照圖擺：三角形指的是車頭', '每一輪跑完會自己開回起點，不用搬車', '四周淨空，人站在圖上的框外面'];
-  const autoStep = more => ({ chapter: 'auto', kind: 'test', motion: 'dash', charts: routeCharts, tips: AUTO_TIPS, ...more });
+  const autoStep = more => ({ chapter: 'auto', kind: 'test', charts: routeCharts, tips: AUTO_TIPS, ...more });
   const STOP_LOOKS = [['good', '剛好停在終點', 'OK'], ['over', '衝過終點再退回來', '太急，要降低'], ['stuck', '差一點就停了', 'kS 還沒量好']];
 
   const translation = autoStep({
-    id: 'translation', title: '平移 kP', goal: '停下來時要剛好在終點，不衝過頭。', params: ['auto.kPTranslation'], space: { front: 1.4, back: .5, left: .5, right: .5 }, looks: STOP_LOOKS,
+    id: 'translation', trips: () => routeTrips('line24'), title: '平移 kP', goal: '停下來時要剛好在終點，不衝過頭。', params: ['auto.kPTranslation'], space: { front: 1.4, back: .5, left: .5, right: .5 }, looks: STOP_LOOKS,
     tune: tuneNumbers({ 'auto.kPTranslation': [3, 7] }, routeMs),
     plan: () => [routeRun('line24')],
     analyze(runs, ctx) {
@@ -3104,7 +3121,7 @@ const Steps = (() => {
   });
 
   const decel = autoStep({
-    id: 'decel', title: '加速度與減速度', goal: '起步越快、煞車越晚就越省時間，但輪子不能打滑，也不能衝過終點。同一趟一起調。', params: ['auto.maxAccelMps2', 'auto.maxDecelMps2'],
+    id: 'decel', trips: () => routeTrips('line60'), title: '加速度與減速度', goal: '起步越快、煞車越晚就越省時間，但輪子不能打滑，也不能衝過終點。同一趟一起調。', params: ['auto.maxAccelMps2', 'auto.maxDecelMps2'],
     space: { front: 2.5, back: .5, left: .5, right: .5 },
     looks: [['track', '實際車速貼著規劃', 'OK'], ['lag', '實際車速落後很多', '加速度太大，輪子打滑'], ['over', '衝過終點再退回來', '減速度太大，煞不住']],
     tune: tuneNumbers({ 'auto.maxAccelMps2': [1, 3.5], 'auto.maxDecelMps2': [1, 3] }, routeMs),
@@ -3124,7 +3141,7 @@ const Steps = (() => {
   });
 
   const theta = autoStep({
-    id: 'theta', motion: 'dashspin', title: '朝向 kP', goal: '跑自動時，車頭要跟得上，停下來要朝對方向。手動用的是「鎖車頭」，兩個數字不一樣。', params: ['auto.kPTheta'], space: { front: 1.4, back: .5, left: .5, right: .5 },
+    id: 'theta', trips: () => routeTrips('turn90', 'line24x180'), title: '朝向 kP', goal: '跑自動時，車頭要跟得上，停下來要朝對方向。手動用的是「鎖車頭」，兩個數字不一樣。', params: ['auto.kPTheta'], space: { front: 1.4, back: .5, left: .5, right: .5 },
     looks: [['good', '轉到就停住', 'OK'], ['over', '轉過頭再回來', 'kP 太大'], ['stuck', '停下來時車頭差一點', 'kP 太小，或 kS 還沒量好']],
     tune: tuneNumbers({ 'auto.kPTheta': [2, 8] }, routeMs),
     plan: () => [routeRun('turn90'), routeRun('line24x180')],
@@ -3143,7 +3160,7 @@ const Steps = (() => {
   });
 
   const lateral = autoStep({
-    id: 'lateral', motion: 'curve', title: '彎道速度', goal: '過彎時不要滑出路線。「彎道加速度」越大，過彎越快。', params: ['auto.maxLateralAccelMps2'], space: { front: 1.7, back: .5, left: 1.1, right: .5 },
+    id: 'lateral', trips: () => routeTrips('scurve', 'zigzag'), title: '彎道速度', goal: '過彎時不要滑出路線。「彎道加速度」越大，過彎越快。', params: ['auto.maxLateralAccelMps2'], space: { front: 1.7, back: .5, left: 1.1, right: .5 },
     tune: tuneNumbers({ 'auto.maxLateralAccelMps2': [1, 3] }, routeMs),
     plan: () => [routeRun('scurve'), routeRun('zigzag')],
     analyze(runs, ctx) {
@@ -3159,7 +3176,7 @@ const Steps = (() => {
   });
 
   const jumps = autoStep({
-    id: 'jumps', motion: 'square', title: '自寫自動 驗收', goal: '走兩次正方形，前後左右每個方向都要準，走完要回到原位。', params: [], space: { front: 1.1, back: .5, left: 1.1, right: .5 },
+    id: 'jumps', trips: () => routeTrips('jumps'), title: '自寫自動 驗收', goal: '走兩次正方形，前後左右每個方向都要準，走完要回到原位。', params: [], space: { front: 1.1, back: .5, left: 1.1, right: .5 },
     tips: ['在地上貼膠帶，記住車子的位置', ...AUTO_TIPS],
     plan: () => [routeRun('jumps', '第 1 次'), routeRun('jumps', '第 2 次')],
     analyze(runs) {
@@ -3200,7 +3217,7 @@ const Steps = (() => {
   }
 
   const pedroDash = {
-    id: 'pedroDash', chapter: 'pedro', kind: 'test', motion: 'dash', title: '量最高速與滑行', goal: '全速往前衝一次、再倒著衝回來，量最高速和放掉油門後多快慢下來。量到多少就用多少。',
+    id: 'pedroDash', chapter: 'pedro', kind: 'test', trips: () => [straight('全速往前 1.2 m 再滑行', [0, 0, 0], [66, 0, 0]), straight('全速倒退回來', [66, 0, 0], [0, 0, 0])], title: '量最高速與滑行', goal: '全速往前衝一次、再倒著衝回來，量最高速和放掉油門後多快慢下來。量到多少就用多少。',
     params: ['pedroMaxSpeedInPerSec', 'pedroNaturalDecelInPerSec2'], space: { front: 3, back: .8, left: .5, right: .5 },
     tips: ['車子會全速衝 1.2 m 再滑行，前面要空出 3 m', '跑完會自己回到起點附近，不用推'],
     plan(ctx) {
@@ -3212,12 +3229,12 @@ const Steps = (() => {
       const all = runs.map(r => r.result), speeds = all.map(r => r.maxSpeedInPerSec).filter(v => v > 10 && v < 150), decels = all.map(r => r.coastDecelInPerSec2).filter(v => v > 5 && v < 300);
       if (!speeds.length || !decels.length) return noData('沒有量到車速：檢查里程計');
       const { values, extra, note } = averaged(ctx, { pedroMaxSpeedInPerSec: mean(speeds), pedroNaturalDecelInPerSec2: mean(decels) });
-      return taken(ctx, `最高速 ${shownText('pedroMaxSpeedInPerSec', values.pedroMaxSpeedInPerSec)}`, [info('最高速', values.pedroMaxSpeedInPerSec * METRIC.pedroMaxSpeedInPerSec[0], '%'), info('滑行減速', values.pedroNaturalDecelInPerSec2 * .0254, 'm/s²', 2)], measured(ctx, values), { extra, notes: note });
+      return taken(ctx, `最高速 ${shownText('pedroMaxSpeedInPerSec', values.pedroMaxSpeedInPerSec)}`, [info('最高速', values.pedroMaxSpeedInPerSec * .0254, 'm/s', 2), info('滑行減速', values.pedroNaturalDecelInPerSec2 * .0254, 'm/s²', 2)], measured(ctx, values), { extra, notes: note });
     },
   };
 
   const pedroBrake = {
-    id: 'pedroBrake', chapter: 'pedro', kind: 'test', motion: 'dash', title: '量煞車距離', goal: '用幾種速度各煞一次，量「多快的時候要提早多遠煞車」。前進和旋轉各量 6 次。',
+    id: 'pedroBrake', chapter: 'pedro', kind: 'test', trips: () => [straight('往前 76 cm 後煞車，共 3 趟', [0, 0, 0], [36, 0, 0]), straight('倒退後煞車，共 3 趟', [36, 0, 0], [0, 0, 0]), straight('原地左右轉 6 次', ...[0, 150, 0].map(deg => [0, 0, deg]))], title: '量煞車距離', goal: '用幾種速度各煞一次，量「多快的時候要提早多遠煞車」。前進和旋轉各量 6 次。',
     params: ['pedroBrakeDelaySec', 'pedroBrakeDecelInPerSec2', 'pedroTurnBrakeDelaySec', 'pedroTurnBrakeDecelRadPerSec2'], space: { front: 1.8, back: .8, left: 1, right: 1 },
     tips: ['車子先前後來回 6 趟，再左右轉 6 次，約 25 秒', '跑完會自己回到起點附近，車頭也會轉回來'],
     looks: [['line', '點都貼著線', '可以相信'], ['scatter', '點散開', '地面或輪子在打滑']],
@@ -3240,7 +3257,7 @@ const Steps = (() => {
   const AT_LIMIT = '力道已經加到上限：換充飽的電池，再檢查有沒有輪子卡住。';
   const SLOWER = '到 Swerve_PedroAuto，在那一段路線最後加 .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.4))，那一段就會慢下來。';
   const pedroHold = {
-    id: 'pedroHold', chapter: 'pedro', kind: 'test', motion: 'dash', title: '跟到點、停穩', goal: '目標往前跳 15 公分再回來、往左轉 40° 再回來，看車子能不能很快跟到、停穩。',
+    id: 'pedroHold', chapter: 'pedro', kind: 'test', trips: () => [straight('往前跳 15 cm 再回來', [0, 0, 0], [6, 0, 0], [0, 0, 0]), straight('往左轉 40° 再回來', [0, 0, 0], [0, 0, 40], [0, 0, 0])], title: '跟到點、停穩', goal: '目標往前跳 15 公分再回來、往左轉 40° 再回來，看車子能不能很快跟到、停穩。',
     params: ['pedroTranslationP', 'pedroHeadingP'], space: { front: .8, back: .8, left: .8, right: .8 }, before: pedroBefore,
     looks: [['good', '很快跟到就停住', 'OK'], ['wobble', '到了還來回抖', '數字太大'], ['stuck', '差一點就停了', '數字太小，推不動']],
     tune: tuneNumbers(ctx => { const min = pedroMin(ctx); return { pedroTranslationP: [min.translation, Math.max(.3, min.translation + .05)], pedroHeadingP: [min.heading, 7] }; },
@@ -3276,7 +3293,7 @@ const Steps = (() => {
     [run.label, i + 1, leg.arrived ? '到點' : '沒到', leg.timeSec.toFixed(2), (leg.finalIn * 2.54).toFixed(1), (leg.maxLateralIn * 2.54).toFixed(1)])) });
 
   const pedroLine = {
-    id: 'pedroLine', chapter: 'pedro', kind: 'test', motion: 'dash', title: 'Pedro 直線', goal: '來回跑直線，每一趟都要到點，不要左右晃。',
+    id: 'pedroLine', chapter: 'pedro', kind: 'test', trips: () => [24, 48].flatMap(x => [straight(`${Math.round(x * 2.54)} cm 過去`, [0, 0, 0], [x, 0, 0]), { ...straight('倒退回來', [x, 0, 0], [0, 0, 0]), back: true }]), title: 'Pedro 直線', goal: '來回跑直線，每一趟都要到點，不要左右晃。',
     params: ['pedroTranslationP', 'pedroHeadingP', 'pedroBrakeDecelInPerSec2'], space: { front: 1.8, back: .5, left: .5, right: .5 }, before: pedroBefore, charts: pedroMapCharts,
     plan: () => [24, 48].map(distanceIn => ({ label: `${Math.round(distanceIn * 2.54)} cm 來回`, path: '/api/pedro/run', body: { shape: 'line', distanceIn, legs: 6 } })),
     analyze(runs, ctx) {
@@ -3318,7 +3335,7 @@ const Steps = (() => {
   }
 
   const pedroOptions = {
-    id: 'pedroOptions', chapter: 'pedro', kind: 'test', motion: 'dash', title: '路線選項', goal: '車子偏離路線時，Pedro 要怎麼修正？這一步讓車子自己跑大約 10 輪，幫你選出最快回到路線的設定。你只要按「開始」，跑完有更快的設定會列出來並自動記住，沒有就不用改。',
+    id: 'pedroOptions', chapter: 'pedro', kind: 'test', trips: () => [straight('故意偏 15 cm、歪 45° 走過去', [0, 0, 0], [8, 6, 45], [48, 6, 45]), straight('轉正，沿中間退回來', [48, 6, 45], [40, 0, 0], [0, 0, 0])], title: '路線選項', goal: '車子偏離路線時，Pedro 要怎麼修正？這一步讓車子自己跑大約 10 輪，幫你選出最快回到路線的設定。你只要按「開始」，跑完有更快的設定會列出來並自動記住，沒有就不用改。',
     params: Object.keys(PEDRO_OPTIONS), space: { front: 1.8, back: .5, left: .7, right: .5 }, charts: pedroMapCharts,
     tips: ['車子放在圖上的位置，車頭朝前',
       '每一輪跑 4 趟（去、回、去、回）：車子會故意偏 15 cm、歪 45° 再修回來，看起來歪是正常的',
@@ -3357,7 +3374,7 @@ const Steps = (() => {
   };
 
   const pedroCurve = {
-    id: 'pedroCurve', chapter: 'pedro', kind: 'test', motion: 'curve', title: 'Pedro 驗收', goal: '往前再往左彎，邊走邊轉 90°，來回跑。沒過會自動改數字再測；過了，做完最後一步「寫回 Constants」就可以上場。',
+    id: 'pedroCurve', chapter: 'pedro', kind: 'test', trips: () => [bend('往前再往左彎，邊走邊轉 90°', [[0, 0], [24, 0], [24, 24]], 0, 90), { ...bend('原路倒退回來', [[24, 24], [24, 0], [0, 0]], 90, 0), back: true }], title: 'Pedro 驗收', goal: '往前再往左彎，邊走邊轉 90°，來回跑。沒過會自動改數字再測；過了，做完最後一步「寫回 Constants」就可以上場。',
     params: ['pedroTranslationP', 'pedroHeadingP'], space: { front: 1.8, back: .5, left: 1.2, right: .5 }, before: pedroBefore, charts: pedroMapCharts,
     plan: ctx => [{ label: '曲線來回', path: '/api/pedro/run', body: { shape: 'curve', distanceIn: 24, legs: 6, ...optionsNow(ctx) } },
       ...ctx.memo.pedroRecoverLimitSec === undefined ? [] : [recoverRun('從偏掉的地方出發', optionsNow(ctx))]],
@@ -4751,7 +4768,7 @@ const Ask = (() => {
   /** 小小慶祝一下：彩帶噴一次 */
   function party() {
     if (calm.matches) return;
-    const colors = ['#ffc400', '#fff', '#257de0', '#f0622a', '#00a884', '#c03fb0'];
+    const colors = ['#f8da78', '#fff', '#8edce6', '#ef9e72', '#b1dc80', '#a99deb'];
     const box = h('div.party', { 'aria-hidden': 'true' }, Array.from({ length: 44 }, (_, i) => {
       const angle = Math.random() * 2 * Math.PI, far = 160 + Math.random() * 380;
       return h('i', { style: `--c:${colors[i % colors.length]};--x:${(Math.cos(angle) * far).toFixed(0)}px;--y:${(Math.sin(angle) * far * .7 + 160).toFixed(0)}px;--r:${(Math.random() * 900 - 450).toFixed(0)}deg` });
@@ -6374,7 +6391,7 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
   const orderedList = items => h('ol.how', items.filter(Boolean).map(t => h('li', h('span', t))));
   function howCard(step, last) {
     const list = orderedList([...step.tips ?? ['四周淨空，人站在圖上的框外面'], last]);
-    const picture = step.space ? spaceDrawing(step.space, step.motion) : step.demo ? Car.sketch({ demo: step.demo, title: '這個測試會這樣轉輪子' }) : null;
+    const picture = step.space ? spaceDrawing(step.space, step.trips()) : step.demo ? Car.sketch({ demo: step.demo, title: '這個測試會這樣轉輪子' }) : null;
     return h('div.card.prepare' + (picture ? '' : '.plain') + (step.pad ? '.tight' : ''), picture, h('div', list, state && !(step.kind === 'test' && stepKnobs(step).length) ? paramList(step) : null));
   }
   const looksGrid = step => h('div.looks', step.looks.map(([kind, see, means]) => h('div', Charts.shape(kind), h('b', see), h('span' + (means === 'OK' ? '.good' : ''), means))));
@@ -6626,20 +6643,65 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
       h('div.row', presets.map(p => h('button.ghost.small', { onclick: () => use(p), 'data-needs-robot': true }, p.label)))], { open: true });
   }
 
-  /** 俯視圖：車子四周要留多少公尺 */
-  function spaceDrawing({ front, back, left, right }, motion = 'dash') {
-    const size = ROBOT_M, scale = 150 / Math.max(front + back + size, left + right + size), pad = 34;
-    const w = (left + right + size) * scale, d = (front + back + size) * scale, s = size * scale;
-    const { svg } = Charts, root = svg('svg', { viewBox: `0 0 ${w + pad * 2} ${d + pad * 2}`, class: 'space', role: 'img',
-      'aria-label': `前方留 ${front} 公尺、後方 ${back}、左邊 ${left}、右邊 ${right}` });
-    const x = pad + left * scale, y = pad + front * scale;
-    const label = (lx, ly, text, anchor) => svg('text', { x: lx, y: ly, 'text-anchor': anchor }, text);
-    const travel = side => (Math.max(.1, side - .35) * scale).toFixed(1), mover = svg('g', { class: 'mover', style: `--f:${travel(front)}px;--l:${travel(left)}px;animation-name:${motion}` });
-    mover.append(svg('rect', { x, y, width: s, height: s, rx: s * .2, class: 'robot' }), svg('path', { d: `M${x + s / 2},${y + s * .2} l${s * .22},${s * .34} h${-s * .44} z`, class: 'nose' }));
-    root.append(svg('rect', { x: pad, y: pad, width: w, height: d, rx: 10, class: 'area' }), svg('rect', { x, y, width: s, height: s, rx: s * .2, class: 'start' }), mover,
-      label(pad + w / 2, pad - 12, `前 ${front} m`, 'middle'), label(pad + w / 2, pad + d + 22, `${back}`, 'middle'),
-      label(pad - 8, pad + d / 2, `${left}`, 'end'), label(pad + w + 8, pad + d / 2, `${right}`, 'start'));
-    return root;
+  /** 俯視圖：這一步車子會走的每一趟，加上四周要淨空多少公尺 */
+  function spaceDrawing({ front, back, left, right }, trips) {
+    // 0. 範圍剛好裝得下整條路線加車身，一格地墊 = 61 cm
+    const { svg } = Charts, all = trips.flatMap(t => t.points), half = ROBOT_M / .0254 * .95, pad = 6;
+    const [minX, maxX] = [0, 1].map(k => (k ? Math.max : Math.min)(...all.map(p => p[0])) + (k ? half : -half)), [minY, maxY] = [0, 1].map(k => (k ? Math.max : Math.min)(...all.map(p => p[1])) + (k ? half : -half));
+    const inch = Math.min(278 / (maxY - minY), 300 / (maxX - minX), 5), s = ROBOT_M / .0254 * inch, w = 278, d = (maxX - minX) * inch;
+    const x0 = pad + w / 2 + (maxY + minY) / 2 * inch, y0 = pad + maxX * inch;
+    const root = svg('svg', { viewBox: `0 0 ${w + pad * 2} ${(d + pad * 2).toFixed(0)}`, class: 'space', role: 'img', 'aria-label': `從上往下看，車子會走的路線：${trips.map(t => t.name).join('，')}` });
+    const at = ([x, y]) => [x0 - y * inch, y0 - x * inch], pose = p => `translate(${at(p).map(v => v.toFixed(1)).join('px,')}px) rotate(${(-p[2]).toFixed(1)}deg)`;
+    const body = kind => { const g = svg('g', { class: kind }); g.append(svg('rect', { x: -s / 2, y: -s / 2, width: s, height: s, rx: s * .2 }), svg('path', { d: `M0,${-s * .36} l${s * .2},${s * .3} h${-s * .4} z` })); return g; };
+    const ghost = p => { const g = body('ghost'); g.style.transform = pose(p); return g; };
+    const grid = [];
+    for (let k = -4; k <= 4; k++) {
+      const [x, y] = at([(k + .5) * 24, (k + .5) * 24]);
+      if (x > pad && x < pad + w) grid.push(`M${x.toFixed(1)},${pad} v${d.toFixed(1)}`);
+      if (y > pad && y < pad + d) grid.push(`M${pad},${y.toFixed(1)} h${w}`);
+    }
+    root.append(svg('rect', { x: pad, y: pad, width: w, height: d.toFixed(1), rx: 10, class: 'area' }), svg('path', { d: grid.join(' '), class: 'grid' }), ghost([0, 0, 0]));
+    const colors = ['FL', 'FR', 'BL', 'BR'], lines = [];
+    const color = trips.map((t, i) => t.back ? 'ref' : colors[trips.slice(0, i).filter(o => !o.back).length % 4]);
+    trips.forEach((trip, i) => {
+      const group = svg('g', {}), { points, stops } = trip, long = points.slice(1).reduce((sum, p, k) => sum + Math.hypot(p[0] - points[k][0], p[1] - points[k][1]), 0) * inch;
+      // 1. 停下來、轉彎的地方留一個影子，看得到車頭朝哪裡
+      if (!trip.back) stops.slice(1).forEach(p => { if (Math.hypot(p[0], p[1]) > 4) group.append(ghost(p)); });
+      // 2. 有移動 → 畫走過的線（往右靠一點，來回才不會疊在一起）；原地轉 → 畫弧線
+      const xy = long > 3 ? points.map(at).map(([x, y], k, all) => {
+        const a = all[Math.max(0, k - 1)], b = all[Math.min(all.length - 1, k + 1)], far = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return [x - (b[1] - a[1]) / far * 3, y + (b[0] - a[0]) / far * 3];
+      }) : (() => {
+        const to = Math.min(300, Math.max(...points.map(p => p[2]))), radius = s * .68 + i * 5;
+        return Array.from({ length: 41 }, (_, k) => { const a = to * k / 40 * Math.PI / 180, [cx, cy] = at(points[0]); return [cx - Math.sin(a) * radius, cy - Math.cos(a) * radius]; });
+      })();
+      group.append(svg('polyline', { points: xy.map(p => p.map(v => v.toFixed(1)).join()).join(' '), class: `way c-${color[i]}` }));
+      // 3. 箭頭：每一段的中間一個；原地轉放在弧線尾端
+      const heads = long > 3 ? stops.slice(1).map((_, k) => Math.round((k + .55) * (xy.length - 1) / (stops.length - 1))) : [xy.length - 1];
+      for (const k of heads) {
+        const a = xy[Math.max(0, k - 1)], b = xy[k], turn = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+        group.append(svg('path', { d: 'M-5,-5.5 L6,0 L-5,5.5 z', class: `head c-${color[i]}`, transform: `translate(${b[0].toFixed(1)} ${b[1].toFixed(1)}) rotate(${turn.toFixed(0)})` }));
+      }
+      lines.push(group);
+    });
+    const mover = body('mover'), key = trips.map((t, i) => h('li', h(`i.c-${color[i]}`), t.name));
+    mover.style.transform = pose(trips[0].points[0]);
+    root.append(mover, ...lines);
+    // 4. 小車照順序把每一趟走一遍，正在走的那一趟會亮起來，其他變淡
+    if (!calm.matches) {
+      const cost = trips.map(({ points }) => .5 + points.slice(1).reduce((sum, p, k) => sum + Math.hypot(p[0] - points[k][0], p[1] - points[k][1]) / 30 + Math.abs(p[2] - points[k][2]) / 200, 0));
+      const total = cost.reduce((a, b) => a + b, 0), frames = [];
+      let t = 0;
+      trips.forEach(({ points }, i) => {
+        const end = (t + cost[i] - .4) / total;
+        points.forEach((p, k) => frames.push({ transform: pose(p), offset: t / total + (end - t / total) * k / (points.length - 1) }));
+        frames.push({ transform: pose(points[points.length - 1]), offset: (t + cost[i] - .001) / total });
+        if (trips.length > 1) for (const [part, dim] of [[key[i], .6], [lines[i], .22]]) part.animate([{ opacity: dim, offset: 0 }, { opacity: 1, offset: t / total }, { opacity: dim, offset: (t + cost[i]) / total }, { opacity: dim, offset: 1 }].map(f => ({ ...f, easing: 'steps(1, end)' })), { duration: total * 1000, iterations: Infinity });
+        t += cost[i];
+      });
+      mover.animate(frames, { duration: total * 1000, iterations: Infinity });
+    }
+    return h('figure.way-box', root, h('ul', key), h('p.where', `一格地墊 61 cm。車子四周要淨空：前 ${front}、後 ${back}、左 ${left}、右 ${right} m`));
   }
 
   // 6-2 自動檢查
@@ -7312,11 +7374,10 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
   }
 
   // 6-3-6 里程計：用手推、用手轉，只看方向
-  const STAGES = [['forward', '往前推 1 公尺左右'], ['left', '往左推 1 公尺左右，車頭不要轉'], ['turn', '車頭往左轉兩圈（從上往下看是逆時針）']];
-  const STILL_MS = 800, PUSH_CM = 40, TURN_DEG = 600;   // 停這麼久 = 推好了
-  let pin = null;                  // 正在量 { key, start 起點, at 上一筆, movedAt, since, turned 累加角度, rows, tip }
+  const STAGES = [['forward', '往前推一段'], ['left', '往左推一段，車頭不要轉'], ['turn', '車頭往左轉兩圈（從上往下看是逆時針）']];
+  let pin = null;                  // 正在量 { key, start 起點, at 上一筆, since, turned 累加角度, rows, tip }；按「結束」才會記下來
   const pinned = () => saved.memo.pinpoint ?? {};
-  const stageAt = (key, tip = '') => ({ key, tip, start: state.pose, at: state.pose, since: performance.now(), movedAt: performance.now(), turned: 0, rows: [] });
+  const stageAt = (key, tip = '') => ({ key, tip, start: state.pose, at: state.pose, since: performance.now(), turned: 0, rows: [] });
   /** 從這一段的起點到現在，往車頭前方、左邊各移動多少公分 */
   function pushedCm() {
     const { start, at } = pin, rad = start.headingDeg * Math.PI / 180, dx = (at.xIn - start.xIn) * 2.54, dy = (at.yIn - start.yIn) * 2.54;
@@ -7339,24 +7400,17 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
     } catch (error) { toast(error.message); }
   }
 
-  /** 每次收到新狀態：推完、停好了沒 */
+  /** 每次收到新狀態：累加現在走到哪裡 */
   function watchPin() {
     if (!pin || !connected || applying) return;
     const now = performance.now(), { pose } = state, turn = Metrics.wrapDeg(pose.headingDeg - pin.at.headingDeg);
     if (state.mode !== 'COAST' && now - pin.since > 1500) { pin = null; show(); return toast(`馬達煞住了，要再推就按「${Object.keys(pinned()).length ? '接著量' : '開始'}」`); }
-    if (Math.hypot(pose.xIn - pin.at.xIn, pose.yIn - pin.at.yIn) > .2 || Math.abs(turn) > 1) pin.movedAt = now;
     if (Math.abs(turn) > .3) pin.rows.push([(now - pin.since) / 1000 + 1, pose.xIn * 25.4, pose.yIn * 25.4, pin.turned + turn]);
     pin.turned += turn;
     pin.at = pose;
-    if (now - pin.movedAt < STILL_MS) return;
-    if (pin.key === 'turn') { if (Math.abs(pin.turned) >= TURN_DEG) finishStage(); return; }
-    const { forwardCm, leftCm } = pushedCm(), wanted = pin.key === 'forward' ? forwardCm : leftCm, other = pin.key === 'forward' ? leftCm : forwardCm, known = pinned()[pin.key === 'forward' ? 'left' : 'forward'];
-    if (Math.hypot(forwardCm, leftCm) < PUSH_CM) return;
-    if (Math.abs(other) > 2 * Math.abs(wanted) && known && known.grade !== 'bad') pin = stageAt(pin.key, '剛才是推回來，不算。');
-    else finishStage();
   }
 
-  /** 這一段記下來，再接著量下一段 */
+  /** 按了「結束」：這一段記下來。下一段要再按一次才開始，中間可以先把車子搬回來 */
   async function finishStage() {
     const { key, turned, rows } = pin, step = current, moved = pushedCm(), result = key === 'turn' ? Steps.judgeTurn(turned, state.hubHeading) : Steps.judgePush(key, moved);
     if (result.again) { pin = stageAt(key, result.text); return Tools.sound('bad'); }
@@ -7374,8 +7428,7 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
     } catch (error) { toast(`沒有換：${error.message}`, null, true); } finally { applying = false; }
     if (current !== step) return;
     Tools.sound(result.grade === 'bad' ? 'bad' : 'good');
-    const rest = STAGES.find(([k]) => !pinned()[k]);
-    if (rest && result.grade !== 'bad') pin = stageAt(rest[0]); else relax();
+    relax();
     show();
   }
 
@@ -7397,12 +7450,12 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
       return h('div.look', h('div.row.between', h('h3', `${i + 1}　${title}`), active ? null : result ? h('span.row', mark(result.grade), h('b', result.value)) : h('span.where', '還沒量')),
         active ? h('div.row.between', live, h('div.row',
           state.simulated ? h('button.ghost.small', { type: 'button', onclick: () => handPush(key === 'turn' ? 'turn=720' : `${key}=100`).catch(() => toast('「替我推」要在跑模擬的那台電腦上按')) }, key === 'turn' ? '替我轉' : '替我推') : null,
-          h('button.ghost.small', { type: 'button', onclick: () => { if (pin && !applying) finishStage(); } }, key === 'turn' ? '轉好了' : '推好了'))) : null,
+          h('button.primary.small', { type: 'button', onclick: () => { if (pin && !applying) finishStage(); } }, key === 'turn' ? '轉好了，結束' : '推好了，結束'))) : null,
         active ? tip : null,
         !active && result ? h('div.row.between', h(result.grade === 'bad' ? 'p.fix' : 'p.where', result.text || '好了。'),
           h('button.ghost.small', { type: 'button', 'data-needs-robot': true, onclick: () => startPin(key) }, '重測')) : null);
     });
-    const missing = STAGES.find(([key]) => !done[key]), begin = pin || !missing ? null : h('button.primary.short', { type: 'button', 'data-needs-robot': true, onclick: () => startPin(missing[0]) }, Object.keys(done).length ? '接著量' : '開始（馬達會放鬆）');
+    const missing = STAGES.find(([key]) => !done[key]), begin = pin || !missing ? null : h('button.primary.short', { type: 'button', 'data-needs-robot': true, onclick: () => startPin(missing[0]) }, Object.keys(done).length ? `接著量：${missing[1]}` : '開始（馬達會放鬆）');
 
     // 2. 填數字：打完按 Enter 就換到機器上
     let queue = Promise.resolve();
@@ -7440,7 +7493,7 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
       if (!pin) return;
       const { forwardCm, leftCm } = pushedCm(), [value, small] = pin.key === 'turn' ? [pin.turned.toFixed(0), '°　兩圈是 720°'] : pin.key === 'forward' ? [Math.abs(forwardCm).toFixed(0), `cm　左右 ${Math.abs(leftCm).toFixed(0)}`] : [Math.abs(leftCm).toFixed(0), `cm　前後 ${Math.abs(forwardCm).toFixed(0)}`];
       live.replaceChildren(value, h('small', small));
-      const text = `${pin.tip}${pin.key === 'turn' ? '慢慢轉就好，中間換手停一下沒關係。' : ''}停一秒就自動記下來，會嗶一聲。`;
+      const text = `${pin.tip}${pin.key === 'turn' ? '慢慢轉就好，中間換手停一下沒關係。' : ''}好了再按「結束」，停著不會自己記。`;
       if (tip.textContent !== text) tip.textContent = text;
     } };
     return [howCard(step), h('div.card', h('h2', '量方向'), stages, begin),
@@ -7972,11 +8025,11 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
   function theme(next) {
     let kept = null;
     try { if (next) localStorage.setItem('swerve-tuner-theme', next); else kept = localStorage.getItem('swerve-tuner-theme'); } catch { /* 不能存就每次跟系統一樣 */ }
-    themeChoice = next ?? kept ?? 'auto';
+    themeChoice = next ?? kept ?? 'dark';
     document.documentElement.dataset.theme = themeChoice === 'auto' ? systemDark.matches ? 'dark' : 'light' : themeChoice;
     document.querySelector('.path-frame')?.contentWindow.postMessage({ theme: document.documentElement.dataset.theme }, hub.driveUrl);
   }
-  let themeChoice = 'auto';
+  let themeChoice = 'dark';
 
   $('home').addEventListener('click', () => open(HOME));
   for (const button of $('modes').children) button.addEventListener('click', () => choose(button.dataset.mode));

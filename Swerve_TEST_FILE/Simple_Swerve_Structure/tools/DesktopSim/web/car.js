@@ -1,6 +1,6 @@
 // ! 用到網頁自己的 info（尺寸，來自 /api/info）與 rad()，兩頁都要有
 const wrap = deg => ((deg + 180) % 360 + 360) % 360 - 180;
-const kPaints = {黃: '#ffc400', 藍: '#257de0', 紅: '#d9363b', 綠: '#12905a'};
+const kPaints = {黃: '#f8da78', 粉紅: '#ee6c8a', 橘: '#ef9e72', 綠: '#b1dc80', 青: '#8edce6', 紫: '#a99deb'};
 
 function line(g, points, stroke, width = 2, dash = []) {
   g.beginPath();
@@ -41,7 +41,7 @@ function drawCarOnField(g, cx, cy, deg, k, {wheels, turrets, paint, braking}) {
   g.beginPath(); g.roundRect(-half, -wide, 2 * half, 2 * wide, 5); g.fill(); g.stroke();
   g.fillStyle = '#fffdf5';
   g.beginPath(); g.roundRect(-half + 3, -wide + 3, 2 * half - 6, 2 * wide - 6, 3); g.fill();
-  g.fillStyle = '#ffe58a'; for (const side of [-1, 1]) g.fillRect(half - 2.5, side * wide * 0.62 - 2.5, 3, 5);
+  g.fillStyle = '#fdf0bd'; for (const side of [-1, 1]) g.fillRect(half - 2.5, side * wide * 0.62 - 2.5, 3, 5);
   g.fillStyle = braking ? '#ff2d2d' : '#7a2020'; for (const side of [-1, 1]) g.fillRect(-half - 0.5, side * wide * 0.62 - 3, 3, 6);
   g.fillStyle = '#191919';
   g.beginPath(); g.moveTo(half - 3, 0); g.lineTo(half - 11, -6); g.lineTo(half - 11, 6); g.fill();
@@ -50,7 +50,7 @@ function drawCarOnField(g, cx, cy, deg, k, {wheels, turrets, paint, braking}) {
     const a = -rad(wheel.deg), size = 2.2 * k;
     line(g, [[x - Math.cos(a) * size, y + -Math.sin(a) * size], [x + Math.cos(a) * size, y + Math.sin(a) * size]], '#191919', 3.5);
     const speed = wheel.mps * 9 * k / 3;
-    arrow(g, x, y, Math.cos(a) * speed, Math.sin(a) * speed, '#1666c0', 2);
+    arrow(g, x, y, Math.cos(a) * speed, Math.sin(a) * speed, '#3d7fd6', 2);
   }
   for (const turret of turrets) drawTurret(g, turret, k);
   g.restore();
@@ -63,26 +63,121 @@ function drawAimLine(g, to, r, turret) {
   const x = r.x + c * turret.x - s * turret.y, y = r.y + s * turret.x + c * turret.y;
   const a = rad(r.deg + turret.deg), far = turret.distCm == null ? 48 : turret.distCm / 2.54;
   const [driftX, driftY] = turret.drift ?? [0, 0], endX = x + Math.cos(a) * far, endY = y + Math.sin(a) * far;
-  line(g, [to(x, y), to(endX + driftX, endY + driftY)], turretReady(turret) ? '#5fe07a' : '#ffce1f', 2, turretReady(turret) ? [] : [6, 5]);
+  line(g, [to(x, y), to(endX + driftX, endY + driftY)], turretReady(turret) ? '#b1dc80' : '#f8da78', 2, turretReady(turret) ? [] : [6, 5]);
 }
 
 /** 一座砲台，從上面看 */
 function drawTurret(g, turret, k) {
   const ring = 2.5 * k, pinion = 0.9 * k, a = -rad(turret.deg);
   const gear = (size, teeth, fill) => {
-    for (let i = 0; i < teeth; i++) { const b = i * 2 * Math.PI / teeth; line(g, [[Math.cos(b) * size * 0.8, Math.sin(b) * size * 0.8], [Math.cos(b) * size, Math.sin(b) * size]], '#1d1808', 0.3 * k); }
-    g.beginPath(); g.arc(0, 0, size * 0.9, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = '#1d1808'; g.lineWidth = Math.max(1, 0.12 * k); g.stroke();
+    for (let i = 0; i < teeth; i++) { const b = i * 2 * Math.PI / teeth; line(g, [[Math.cos(b) * size * 0.8, Math.sin(b) * size * 0.8], [Math.cos(b) * size, Math.sin(b) * size]], '#232023', 0.3 * k); }
+    g.beginPath(); g.arc(0, 0, size * 0.9, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = '#232023'; g.lineWidth = Math.max(1, 0.12 * k); g.stroke();
   };
   g.save();
   g.translate(turret.x * k, -turret.y * k);
-  g.save(); g.translate(ring + pinion * 0.8, 0); g.rotate(-a * ring / pinion); gear(pinion, 8, '#cfc4a3'); line(g, [[0, 0], [pinion * 0.7, 0]], '#1d1808', 0.2 * k); g.restore();
+  g.save(); g.translate(ring + pinion * 0.8, 0); g.rotate(-a * ring / pinion); gear(pinion, 8, '#cfc4a3'); line(g, [[0, 0], [pinion * 0.7, 0]], '#232023', 0.2 * k); g.restore();
   g.rotate(a);
-  gear(ring, 28, '#fff3c0');
-  g.strokeStyle = '#1d1808'; g.lineWidth = Math.max(1, 0.14 * k);
+  gear(ring, 28, '#fdf3d0');
+  g.strokeStyle = '#232023'; g.lineWidth = Math.max(1, 0.14 * k);
   const box = (x, y, w, h, round, fill) => { g.beginPath(); g.roundRect(x * k, y * k, w * k, h * k, round * k); g.fillStyle = fill; g.fill(); g.stroke(); };
-  box(0, -0.75, 4.4, 1.5, 0.2, '#ffc400');
-  box(3.7, -0.95, 0.9, 1.9, 0.2, turretReady(turret) ? '#38b552' : '#1d1808');
-  box(-1.6, -1.35, 3, 2.7, 0.6, '#ffc400');
-  g.beginPath(); g.arc(0, 0, 0.45 * k, 0, 7); g.fillStyle = '#1d1808'; g.fill();
+  box(0, -0.75, 4.4, 1.5, 0.2, '#f8da78');
+  box(3.7, -0.95, 0.9, 1.9, 0.2, turretReady(turret) ? '#b1dc80' : '#232023');
+  box(-1.6, -1.35, 3, 2.7, 0.6, '#f8da78');
+  g.beginPath(); g.arc(0, 0, 0.45 * k, 0, 7); g.fillStyle = '#232023'; g.fill();
   g.restore();
+}
+
+/** 場地上的一點離開口正中央 goal 多遠 {裡, 左}（in） */
+const fromGoal = (goal, [x, y]) => { const sign = goal[0] < 72 ? 1 : -1; return [sign * (x - goal[0]), sign * (y - goal[1])]; };
+/** 砲台在開口的哪個方向（rad）：正前方 0、左邊為正 */
+function sideOfGoal(goal, r, turret) {
+  const c = Math.cos(rad(r.deg)), s = Math.sin(rad(r.deg));
+  const [inward, left] = fromGoal(goal, [r.x + c * turret.x - s * turret.y, r.y + s * turret.x + c * turret.y]);
+  return Math.atan2(left, -inward);
+}
+// 3D 籃框：開口寬 20、高 14、深 12 in（手冊圖 9-11）；從上面看前後只有 7 in，所以開口面跟地面夾 60°。座標：往裡、往左、往上（in）
+const kGoalTilt = Math.PI / 3, kGoalLow = -2.8, kGoalDepth = 12, kGoalTarget = [0.7, 0, 3.5 * Math.tan(kGoalTilt)];
+const goalNormal = [-Math.sin(kGoalTilt), 0, Math.cos(kGoalTilt)];   // 開口朝外的方向
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** 俯視的一點 → 開口面上的那一點 */
+const onOpening = ([inward, left]) => [inward, left, (inward - kGoalLow) * Math.tan(kGoalTilt)];
+/** 從 side（左右）、lift（上下）看過去（rad）時，籃框的點 → 畫面 */
+function goalMap(w, h, side, lift) {
+  const far = 70, k = Math.min(w / 32, h / 22), x = w / 2, y = h / 2 - 3 * k;   // 籃框的身體在開口下面
+  const eye = [-Math.cos(side) * Math.cos(lift), Math.sin(side) * Math.cos(lift), Math.sin(lift)];   // 從籃框指向眼睛
+  const right = [-Math.sin(side), -Math.cos(side), 0], up = cross(eye, right);
+  const to3 = p => { const v = p.map((n, i) => n - kGoalTarget[i]), s = far / (far - dot3(v, eye)); return [x + dot3(v, right) * k * s, y - dot3(v, up) * k * s]; };
+  return {k, eye, to3, to: p => to3(onOpening(p))};
+}
+/** 籃框的面：先畫看得到內側的，再畫朝著眼睛的，前後才不會畫反 */
+function drawBasket(g, map, opening, paint, back, show = 1) {   // show = 整體透明度
+  const front = opening.map(onOpening), rear = front.map(p => p.map((n, i) => n - goalNormal[i] * kGoalDepth));
+  const middle = list => [0, 1, 2].map(i => list.reduce((sum, p) => sum + p[i], 0) / list.length), center = middle([...front, ...rear]);
+  const eyeAt = map.eye.map((n, i) => kGoalTarget[i] + n * 70);
+  const faces = [rear, ...front.map((p, i) => { const j = (i + 1) % front.length; return [p, front[j], rear[j], rear[i]]; })].map(points => {
+    let normal = cross(points[1].map((n, i) => n - points[0][i]), points[2].map((n, i) => n - points[0][i])), at = middle(points);
+    const size = Math.hypot(...normal), out = Math.sign(dot3(normal, at.map((n, i) => n - center[i]))) || 1;
+    normal = normal.map(n => n * out / size);
+    return {points, light: 0.5 + 0.5 * normal[2], outside: dot3(normal, eyeAt.map((n, i) => n - at[i])) > 0};
+  });
+  const trace = points => { g.beginPath(); points.forEach((p, i) => i ? g.lineTo(...map.to3(p)) : g.moveTo(...map.to3(p))); g.closePath(); };
+  for (const face of [...faces.filter(f => !f.outside), ...faces.filter(f => f.outside)]) {
+    trace(face.points);
+    g.fillStyle = back; g.fill();
+    g.globalAlpha = show * (face.outside ? 0.45 + 0.4 * face.light : 0.12 + 0.25 * (1 - face.light)); g.fillStyle = paint; g.fill();
+    g.globalAlpha = show * 0.7; g.strokeStyle = paint; g.lineWidth = 1.5; g.stroke(); g.globalAlpha = show;
+  }
+  trace(front); g.strokeStyle = paint; g.lineWidth = 5; g.stroke();
+}
+/** 從 side（rad）看過去的開口截面積，是正面的幾 %；從背面看是 0 */
+const openingPercent = side => Math.round(Math.max(0, Math.cos(side)) * 100);
+let previewOnLeft = false, previewAt = 0;
+const aimView = {corner: 0, side: null, red: 0, pass: 0, aims: []};   // 正在畫的樣子，慢慢追上真正的值，切換時才不會跳
+const kPreviewSec = 0.12;
+const mixColor = (a, b, k) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join()})`;
+/**
+ * 場地圖上方的小圖：從砲台看過去的開口、瞄準點、一顆球的大小；車子在畫面左半就放右上，在右半就放左上。外框：截面積 50% 以上綠、不到就紅
+ * 回傳 true = 還在過渡，要再畫一次
+ */
+function drawAimPreview(g, [left, top, size], [carX], opening, goal, r, turret, aims, where = '') {
+  if (!opening?.length) return false;
+  const w = Math.max(84, Math.min(150, size * 0.24)), h = w * 0.8, high = h + 14, gap = 6, past = (carX - left) / size * 144 - 72;   // 車子過中線多遠（in）
+  if (Math.abs(past) > 3) previewOnLeft = past > 0;   // 停在中線附近時不要來回跳
+  // 1. 追上真正的值；換角落 = 原地淡出、到另一邊淡入
+  const now = performance.now(), gone = (now - previewAt) / 1000, first = aimView.side == null;
+  const side = sideOfGoal(goal, r, turret), percent = openingPercent(side), spots = (aims.length ? aims : [goal]).map(p => fromGoal(goal, p));
+  const k = first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-Math.min(gone, 0.05) / kPreviewSec);
+  previewAt = now;
+  const turn = Math.atan2(Math.sin(side - aimView.side), Math.cos(side - aimView.side));
+  const want = {corner: previewOnLeft ? 1 : 0, red: goal[1] > 72 ? 1 : 0, pass: percent < 50 ? 0 : 1};
+  let moving = Math.abs(turn) > 0.01;
+  aimView.side = first ? side : aimView.side + turn * k;
+  for (const [key, to] of Object.entries(want)) {
+    aimView[key] += (to - aimView[key]) * k;
+    if (Math.abs(to - aimView[key]) < 0.01) aimView[key] = to; else moving = true;
+  }
+  aimView.aims = spots.map((to, i) => { const at = aimView.aims[i] ?? to; return to.map((v, n) => at[n] + (v - at[n]) * k); });
+  // 2. 畫
+  const onLeft = aimView.corner > 0.5, show = Math.abs(aimView.corner * 2 - 1), grow = 0.9 + 0.1 * show;
+  g.save();
+  g.globalAlpha = show;
+  g.translate((onLeft ? left + gap : left + size - w - gap) + w * (1 - grow) / 2, top + (onLeft ? 22 : gap) + high * (1 - grow) / 2);   // 22：讓開左上角的座標軸文字
+  g.scale(grow, grow);
+  g.beginPath(); g.roundRect(0, 0, w, high, 8); g.clip();
+  g.fillStyle = '#232023'; g.fill();
+  const map = goalMap(w, h, aimView.side, 0);
+  drawBasket(g, map, opening, mixColor([110, 176, 235], [238, 108, 138], aimView.red), '#232023', show);
+  g.setLineDash([]);
+  for (const spot of aimView.aims) {
+    const at = map.to(spot);
+    g.beginPath(); g.arc(...at, (info.ballIn ?? 3.6) / 2 * map.k, 0, 7); g.fillStyle = '#f8da7855'; g.fill(); g.strokeStyle = '#fdf3d0'; g.lineWidth = 1; g.stroke();
+    g.beginPath(); g.arc(...at, 3, 0, 7); g.fillStyle = '#f8da78'; g.fill(); g.strokeStyle = '#232023'; g.stroke();
+  }
+  const paint = mixColor([238, 108, 138], [177, 220, 128], aimView.pass);
+  g.beginPath(); g.roundRect(1.5, 1.5, w - 3, high - 3, 6.5); g.strokeStyle = paint; g.lineWidth = 3; g.stroke();
+  g.font = '600 11px "Noto Sans TC","Microsoft JhengHei",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = paint; g.fillText(`${where}截面積 ${percent}%`, w / 2, high - 12, w - 12);
+  g.restore();
+  return moving;
 }

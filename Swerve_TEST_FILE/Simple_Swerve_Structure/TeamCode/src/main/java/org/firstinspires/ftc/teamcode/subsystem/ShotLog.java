@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -33,7 +34,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 實測：在場上試射，把「車子在哪、瞄哪裡、幾 RPM 最好」一筆一筆記下來，再算出
+ * 實測：在最近、最遠的位置各記一筆最好的轉速，中間的距離由 Flywheel.rpmForDistance() 補
+ * 一個 ShotLog 管一座飛輪：雙砲台車有兩個，記錄檔與轉速表都分開
  * ! 只在主迴圈呼叫，沒有給別的執行緒用
  */
 public final class ShotLog {
@@ -42,19 +44,14 @@ public final class ShotLog {
     // 1. 欄位
     // =====================================================================
 
-    private static final String kFileName = "swerve_shots.csv";
+    private static final String[] kFileNames = {"swerve_shots", "swerve_shots_a", "swerve_shots_b"};   // 照 Flywheel.kSingle、kPairA、kPairB
     private static final String kHeader = "id,time_ms,alliance,half,x_in,y_in,heading_deg,aim_x_in,aim_y_in,rpm,actual_rpm";
 
     // 1-1 小參數（鎖死，不調）
-    public static final int kMinShots = 3;                 // 少於這麼多筆不算
+    public static final int kMinShots = 2;                 // 少於這麼多筆不算
     private static final double kMinSpreadCm = 25.0;       // 最近與最遠至少差這麼多
-    private static final int kMinLineShots = 6, kMinArcShots = 8;   // 夠多筆才考慮直線、弧線
-    private static final double kPathRatio = 0.7;
-    private static final double kMinPathCm = 2.0;          // 整條比這短就當作一個點
-    private static final double kBetterRatio = 0.9;
-    private static final double kDoubtCm = 5.0;            // 瞄準點差這麼多以內都不算記錯
-    private static final double kDoubtRpm = 100.0;         // 差這麼多以內都不算記錯
-    private static final int kTableSize = 9;
+    private static final double kSameSpotCm = 10.0;        // 距離差這麼多以內的算同一格，轉速取平均
+    private static final double kDoubtRpm = 100.0;         // 跟其他筆猜的差超過這麼多就標出來
     private static final double kMaxTestRpm = 6000.0;
     private static final double kRpmStep = 25.0;           // 單位 RPM，開始實測時
     private static final double kRecordMaxMps = 0.1;       // 車子比這快就不記
@@ -64,6 +61,8 @@ public final class ShotLog {
     private final AimTarget aim;
     private final Turret turret;
     private final Flywheel flywheel;
+    private final int side;                                // 0 = 單砲台與 A，1 = B
+    private final TurretConfig config;                     // 距離從這座砲台的轉軸量
 
     // 1-3 實測流程
     private boolean testing = false;
@@ -80,16 +79,23 @@ public final class ShotLog {
     private String problem = "";                           // 存檔出錯時的說明
 
     public ShotLog(SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel) {
-        this(AppUtil.FIRST_FOLDER, swerve, aim, turret, flywheel);
+        this(AppUtil.FIRST_FOLDER, swerve, aim, turret, flywheel, flywheel.getSide(), turret.getConfig());
     }
 
     /** 檢查程式用：指定存在哪個資料夾，只能記錄與計算 */
     public ShotLog(File folder) {
-        this(folder, null, null, null, null);
+        this(folder, null, null, null, null, 0, TurretConstants.kMain);
     }
 
-    private ShotLog(File folder, SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel) {
+    /** 檢查程式用：指定哪一座 */
+    public ShotLog(File folder, int side, TurretConfig config) {
+        this(folder, null, null, null, null, side, config);
+    }
+
+    private ShotLog(File folder, SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel, int side, TurretConfig config) {
         this.folder = folder;
+        this.side = side;
+        this.config = config;
         this.swerve = swerve;
         this.aim = aim;
         this.turret = turret;
@@ -107,7 +113,6 @@ public final class ShotLog {
         if (testing == on) return;
         testing = on;
         recordAsked = false;
-        aim.setTesting(on);
         if (on && flywheel.getTargetRpm() > 0.0) setTestRpm(Math.rint(flywheel.getTargetRpm() / kRpmStep) * kRpmStep);
     }
 
@@ -124,13 +129,10 @@ public final class ShotLog {
         testRpm = SwerveMath.clamp(rpm, 0.0, kMaxTestRpm);
     }
 
-    /** 轉速和瞄準點都換成算出來的，從這裡開始微調 */
+    /** 轉速換成算出來的，從這裡開始微調 */
     public void useFit() {
-        double[] here = fitHere();
-        if (Double.isNaN(here[0])) return;
-        double[] seen = AimTarget.toOpening(aim.getAlliance(), getHalf(), here[0], here[1]);
-        for (int axis = 0; axis < 2; axis++) AimTarget.setAimOffset(axis, seen[axis]);
-        if (!Double.isNaN(here[2])) setTestRpm(Math.rint(here[2]));
+        double rpm = fitHere();
+        if (!Double.isNaN(rpm)) setTestRpm(Math.rint(rpm));
     }
 
     /** 2-3 網頁按「記下來」：下一圈才記 */
@@ -182,53 +184,46 @@ public final class ShotLog {
             show("! 還不能套用：" + fit.problem);
             return false;
         }
-        if (fit.tableRpm != null) {
-            Flywheel.setTable(fit.tableInches, fit.tableRpm);
-            Flywheel.setRpmOffset(0.0);
-        }
-        double[] offset = fit.getAimOffset();
-        for (int axis = 0; axis < 2; axis++) AimTarget.setAimOffset(axis, offset[axis]);
-        AimTarget.setAimPath(fit.getAimPath());
-        AimTarget.setAimMode(AimConstants.AimMode.POINT);
+        Flywheel.setTable(side, fit.tableInches, fit.tableRpm);
+        Flywheel.setRpmOffset(0.0);
         setTesting(false);
-        show(fit.tableRpm == null ? "四個籃框的瞄準點套用了，轉速還用原本的（" + fit.rpmProblem + "）"
-                : "四個籃框都套用了：開到別的位置射射看，瞄準點和轉速都會自己算");
+        show("套用了：開到別的位置射射看，轉速會自己算");
         return true;
     }
 
     /** true = 現在用的就是算出來的這一組 */
     public boolean isApplied() {
-        return !testing && fit.problem.isEmpty() && AimTarget.getAimMode() == AimConstants.AimMode.POINT
-                && Arrays.equals(new double[]{AimTarget.getAimOffset(0), AimTarget.getAimOffset(1)}, fit.getAimOffset())
-                && Arrays.equals(AimTarget.getAimPath(), fit.getAimPath())
-                && (fit.tableRpm == null || Flywheel.getRpmOffset() == 0.0 && Flywheel.isTable(fit.tableInches, fit.tableRpm));
+        return !testing && fit.problem.isEmpty() && Flywheel.getRpmOffset() == 0.0 && Flywheel.isTable(side, fit.tableInches, fit.tableRpm);
     }
 
-    /** true = 裝在車上的程式（常數檔編譯進來的值）就是算出來的這一組，不用再重新安裝 */
+    /** true = 裝在車上的程式（常數檔編譯進來的值）就是這一組，不用再重新安裝 */
     public boolean isInstalled() {
-        return fit.problem.isEmpty() && AimConstants.kAimMode == AimConstants.AimMode.POINT
-                && Arrays.equals(AimConstants.kAimOffsetInches, fit.getAimOffset()) && Arrays.equals(AimConstants.kAimPath, fit.getAimPath())
-                && (fit.tableRpm == null || FlywheelConstants.kRpmOffset == 0.0
-                && Arrays.equals(FlywheelConstants.kDistanceInches, fit.tableInches) && Arrays.equals(FlywheelConstants.kRpm, fit.tableRpm));
+        return fit.problem.isEmpty() && FlywheelConstants.kRpmOffset == 0.0
+                && Arrays.equals(constantInches(side), fit.tableInches) && Arrays.equals(constantRpm(side), fit.tableRpm);
     }
 
-    /** 2-5 沒有滑桿的那兩個（轉速表、瞄準點走的線）放回常數檔的值 */
+    /** 2-5 沒有滑桿的轉速表放回常數檔的值 */
     public static void resetToConstants() {
-        Flywheel.setTable(FlywheelConstants.kDistanceInches, FlywheelConstants.kRpm);
-        AimTarget.setAimPath(AimConstants.kAimPath);
+        for (int side = Flywheel.kSingle; side <= Flywheel.kPairB; side++) Flywheel.setTable(side, constantInches(side), constantRpm(side));
     }
 
-    /** 2-6 車子在這裡，算出來要瞄哪一點、幾 RPM {x, y (in), RPM} */
-    public double[] fitHere() {
-        AimTarget.RobotState robot = new AimTarget.RobotState();
+    private static double[] constantInches(int side) {
+        return side == Flywheel.kSingle ? FlywheelConstants.kDistanceInches
+                : side == Flywheel.kPairA ? FlywheelConstants.kPairADistanceInches : FlywheelConstants.kSecondDistanceInches;
+    }
+
+    private static double[] constantRpm(int side) {
+        return side == Flywheel.kSingle ? FlywheelConstants.kRpm
+                : side == Flywheel.kPairA ? FlywheelConstants.kPairARpm : FlywheelConstants.kSecondRpm;
+    }
+
+    /** 2-6 車子在這裡，算出來要幾 RPM；還不能算時是 NaN */
+    public double fitHere() {
         Pose2d pose = swerve.getPose();
-        robot.xInches = DistanceUnit.METER.toInches(pose.getX());
-        robot.yInches = DistanceUnit.METER.toInches(pose.getY());
-        robot.headingRad = pose.getHeading();
-        double[] point = fit.aimFor(aim.getAlliance(), getHalf(), robot.xInches, robot.yInches);
-        if (point == null) return new double[]{Double.NaN, Double.NaN, Double.NaN};
-        double[] pivot = robot.pivot(turret.getConfig());
-        return new double[]{point[0], point[1], fit.rpmFor(toCm(Math.hypot(point[0] - pivot[0], point[1] - pivot[1])))};
+        double x = DistanceUnit.METER.toInches(pose.getX()), y = DistanceUnit.METER.toInches(pose.getY());
+        return fit.problem.isEmpty() ? Flywheel.rpmForDistance(fit.tableInches, fit.tableRpm,
+                distanceInches(config, aim.getAlliance(), getHalf(), x, y, pose.getHeading()))
+                + angleRpm(aim.getAlliance(), getHalf(), x, y, pose.getHeading()) : Double.NaN;
     }
 
     private int getHalf() {
@@ -252,7 +247,7 @@ public final class ShotLog {
         int id = 1;
         for (Shot shot : shots) id = Math.max(id, shot.id + 1);
         for (Shot shot : removed) id = Math.max(id, shot.id + 1);
-        Shot shot = new Shot(id, System.currentTimeMillis(), alliance, half, xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm);
+        Shot shot = new Shot(config, id, System.currentTimeMillis(), alliance, half, xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm);
         shots.add(shot);
         save();
         return shot;
@@ -303,7 +298,7 @@ public final class ShotLog {
     // ! Control Hub 是 Android 7.1，沒有 java.nio.file.Files，只能用 java.io.File
 
     private void load() {
-        File file = new File(folder, kFileName), half = new File(folder, kFileName + ".tmp");
+        File file = file(""), half = file(".tmp");
         if (!file.exists() && half.exists()) file = half;
         if (!file.exists()) return;
         int bad = 0;
@@ -312,7 +307,7 @@ public final class ShotLog {
             for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                 if (line.trim().isEmpty()) continue;
                 try {
-                    shots.add(Shot.parse(line));
+                    shots.add(Shot.parse(config, line));
                 } catch (RuntimeException e) {
                     bad++;
                 }
@@ -325,17 +320,21 @@ public final class ShotLog {
         if (bad > 0 && keepOldFile()) problem = "有 " + bad + " 筆看不懂，原本的檔案另外留著";
     }
 
+    private File file(String suffix) {
+        return new File(folder, kFileNames[side] + ".csv" + suffix);
+    }
+
     /** 現在的檔案改名（加上時間） */
     private boolean keepOldFile() {
-        File file = new File(folder, kFileName);
-        if (!file.exists() || file.renameTo(new File(folder, "swerve_shots_" + System.currentTimeMillis() + ".csv"))) return true;
+        File file = file("");
+        if (!file.exists() || file.renameTo(new File(folder, kFileNames[side] + "_" + System.currentTimeMillis() + ".csv"))) return true;
         problem = "舊的記錄檔改不了名，沒有清掉";
         return false;
     }
 
     /** 先寫到另一個檔再換過去：寫到一半斷電，舊的還在 */
     private void save() {
-        File file = new File(folder, kFileName), next = new File(folder, kFileName + ".tmp");
+        File file = file(""), next = file(".tmp");
         problem = "";
         folder.mkdirs();
         try (Writer writer = new OutputStreamWriter(new FileOutputStream(next), StandardCharsets.UTF_8)) {
@@ -349,113 +348,78 @@ public final class ShotLog {
     }
 
     // =====================================================================
-    // 5. 算瞄準點與轉速
+    // 5. 算轉速表
     // =====================================================================
 
-    /** 全部的記錄一起算 */
     public Fit fit() {
         Fit fit = new Fit();
         int count = shots.size();
-        if (count < kMinShots) {
-            fit.problem = count == 0 ? "還沒有記錄" : "再記 " + (kMinShots - count) + " 筆就能算";
-            return fit;
+        fit.inches = new double[count];
+        fit.offRpm = new double[count];
+        Arrays.fill(fit.offRpm, Double.NaN);
+        double[] baseRpm = new double[count];   // 扣掉角度修正後的轉速，距離表用這個算
+        for (int i = 0; i < count; i++) {
+            Shot shot = shots.get(i);
+            baseRpm[i] = shot.rpm - angleRpm(shot.alliance, shot.half, shot.xInches, shot.yInches, Math.toRadians(shot.headingDeg));
+            // ! 距離要量到比賽時會瞄的那一點，不是試射時瞄的點，比賽時才會查到一樣的轉速
+            fit.inches[i] = distanceInches(config, shot.alliance, shot.half, shot.xInches, shot.yInches, Math.toRadians(shot.headingDeg));
         }
-        fit.doubtAim = new boolean[count];
-        fit.doubtRpm = new boolean[count];
-        fitAim(fit);
-        fitRpm(fit);
+        double[][] table = tableOf(fit.inches, baseRpm, -1);
+        if (count < kMinShots) {
+            fit.problem = count == 0 ? "還沒有記錄" : "再到最遠（或最近）的位置記 1 筆就能算";
+        } else if (toCm(table[0][table[0].length - 1] - table[0][0]) < kMinSpreadCm) {
+            fit.problem = "距離都太接近，換遠一點或近一點再記";
+        }
+        if (!fit.problem.isEmpty()) return fit;
+        fit.tableInches = table[0];
+        fit.tableRpm = table[1];
+
+        // 5-1 每一筆拿掉一次，用其他的猜它：頭尾那兩格沒有兩邊可以猜，不算
+        for (int i = 0; i < count; i++) {
+            double[][] others = tableOf(fit.inches, baseRpm, i);
+            double at = fit.inches[i];
+            if (others[0].length < 2 || at < others[0][0] || at > others[0][others[0].length - 1]) continue;
+            fit.offRpm[i] = baseRpm[i] - Flywheel.rpmForDistance(others[0], others[1], at);
+        }
         return fit;
     }
 
-    /** 5-1 瞄準點：先當作一個點，再試直線、弧線 */
-    private void fitAim(Fit fit) {
-        int count = shots.size();
-        fit.path = Path.of(shots, 0, 0, null);
-        fit.aimOffCm = fit.path.guessErrors(shots);
-        fit.aimErrorCm = rms(fit.aimOffCm);
-        for (int bends = 1; bends <= 2; bends++) {
-            if (count < (bends == 1 ? kMinLineShots : kMinArcShots)) break;
-            double wanted = kPathRatio * fit.aimErrorCm;
-            for (int by = 0; by < 2; by++) {
-                Path path = Path.of(shots, bends, by, null);
-                if (path == null || path.lengthCm() < kMinPathCm) continue;
-                double[] off = path.guessErrors(shots);
-                double error = rms(off);
-                if (!(error < wanted)) continue;
-                wanted = error;
-                fit.path = path;
-                fit.aimErrorCm = error;
-                fit.aimOffCm = off;
+    /** 記錄照距離排好，很近的併成一格 {距離 in, 轉速 RPM}；skip = 不要用第幾筆 */
+    private double[][] tableOf(double[] inches, double[] baseRpm, int skip) {
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < inches.length; i++) if (i != skip) order.add(i);
+        order.sort((a, b) -> Double.compare(inches[a], inches[b]));
+        double[] dist = new double[order.size()], rpm = new double[order.size()];
+        int size = 0;
+        for (int from = 0, to; from < order.size(); from = to) {
+            double sumInches = 0.0, sumRpm = 0.0;
+            for (to = from; to < order.size() && toCm(inches[order.get(to)] - inches[order.get(from)]) <= kSameSpotCm; to++) {
+                sumInches += inches[order.get(to)];
+                sumRpm += baseRpm[order.get(to)];
             }
+            dist[size] = Math.round(sumInches / (to - from) * 10.0) / 10.0;
+            rpm[size++] = Math.round(sumRpm / (to - from));
         }
-        for (int i = 0; i < count && count >= 5; i++) {
-            Path others = Path.of(shots, fit.path.bends, fit.path.by, shots.get(i));
-            if (others == null) continue;
-            double sum = 0.0;
-            for (Shot shot : shots) {
-                if (shot != shots.get(i)) sum += square(others.offCm(shot));
-            }
-            if (fit.aimOffCm[i] > Math.max(kDoubtCm, 4.0 * Math.sqrt(sum / (count - 1)))) fit.doubtAim[i] = true;
-        }
+        return new double[][]{Arrays.copyOf(dist, size), Arrays.copyOf(rpm, size)};
     }
 
-    /** 5-2 多遠要幾 RPM */
-    private void fitRpm(Fit fit) {
-        // ! 距離要量到「算出來要瞄的點」，不是試射時瞄的點，比賽時才會查到一樣的轉速
-        int count = shots.size();
-        double[] cm = new double[count], rpm = new double[count];
-        double near = Double.POSITIVE_INFINITY, far = 0.0;
-        for (int i = 0; i < count; i++) {
-            Shot shot = shots.get(i);
-            double[] aim = fit.aimFor(shot.alliance, shot.half, shot.xInches, shot.yInches);
-            cm[i] = toCm(Math.hypot(aim[0] - shot.pivot[0], aim[1] - shot.pivot[1]));
-            rpm[i] = shot.rpm;
-            near = Math.min(near, cm[i]);
-            far = Math.max(far, cm[i]);
-        }
-        fit.distanceCm = cm;
-        if (far - near < kMinSpreadCm) {
-            fit.rpmProblem = "距離都太接近，換遠一點或近一點再記";
-            return;
-        }
+    /** 車子在這裡時，砲台轉軸到瞄準點的距離 (in)，算法跟比賽時一樣 */
+    private static double distanceInches(TurretConfig config, Alliance alliance, int half, double xInches, double yInches, double headingRad) {
+        AimTarget.RobotState robot = new AimTarget.RobotState();
+        robot.xInches = xInches;
+        robot.yInches = yInches;
+        robot.headingRad = headingRad;
+        double[] point = AimTarget.openingInHalf(alliance, half), pivot = robot.pivot(config);
+        return Math.hypot(point[0] - pivot[0], point[1] - pivot[1]);
+    }
 
-        for (Curve.Kind kind : Curve.Kind.values()) {
-            if (kind != Curve.Kind.LINE && count < 5) break;
-            Curve curve = Curve.of(kind, cm, rpm, -1);
-            if (curve == null || !curve.worksBetween(near, far)) continue;
-            double[] off = new double[count];
-            double sum = 0.0;
-            for (int i = 0; i < count; i++) {
-                Curve others = Curve.of(kind, cm, rpm, i);
-                off[i] = rpm[i] - (others == null ? curve : others).at(cm[i]);
-                sum += square(off[i]);
-            }
-            double error = Math.sqrt(sum / count);
-            if (Double.isNaN(error) || fit.curve != null && error >= kBetterRatio * fit.rpmError) continue;
-            fit.curve = curve;
-            fit.rpmError = error;
-            fit.offRpm = off;
-        }
-        if (fit.curve == null) {
-            fit.rpmProblem = "這些數字連不成一條線，再記幾個不同的距離";
-            return;
-        }
-
-        fit.tableInches = new double[kTableSize];
-        fit.tableRpm = new double[kTableSize];
-        for (int i = 0; i < kTableSize; i++) {
-            double at = near + (far - near) * i / (kTableSize - 1);
-            fit.tableInches[i] = Math.round(DistanceUnit.CM.toInches(at) * 10.0) / 10.0;
-            fit.tableRpm[i] = Math.round(fit.curve.at(at));
-        }
-
-        for (int i = 0; i < count && count >= 5; i++) {
-            Curve others = Curve.of(fit.curve.kind, cm, rpm, i);
-            if (others == null) continue;
-            double sum = 0.0;
-            for (int k = 0; k < count; k++) if (k != i) sum += square(rpm[k] - others.at(cm[k]));
-            if (Math.abs(fit.offRpm[i]) > Math.max(kDoubtRpm, 4.0 * Math.sqrt(sum / (count - 1)))) fit.doubtRpm[i] = true;
-        }
+    /** 車子在這裡時的角度修正 (RPM) */
+    private double angleRpm(Alliance alliance, int half, double xInches, double yInches, double headingRad) {
+        AimTarget.RobotState robot = new AimTarget.RobotState();
+        robot.xInches = xInches;
+        robot.yInches = yInches;
+        robot.headingRad = headingRad;
+        return Flywheel.angleRpm(side, AimTarget.seenDeg(alliance, half, robot.pivot(config)));
     }
 
     // =====================================================================
@@ -471,49 +435,42 @@ public final class ShotLog {
                 JSONObject one = new JSONObject().put("id", shot.id).put("time", shot.timeMs).put("red", shot.alliance == Alliance.RED)
                         .put("x", shot.xInches).put("y", shot.yInches).put("deg", shot.headingDeg).put("aimX", shot.aimXInches).put("aimY", shot.aimYInches)
                         .put("seen", numbers(shot.seenAim)).put("rpm", shot.rpm).put("actual", shot.actualRpm).put("testCm", shot.getDistanceCm())
-                        .put("cm", fit.distanceCm == null ? shot.getDistanceCm() : fit.distanceCm[i]);
-                if (fit.path != null) {
-                    one.put("doubt", fit.doubtAim[i] || fit.doubtRpm[i]).put("doubtAim", fit.doubtAim[i]).put("doubtRpm", fit.doubtRpm[i])
-                            .put("aimOff", fit.aimOffCm[i]);
-                }
-                if (fit.offRpm != null) one.put("off", fit.offRpm[i]);
+                        .put("cm", toCm(fit.inches[i])).put("angle", AimTarget.seenFromOpening(AimTarget.toOpening(shot.alliance, shot.half, shot.xInches, shot.yInches))[0])
+                        .put("doubt", Math.abs(fit.offRpm[i]) > kDoubtRpm);
+                if (!Double.isNaN(fit.offRpm[i])) one.put("off", fit.offRpm[i]);
                 list.put(one);
             }
             for (double[] corner : AimConstants.kOpeningInches) opening.put(numbers(corner));
             JSONObject json = new JSONObject().put("list", list).put("opening", opening).put("canUndo", !removed.isEmpty())
-                    .put("note", problem.isEmpty() ? note : "! " + problem).put("problem", fit.problem).put("rpmProblem", fit.rpmProblem);
+                    .put("side", side == Flywheel.kPairB ? 1 : 0)
+                    .put("prefix", side == Flywheel.kSingle ? "" : side == Flywheel.kPairA ? "PairA" : "Second").put("note", problem.isEmpty() ? note : "! " + problem).put("problem", fit.problem);
             if (!fit.problem.isEmpty()) return json;
-            json.put("aim", new JSONObject().put("text", fit.describeAim()).put("shape", fit.path.shape()).put("by", fit.path.by).put("line", fit.path.toLine())
-                    .put("offset", numbers(fit.getAimOffset())).put("path", numbers(fit.getAimPath())).put("errorCm", fit.aimErrorCm));
-            if (fit.curve == null) return json;
             JSONArray curve = new JSONArray();
-            double near = DistanceUnit.INCH.toCm(fit.tableInches[0]), far = DistanceUnit.INCH.toCm(fit.tableInches[kTableSize - 1]);
+            double near = fit.tableInches[0], far = fit.tableInches[fit.tableInches.length - 1];
             for (int i = 0; i <= 40; i++) {
                 double at = near + (far - near) * i / 40;
-                curve.put(new JSONArray().put(at).put(fit.curve.at(at)));
+                curve.put(new JSONArray().put(toCm(at)).put(Flywheel.rpmForDistance(fit.tableInches, fit.tableRpm, at)));
             }
-            return json.put("formula", fit.curve.describe()).put("rpmError", fit.rpmError).put("curve", curve)
-                    .put("tableIn", numbers(fit.tableInches)).put("tableRpm", numbers(fit.tableRpm));
+            return json.put("curve", curve).put("tableIn", numbers(fit.tableInches)).put("tableRpm", numbers(fit.tableRpm));
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    /** Driver Hub 上的實測畫面 */
-    public void addTelemetry(Telemetry telemetry) {
+    /** Driver Hub 上的實測畫面；label = 哪一座（單砲台是空字串） */
+    public void addTelemetry(Telemetry telemetry, String label) {
         if (!testing) {
-            telemetry.addLine("手把 2 按 Y = 開始實測（記轉速與瞄準點），已記 " + shots.size() + " 筆");
+            telemetry.addLine("電腦網頁「調整 → 實測」可以量最近、最遠的轉速，" + label + "已記 " + shots.size() + " 筆");
             if (!note.isEmpty()) telemetry.addLine(note);
             return;
         }
         AimTarget.RobotState robot = aim.getRobot();
-        telemetry.addLine("【實測中】手把 2：Y 結束");
-        telemetry.addData("轉速（LB 減 / RB 加）", "%.0f RPM，實際 %.0f", testRpm, flywheel.getCurrentRpm());
-        telemetry.addData("瞄準點（十字鍵移）", "離籃框正中央：裡 %.1f  左 %.1f cm", toCm(AimTarget.getAimOffset(0)), toCm(AimTarget.getAimOffset(1)));
+        telemetry.addLine("【實測中" + label + "】在電腦網頁記錄、結束");
+        telemetry.addData("轉速（十字鍵 上下 100、左右 50）", "%.0f RPM，實際 %.0f", testRpm, flywheel.getCurrentRpm());
         telemetry.addData("車子", "x %.1f  y %.1f cm，車頭 %.0f°，離瞄準點 %.0f cm", toCm(robot.xInches), toCm(robot.yInches),
                 Math.toDegrees(robot.headingRad), toCm(turret.getTarget().getDistanceInches()));
-        telemetry.addData("已記（A 記這一筆）", "%d 筆", shots.size());
-        telemetry.addData("瞄準點落在", fit.problem.isEmpty() ? fit.describeAim() : fit.problem);
+        telemetry.addData("這裡左右容許", "±%.1f°", aim.getOpeningToleranceDeg());
+        telemetry.addData("已記", "%d 筆%s", shots.size(), fit.problem.isEmpty() ? "，可以套用了" : "，" + fit.problem);
         if (!isPlaceKnown()) telemetry.addLine("! 還不知道車子在場地哪裡：先在電腦的場地圖上把車子擺好");
         if (!note.isEmpty()) telemetry.addLine(note);
     }
@@ -528,56 +485,12 @@ public final class ShotLog {
     // 7. 內部計算
     // =====================================================================
 
-    /** 平均差多少（平方平均再開根號） */
-    private static double rms(double[] errors) {
-        double sum = 0.0;
-        for (double error : errors) sum += error * error;
-        return Math.sqrt(sum / errors.length);
-    }
-
-    /** 四捨五入到小數 4 位：套用、寫進程式、比對用的都是同一個數字，才不會因為尾數被當成不一樣 */
-    private static double[] rounded(double... values) {
-        double[] result = new double[values.length];
-        for (int i = 0; i < values.length; i++) result[i] = Math.round(values[i] * 1e4) / 1e4;
-        return result;
-    }
-
-    /** 最小平方法 */
-    private static double[] leastSquares(double[][] basis, double[] wanted, int skip) {
-        int size = basis[0].length;
-        double[][] rows = new double[size][size + 1];
-        for (int k = 0; k < basis.length; k++) {
-            if (k == skip) continue;
-            for (int i = 0; i < size; i++) {
-                for (int j = 0; j < size; j++) rows[i][j] += basis[k][i] * basis[k][j];
-                rows[i][size] += basis[k][i] * wanted[k];
-            }
-        }
-        double[] scale = new double[size];
-        for (int i = 0; i < size; i++) scale[i] = rows[i][i];
-        for (int i = 0; i < size; i++) {
-            if (!(rows[i][i] > 1e-6 * scale[i])) return null;
-            for (int below = 0; below < size; below++) {
-                if (below == i) continue;
-                double ratio = rows[below][i] / rows[i][i];
-                for (int j = i; j <= size; j++) rows[below][j] -= ratio * rows[i][j];
-            }
-        }
-        double[] answer = new double[size];
-        for (int i = 0; i < size; i++) answer[i] = rows[i][size] / rows[i][i];
-        return answer;
-    }
-
-    private static double square(double value) {
-        return value * value;
-    }
-
     private static double toCm(double inches) {
         return DistanceUnit.INCH.toCm(inches);
     }
 
     // =====================================================================
-    // 8. 內部類別：Shot、Fit、Path、Curve
+    // 8. 內部類別：Shot、Fit
     // =====================================================================
 
     /** 一筆記錄 */
@@ -588,9 +501,9 @@ public final class ShotLog {
         final int half;
         final double xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm;
         final double[] pivot;
-        final double[] seenRobot, seenAim;
+        final double[] seenAim;
 
-        Shot(int id, long timeMs, Alliance alliance, int half, double xInches, double yInches, double headingDeg,
+        Shot(TurretConfig config, int id, long timeMs, Alliance alliance, int half, double xInches, double yInches, double headingDeg,
              double aimXInches, double aimYInches, double rpm, double actualRpm) {
             for (double value : new double[]{xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm}) {
                 if (Double.isNaN(value) || Double.isInfinite(value)) throw new IllegalArgumentException("不是數字");
@@ -607,13 +520,12 @@ public final class ShotLog {
             this.aimYInches = aimYInches;
             this.rpm = rpm;
             this.actualRpm = actualRpm;
-            seenRobot = AimTarget.seenFromOpening(AimTarget.toOpening(alliance, half, xInches, yInches));
             seenAim = AimTarget.toOpening(alliance, half, aimXInches, aimYInches);
             AimTarget.RobotState robot = new AimTarget.RobotState();
             robot.xInches = xInches;
             robot.yInches = yInches;
             robot.headingRad = Math.toRadians(headingDeg);
-            pivot = robot.pivot(TurretConstants.kMain);
+            pivot = robot.pivot(config);
         }
 
         /** 砲台轉軸到試射時瞄準點的距離 (cm) */
@@ -626,9 +538,9 @@ public final class ShotLog {
                     xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm);
         }
 
-        static Shot parse(String line) {
+        static Shot parse(TurretConfig config, String line) {
             String[] p = line.trim().split(",");
-            return new Shot(Integer.parseInt(p[0]), Long.parseLong(p[1]), Alliance.valueOf(p[2]), Integer.parseInt(p[3]),
+            return new Shot(config, Integer.parseInt(p[0]), Long.parseLong(p[1]), Alliance.valueOf(p[2]), Integer.parseInt(p[3]),
                     Double.parseDouble(p[4]), Double.parseDouble(p[5]), Double.parseDouble(p[6]), Double.parseDouble(p[7]),
                     Double.parseDouble(p[8]), Double.parseDouble(p[9]), Double.parseDouble(p[10]));
         }
@@ -637,204 +549,7 @@ public final class ShotLog {
     /** 算出來的結果 */
     public static final class Fit {
         public String problem = "";
-        public String rpmProblem = "";
-        Path path;                             // 瞄準點落在籃框的哪裡
-        public double aimErrorCm;
-        double[] aimOffCm;                     // 每一筆各差多少
         public double[] tableInches, tableRpm;
-        public double rpmError;
-        Curve curve;
-        double[] distanceCm, offRpm;
-        boolean[] doubtAim, doubtRpm;          // true = 這一筆跟其他的不合
-
-        /** 車子在這裡時算出來要瞄哪一點 {x, y}（場地座標，in），四個籃框都可以 */
-        public double[] aimFor(Alliance alliance, int half, double robotXInches, double robotYInches) {
-            if (path == null) return null;
-            double[] goal = AimTarget.goalInHalf(alliance, half, path.middle);
-            return Arrays.copyOf(AimTarget.pathAim(alliance, half, goal, path.pack(), robotXInches, robotYInches, 0, 0), 2);
-        }
-
-        public double[] getAimOffset() {
-            return rounded(path.middle);
-        }
-
-        public double[] getAimPath() {
-            return rounded(path.pack());
-        }
-
-        /** 這個距離要幾 RPM */
-        public double rpmFor(double cm) {
-            if (curve == null) return Double.NaN;
-            double near = toCm(tableInches[0]), far = toCm(tableInches[kTableSize - 1]);
-            return curve.at(Math.max(near, Math.min(far, cm)));
-        }
-
-        /** 一句話說明瞄準點落在哪裡 */
-        public String describeAim() {
-            if (path.shape().equals("點")) {
-                int more = kMinLineShots - aimOffCm.length;
-                return more > 0 ? "先當作一個點；再記 " + more + " 筆，才看得出是不是一條線" : "一個點：車子在哪裡都瞄同一點";
-            }
-            double[] from = path.at(-1.0), to = path.at(1.0);
-            double in = to[0] - from[0], left = to[1] - from[1], size = Math.hypot(in, left);
-            String text = String.format(Locale.US, "一條%s，長 %.0f cm：", path.shape(), path.lengthCm());
-            if (toCm(size) < 0.5 * path.lengthCm()) return text + (path.by == 0 ? "車子在正前方和兩邊，要瞄不同的地方" : "中間的距離和遠近兩端，要瞄不同的地方");
-            text += path.by == 0 ? "車子越往左開，瞄得越往" : "車子離得越遠，瞄得越往";
-            if (Math.abs(left) > 0.3 * size) text += left > 0 ? "左" : "右";
-            if (Math.abs(in) > 0.3 * size) text += (Math.abs(left) > 0.3 * size ? "、" : "") + (in > 0 ? "裡面" : "外面");
-            return text;
-        }
-    }
-
-    /** 瞄準點在籃框裡走的路：0 次 = 一個點、1 次 = 直線、2 次 = 弧線 */
-    static final class Path {
-        final int bends, by;
-        final double center, reach;            // 量過的範圍：中間值、一半（deg 或 in）
-        final double[] middle = new double[2];       // 路徑中間那一點，四個籃框共用
-        final double[][] move = new double[2][2];
-
-        private Path(int bends, int by, double center, double reach) {
-            this.bends = bends;
-            this.by = by;
-            this.center = center;
-            this.reach = reach;
-        }
-
-        /** 用 skip 以外的記錄算 */
-        static Path of(List<Shot> shots, int bends, int by, Shot skip) {
-            double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
-            for (Shot shot : shots) {
-                low = Math.min(low, shot.seenRobot[by]);
-                high = Math.max(high, shot.seenRobot[by]);
-            }
-            if (bends > 0 && high - low < 1.0) return null;
-            Path path = new Path(bends, by, (low + high) / 2.0, bends == 0 ? 1.0 : (high - low) / 2.0);
-            double[][] basis = new double[shots.size()][1 + bends];
-            double[][] wanted = new double[2][shots.size()];
-            for (int i = 0; i < basis.length; i++) {
-                Shot shot = shots.get(i);
-                double t = (shot.seenRobot[by] - path.center) / path.reach;
-                for (int k = 0; k <= bends; k++) basis[i][k] = Math.pow(t, k);
-                wanted[0][i] = shot.seenAim[0];
-                wanted[1][i] = shot.seenAim[1];
-            }
-            for (int axis = 0; axis < 2; axis++) {
-                double[] k = leastSquares(basis, wanted[axis], shots.indexOf(skip));
-                if (k == null) return null;
-                path.middle[axis] = k[0];
-                for (int i = 0; i < bends; i++) path.move[axis][i] = k[1 + i];
-            }
-            return path;
-        }
-
-        /** t = -1 ~ 1（量過的一端到另一端）時，離中間那一點多遠 */
-        double[] at(double t) {
-            return new double[]{t * (move[0][0] + move[0][1] * t), t * (move[1][0] + move[1][1] * t)};
-        }
-
-        double offCm(Shot shot) {
-            double[] at = at(Math.max(-1.0, Math.min(1.0, (shot.seenRobot[by] - center) / reach)));
-            return toCm(Math.hypot(middle[0] + at[0] - shot.seenAim[0], middle[1] + at[1] - shot.seenAim[1]));
-        }
-
-        /** 每一筆都拿掉一次，用其他的猜它，差幾 cm */
-        double[] guessErrors(List<Shot> shots) {
-            double[] errors = new double[shots.size()];
-            for (int i = 0; i < errors.length; i++) {
-                Path others = Path.of(shots, bends, by, shots.get(i));
-                errors[i] = others == null ? 1e3 : others.offCm(shots.get(i));
-            }
-            return errors;
-        }
-
-        double lengthCm() {
-            double sum = 0.0;
-            for (int i = 0; i < 20; i++) {
-                double[] a = at(-1.0 + i / 10.0), b = at(-0.9 + i / 10.0);
-                sum += Math.hypot(b[0] - a[0], b[1] - a[1]);
-            }
-            return toCm(sum);
-        }
-
-        /** 看形狀，不看幾次：二次的如果幾乎不彎，也叫直線 */
-        String shape() {
-            if (bends == 0) return "點";
-            double[] from = at(-1.0), to = at(1.0);
-            double dx = to[0] - from[0], dy = to[1] - from[1], size = Math.hypot(dx, dy), most = 0.0;
-            for (int i = 1; i < 20; i++) {
-                double[] on = at(-1.0 + i / 10.0);
-                double x = on[0] - from[0], y = on[1] - from[1];
-                most = Math.max(most, size < 1e-6 ? Math.hypot(x, y) : Math.abs(x * dy - y * dx) / size);
-            }
-            return toCm(most) < kMinPathCm / 2.0 ? "直線" : "弧線";
-        }
-
-        /** 排成 AimConstants.kAimPath 的順序 */
-        double[] pack() {
-            if (bends == 0) return new double[]{0, 0, 1, 0, 0, 0, 0};   // 一個點：看什麼移都沒有差別
-            return new double[]{by, center, reach, move[0][0], move[0][1], move[1][0], move[1][1]};
-        }
-
-        JSONArray toLine() throws JSONException {
-            JSONArray line = new JSONArray();
-            for (int i = 0; i <= (bends == 0 ? 0 : 20); i++) {
-                double[] on = at(bends == 0 ? 0.0 : -1.0 + i / 10.0);
-                line.put(new JSONArray().put(middle[0] + on[0]).put(middle[1] + on[1]));
-            }
-            return line;
-        }
-    }
-
-    /** 距離 d (cm) → 轉速 (RPM) */
-    static final class Curve {
-        enum Kind {
-            LINE,   // a + b·d
-            SPIN,
-            BOW     // a + b·d + c·d²
-        }
-
-        private final Kind kind;
-        private final double[] k;
-
-        private Curve(Kind kind, double[] k) {
-            this.kind = kind;
-            this.k = k;
-        }
-
-        static Curve of(Kind kind, double[] cm, double[] rpm, int skip) {
-            double[][] basis = new double[cm.length][];
-            double[] wanted = new double[cm.length];
-            for (int i = 0; i < cm.length; i++) {
-                double d = cm[i] / 100.0;
-                basis[i] = kind == Kind.LINE ? new double[]{1, d} : new double[]{1, d, d * d};
-                wanted[i] = kind == Kind.SPIN ? square(1000.0 * cm[i] / rpm[i]) : rpm[i];
-            }
-            double[] k = leastSquares(basis, wanted, skip);
-            return k == null ? null : new Curve(kind, k);
-        }
-
-        double at(double cm) {
-            double d = cm / 100.0, sum = k[0] + k[1] * d + (k.length > 2 ? k[2] * d * d : 0.0);
-            return kind == Kind.SPIN ? 1000.0 * cm / Math.sqrt(sum) : sum;
-        }
-
-        boolean worksBetween(double near, double far) {
-            for (int i = 0; i <= 40; i++) if (!(at(near + (far - near) * i / 40) > 0.0)) return false;
-            return true;
-        }
-
-        String describe() {
-            String a = number(k[0]), b = signed(k[1] / 100.0) + " × d", c = k.length > 2 ? signed(k[2] / 1e4) + " × d²" : "";
-            return kind == Kind.SPIN ? "RPM = 1000 × d ÷ √(" + a + b + c + ")" : "RPM = " + a + b + c;
-        }
-
-        private static String signed(double value) {
-            return (value < 0 ? " − " : " + ") + number(Math.abs(value));
-        }
-
-        private static String number(double value) {
-            double size = Math.abs(value);
-            return String.format(Locale.US, size >= 100 ? "%.0f" : size >= 1 ? "%.2f" : "%.5f", value);
-        }
+        double[] inches, offRpm;               // 每一筆：距離、用其他筆猜差幾 RPM（NaN = 沒得猜）
     }
 }

@@ -108,11 +108,11 @@ final class TurretRig {
         hardware.advance(loopSec);
     }
 
-    /** 只給有 AimTarget 的用：動畫一點裡砲台的那 7 個數字，順序見 SwerveDesktopSim.filmRow() */
+    /** 只給有 AimTarget 的用：動畫一點裡砲台的那 9 個數字，順序見 SwerveDesktopSim.filmRow() */
     double[] filmValues() {
-        double deg = Math.toDegrees(physics.turretAngleRad), offDeg = Math.IEEEremainder(turret.getTargetDeg() - deg, 360.0);
-        double[] drift = turret.getTarget().getDrift();
-        return new double[]{xInches, yInches, deg, offDeg, DistanceUnit.INCH.toCm(turret.getTarget().getDistanceInches()), drift[0], drift[1]};
+        double deg = Math.toDegrees(physics.turretAngleRad) - turret.getAngleTrimDeg(), offDeg = Math.IEEEremainder(turret.getTargetDeg() - deg, 360.0);
+        double[] drift = turret.getTarget().getDrift(), point = turret.getTarget().getPoint();
+        return new double[]{xInches, yInches, deg, offDeg, DistanceUnit.INCH.toCm(turret.getTarget().getDistanceInches()), drift[0], drift[1], point[0], point[1]};
     }
 
     /** 單位 deg，-180 ~ 180 */

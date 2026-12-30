@@ -14,6 +14,51 @@
 
 - 目前開發的是 `Swerve_TEST_FILE/Simple_Swerve_Structure`；沒有特別指定時改這裡，其他版本當參考。
 
+## Skill 主動使用
+
+使用者提到下列事情時，**不用等指名**，先呼叫對應的 Skill 再動手。小問答或一行修改不用。
+
+### 1. 網頁與介面（調參網頁、模擬器 UI/UX）
+
+| 提到的事                   | Skill                            |
+| -------------------------- | -------------------------------- |
+| 設計、改版、美化、檢查介面 | `impeccable:impeccable`          |
+| 從零做新頁面、要定視覺風格 | `frontend-design:frontend-design` |
+| 畫圖表、曲線、儀表板       | `dataviz`                        |
+
+### 2. 程式設計
+
+| 提到的事                 | Skill                                |
+| ------------------------ | ------------------------------------ |
+| 寫、改、重構程式         | `ponytail:ponytail`                  |
+| 改完 Swerve 程式要驗證   | `swerve-edit-verify:swerve-edit-verify`（依子專案規則，非重大的檔案結構更改免） |
+| 有錯誤、行為不對         | `engineering:debug`                  |
+| 審查這次的修改           | `ponytail:ponytail-review`           |
+| 測試要怎麼做             | `engineering:testing-strategy`       |
+| 實際啟動程式、截圖確認   | `run`                                |
+
+### 3. 整體專案設計
+
+| 提到的事                       | Skill                        |
+| ------------------------------ | ---------------------------- |
+| 新功能或新機構的架構規劃       | `engineering:system-design`  |
+| 兩種做法要選一個、記錄決定     | `engineering:architecture`   |
+| 整理、重構的優先順序           | `engineering:tech-debt`      |
+| 整個專案健檢、找可刪的東西     | `ponytail:ponytail-audit`    |
+
+### 4. 文件與文字
+
+| 提到的事                 | Skill                       |
+| ------------------------ | --------------------------- |
+| 寫 README、操作說明      | `engineering:documentation` |
+| 潤稿、去 AI 味、介面文案 | `speak-human-tw`            |
+
+## 模擬器版面
+
+- 桌面寬度下，模擬器每個分頁都**不能往下捲**：東西一個畫面放完，放不下的收進分頁、「畫面」選單，或在自己的框裡捲。
+- 只露出必要資訊，能收的收起來。
+- 顏色固定用這一組，主色黃，其他當輔色：底 `#232023`、黃 `#F8DA78`、粉紅 `#EE6C8A`、橘 `#EF9E72`、綠 `#B1DC80`、青 `#8EDCE6`、紫 `#A99DEB`。
+
 ## 程式平台
 
 - 這是 **FTC** 專案（FTC SDK 12.0），不是 FRC。

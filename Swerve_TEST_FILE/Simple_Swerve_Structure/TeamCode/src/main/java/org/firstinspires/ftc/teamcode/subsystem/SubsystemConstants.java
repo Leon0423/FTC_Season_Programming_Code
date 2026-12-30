@@ -42,6 +42,9 @@ public final class SubsystemConstants {
         // TODO: 換機器要重新確認名稱、方向與編碼器格數
         public static final String kMotorName = "shooter";
         public static final DcMotorSimple.Direction kDirection = DcMotorSimple.Direction.REVERSE;
+        // TODO: 雙砲台第二座的名稱與方向是暫定的，接好後確認
+        public static final String kSecondMotorName = "shooter2";
+        public static final DcMotorSimple.Direction kSecondDirection = DcMotorSimple.Direction.REVERSE;
         public static final double kTicksPerRev = 28.0;             // 馬達編碼器一圈的格數
 
         // 3-1 馬達內建的轉速 PIDF（SDK 自己的單位：32767 = 全功率，誤差與目標用 格/s 計）
@@ -55,10 +58,23 @@ public final class SubsystemConstants {
         public static final double kReadyToleranceRpm = 100.0;
 
         // 3-3 距離 → 轉速（兩個陣列格數要一樣，距離由小到大；用「實測」量）
+        // 最少填最近、最遠兩格，中間照拋物線補；中間不準就在那裡多量一格
         // ! 超出表格範圍時固定用頭尾的轉速，不會往外推算
-        // ? 49 in 比前後兩點連線高約 110 RPM，是否為量測誤差？
-        public static final double[] kDistanceInches = {37.1, 42.3, 47.6, 52.8, 58.1, 63.4, 68.6, 73.9, 79.1};
-        public static final double[] kRpm = {3724, 3771, 3818, 3865, 3912, 3960, 4007, 4054, 4101};
+        public static final double[] kDistanceInches = {22.4, 48.8, 72.6};
+        public static final double[] kRpm = {2800, 3400, 4000};
+        // 單砲台、雙砲台 A、雙砲台 B 各一份，互不影響（上面那兩行是單砲台的）
+        // TODO: 雙砲台 A、B 自己的表，雙砲台模式用「實測」選哪一座量
+        public static final double[] kPairADistanceInches = {22.4, 48.8, 72.6};
+        public static final double[] kPairARpm = {2800, 3400, 4000};
+        public static final double[] kSecondDistanceInches = {22.4, 48.8, 72.6};
+        public static final double[] kSecondRpm = {2800, 3400, 4000};
+
+        // 角度修正：查完距離表再加多少 RPM。角度 = 從開口看車子在哪（正前方 0、往左為正），兩格中間直線補
+        // TODO: 實車量：同一距離換角度射，跟正前方差多少就填多少；換籃框或射手要重量
+        public static final double[] kAngleDeg = {-60.0, -30.0, 0.0, 30.0, 60.0};   // 單位 deg，由小到大
+        public static final double[] kAngleRpm = {0.0, 0.0, 0.0, 0.0, 0.0};         // 單砲台；範圍 -500 ~ 500
+        public static final double[] kPairAAngleRpm = {0.0, 0.0, 0.0, 0.0, 0.0};    // 雙砲台 A；範圍 -500 ~ 500
+        public static final double[] kSecondAngleRpm = {0.0, 0.0, 0.0, 0.0, 0.0};   // 雙砲台 B；範圍 -500 ~ 500
 
         // 全部都射太短 → 加；太遠 → 減；只有某個距離不準才改上面的表
         public static final double kRpmOffset = 0.0;                // 範圍 -500 ~ 500
@@ -82,15 +98,6 @@ public final class SubsystemConstants {
         public static final double[] kBlueLeftGoalInches = {55.5, 59.0};    // x < 72 那一半
         public static final double[] kBlueRightGoalInches = {88.5, 59.0};   // x > 72 那一半
 
-        // 4-1-1 瞄準點離開口正中央多遠 {往場地中央（裡面）, 往左（站在車子那邊面對開口）}（單位 in）
-        // TODO: 換發射機構要重新實測
-        public static final double[] kAimOffsetInches = {0.075, -0.371};
-
-        // 4-1-2 瞄準點沿著籃框裡的一條直線或弧線移（只有瞄點 POINT 用）
-        // ! 由「實測」算出來再寫進來，不要自己填；後面四個都是 0 = 永遠瞄同一點
-        // {看什麼移（0 = 方向 deg、1 = 距離 in）, 中間值, 一半範圍, 往裡一次, 往裡二次, 往左一次, 往左二次}
-        public static final double[] kAimPath = {0, 0, 1, 0, 0, 0, 0};
-
         // 4-2 過半場超過這麼遠才換瞄準點，避免停在半場線上時來回跳（鎖死，不調）
         public static final double kFieldInches = 144.0;
         public static final double kHalfSwitchInches = 3.0;
@@ -98,30 +105,20 @@ public final class SubsystemConstants {
         public static final double kMinAimDistanceInches = 1.0;
         // 邊跑邊射的補償：往車子移動方向偏 = 調大；往反方向偏 = 調小；0 = 不補償
         // TODO: 用手機慢動作量球從出口到進框的時間
-        public static final double kBallFlightSec = 0.6;            // 估計值
+        // * 只填這一個距離的，其他距離照「距離 ÷ 轉速」換算（固定仰角時飛行時間就跟它成正比）：近的短、遠的長
+        public static final double kBallFlightSec = 0.6;            // 估計值，範圍 0 ~ 1.5
+        public static final double kBallFlightInches = 48.8;        // 上面那個時間是離多遠時量的
         // ! 補償量不可以濾波：球帶走的是出手那一刻的車速，慢慢跟會讓全速來回時的落點從偏 16 cm 變成 60 cm（模擬）
 
-        // 4-4 瞄準線：正中央往兩邊各這麼多（鎖死，不調）
+        // 4-4 開口中心線的一半長，畫場地圖用（鎖死，不調）
         public static final double kLineHalfInches = 5.0;
-        public enum AimMode {
-            POINT,   // 瞄點：永遠瞄正中央
-            LINE,    // 瞄線：正前方瞄正中央，越往旁邊開越往線的遠端移
-            CHORD,   // 最長線：從車子往開口掃，球經過開口最長的那條線，瞄它的正中間
-            PROJECTION   // 正射影：正面瞄底邊正中間，在旁邊就瞄遠側的三分之一；太斜時瞄回正中間
-        }
-
-        public static final AimMode kAimMode = AimMode.PROJECTION;
-        // 正射影：車子超出籃框寬度後，再開這麼遠就完全移到三分之一（鎖死，不調）；慢慢移，砲台才不會來回跳
-        static final double kThirdSlideInches = 5.0;
-        // 車子離開口正前方這麼遠就移到線的端點（鎖死，不調）
-        public static final double kLineFullInches = 48.0;
         // 開口的五個角，俯視、相對開口正中央 {往場地中央, 左右}（鎖死，不調）
-        static final double[][] kOpeningInches = {{-2.8, -10.0}, {1.0, -10.0}, {4.2, 0.0}, {1.0, 10.0}, {-2.8, 10.0}};
-        // 4-5 雙砲台：兩條瞄準線在目標處隔多遠；越大越不會相撞，但越容易射偏
-        public static final double kPairGapInches = 4.5;
-        public static final double kBallInches = 3.6;               // 最大的球（NECTAR）直徑：隔得比這個近就會相撞
-        // 4-6 兩座幾乎前後排成一直線時，左右差超過這麼多才對調，避免來回跳（鎖死，不調）
-        public static final double kPairSwitchInches = 0.25;
+        public static final double[][] kOpeningInches = {{-2.8, -10.0}, {1.0, -10.0}, {4.2, 0.0}, {1.0, 10.0}, {-2.8, 10.0}};
+        public static final double kBallInches = 3.6;               // 最大的球（NECTAR）直徑
+        // 4-5 雙砲台瞄哪裡：true = 雙點（截面積中心左右各一點），false = 單點（都瞄截面積中心）
+        // ! 兩座共用一顆送球輪，球會一起出去：單點時兩顆球可能在籃框前相撞
+        public static final boolean kPairTwoPoints = true;
+        public static final double kPairGapInches = 5.4;            // 單位 in，範圍 0 ~ 10（5.4 = 1.5 顆大球）：雙點時兩點隔多遠（離中心各一半）；越大越靠近開口邊緣
     }
 
     // =====================================================================
@@ -184,11 +181,16 @@ public final class SubsystemConstants {
         public static final double kDirection = 1.0;               // 伺服正方向：逆時針 +1，順時針 -1
         public static final double kOffsetXInches = -1.5;           // 砲台轉軸相對車子中心（前為正）
         public static final double kOffsetYInches = 0.0;            // 同上（左為正）
+        // TODO: 實車試射後填；每個方向都往同一邊偏同樣多才調這個
+        public static final double kAngleTrimDeg = 0.0;             // 單位 deg，範圍 -15 ~ 15：球偏右 → 加；偏左 → 減
         public static final double kReadyToleranceDeg = 3.0;        // 差這麼多以內算瞄準了，要比 kDeadbandDeg 大
 
         // 6-2 SERVO 型
         public static final double kGearRatio = 10.0 / 11.0;        // 砲台齒數 / 伺服齒數
-        public static final double kServoRangeDeg = 350.0;          // position 0 → 1 伺服轉多少
+        // TODO: 換伺服要重量：正前方準、轉越多偏越多才調這個
+        public static final double kServoRangeDeg = 350.0;          // 單位 deg，範圍 280 ~ 400，position 0 → 1 伺服轉多少：砲台轉不夠 → 減；轉過頭 → 加
+        // TODO: 用手機慢動作量砲台轉 180° 花多久
+        public static final double kServoSpeedDegPerSec = 300.0;    // 估計值，範圍 100 ~ 600：還沒轉到就射 → 減
         // TODO: 換機器要重量：即時調整「砲台」選「量伺服」，量法見 README 第 5 節
         public static final double kCenterPosition = 0.27;          // 砲台朝正前方時的 position
         // ! 0 ~ 1 = 還沒量，程式會讓伺服轉到底，可能扯到線或撞到
@@ -205,6 +207,8 @@ public final class SubsystemConstants {
         public static final double kAnalogMaxVolts = 3.3;           // 對應 360°
         public static final double kEncoderDirection = 1.0;         // 逆時針轉時角度變大 +1，變小 -1
         public static final double kEncoderOffsetDeg = 0.0;         // 單位 deg，範圍 0 ~ 360：朝正前方時的原始角度
+        // ! 編碼器在伺服裡 = kGearRatio；直接裝在砲台上 = 1.0。填錯會轉越多偏越多
+        public static final double kEncoderGearRatio = kGearRatio;  // 砲台轉一圈，編碼器轉幾圈
         // ! 兩端 = 線還沒拉緊的地方，到了就會往回轉。還沒量（-180、180）時，只在「開機位置」左右各 170° 內轉
         // ! 編碼器不知道線已經繞了幾圈：每次按 INIT 前，砲台要在正前方附近、線是鬆的
         public static final double kMinAngleDeg = -180.0;           // 單位 deg，範圍 -310 ~ -30（還沒量 = -180）
@@ -219,11 +223,32 @@ public final class SubsystemConstants {
         public static final double kMaxPower = 1.0;                 // 範圍 0.1 ~ 1：衝過頭會拉到線就調小
         public static final double kDeadbandDeg = 1.5;              // 單位 deg，範圍 0.5 ~ 2.5：停著會抖就調大，停不準就調小
 
-        // 6-5 車上有哪幾座砲台：一座一行；第二座例如 kSecond = new TurretConfig("turn2", 3.5, 0.0, -1.0, 0.5)
+        // 6-5 單砲台車
         public static final TurretConfig kMain = kType == Type.SERVO
                 ? new TurretConfig(kServoName, kOffsetXInches, kOffsetYInches, kDirection, kCenterPosition)
                 : new TurretConfig(kServoName, kEncoderName, kOffsetXInches, kOffsetYInches, kDirection,
                         kEncoderDirection, kEncoderOffsetDeg, kMinAngleDeg, kMaxAngleDeg);
+
+        // 6-6 雙砲台車：A 在前、B 在後，種類跟 kType 一樣；兩端、全程、提前量、增益兩座共用
+        // TODO: B 的伺服名稱、方向、正前方，和兩座的前後位置都是暫定的，要實車量
+        // TODO: 實車試射後填；A、B 各修各的，單砲台用 6-1 的 kAngleTrimDeg
+        public static final double kPairAAngleTrimDeg = 0.0;         // 單位 deg，範圍 -15 ~ 15：A 的球偏右 → 加；偏左 → 減
+        public static final double kSecondAngleTrimDeg = 0.0;       // 單位 deg，範圍 -15 ~ 15：B 的球偏右 → 加；偏左 → 減
+        public static final double kSecondCenterPosition = 0.27;    // B 朝正前方時的 position，範圍 0 ~ 1
+        public static final String kSecondServoName = "turn2";
+        public static final double kSecondDirection = 1.0;          // B 的伺服正方向：逆時針 +1，順時針 -1
+        // TODO: B 改用 CR 型時，編碼器的名稱、方向、零點要實車量
+        public static final String kSecondEncoderName = "turnEncoder2";
+        public static final double kSecondEncoderDirection = 1.0;
+        public static final double kSecondEncoderOffsetDeg = 0.0;   // 單位 deg，範圍 0 ~ 360：B 朝正前方時的原始角度
+        public static final TurretConfig kPairA = kType == Type.SERVO
+                ? new TurretConfig(kServoName, 3.5, 0.0, kDirection, kCenterPosition)
+                : new TurretConfig(kServoName, kEncoderName, 3.5, 0.0, kDirection,
+                        kEncoderDirection, kEncoderOffsetDeg, kMinAngleDeg, kMaxAngleDeg);
+        public static final TurretConfig kPairB = kType == Type.SERVO
+                ? new TurretConfig(kSecondServoName, -3.5, 0.0, kSecondDirection, kSecondCenterPosition)
+                : new TurretConfig(kSecondServoName, kSecondEncoderName, -3.5, 0.0, kSecondDirection,
+                        kSecondEncoderDirection, kSecondEncoderOffsetDeg, kMinAngleDeg, kMaxAngleDeg);
     }
 
     // =====================================================================

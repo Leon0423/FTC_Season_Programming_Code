@@ -24,8 +24,7 @@ public final class SampledPath {
     private static final double kMinSpeedMps = 0.10;          // 再急的彎也不會低於這個速度
     private static final double kMaxSharpTurnRad = Math.toRadians(120.0);
     private static final double kHeadingSmoothMeters = 0.15;  // 車頭開始轉、停止轉的地方
-    private static final double kWheelSpeedBudgetMps =        // 只用可達速度的 85%
-            DriveConstants.kMaxAchievableSpeedMps * 0.85;
+    private static final double kWheelSpeedBudgetMps = AutoConstants.kTopSpeedMps;
 
     // 1-2 每一點的資料（長度都是 count）
     final int count;

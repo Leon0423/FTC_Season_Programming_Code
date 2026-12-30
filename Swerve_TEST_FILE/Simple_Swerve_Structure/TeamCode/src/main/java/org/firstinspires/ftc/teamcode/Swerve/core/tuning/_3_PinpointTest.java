@@ -41,7 +41,7 @@ public class _3_PinpointTest extends LinearOpMode {
         // 3-2 INIT 和 START 後都能操作
         while (!isStopRequested()) {
             // 3-2-1 B：歸零
-            if (gamepad1.b && !lastB) pinpoint.resetPosAndIMU();
+            if (gamepad1.b && !gamepad1.start && !lastB) pinpoint.resetPosAndIMU();
             lastB = gamepad1.b;
 
             // 3-2-2 讀取並顯示

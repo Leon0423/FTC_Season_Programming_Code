@@ -79,40 +79,40 @@ public class Swerve_PedroAuto extends OpObject {
 
     /**
      * 2-1 所有路徑都寫在這裡
-     * ! 要繞過東西的曲線一定要限速：全速走曲線會往內切約 2 ~ 4 in（模擬值），可能撞到要繞開的東西
+     * ! 曲線會自動照彎度減速，但還是會往內切約 1 ~ 1.5 in（模擬值），不要貼著障礙物畫
      * ! 不能只原地轉（起點和終點同一點，INIT 會出錯）：要邊走邊轉，而且至少走 6 in
      * ! 走不到 6 in 又要轉很多時，到點那一刻車頭還沒轉完，動作不要放在這一段
      */
     // ! 要跟 Swerve_CustomAuto 的 buildPath() 是同一條路線，改這裡時那邊也要改
-    // * 限速 0.62 ≈ 1.47 m/s（自寫沒寫速度時的預設）、0.77 ≈ 1.85 m/s
+    // * 限速 1 = AutoConstants.kTopSpeedMps（≈ 1.79 m/s，跟自寫的上限一樣）、0.82 ≈ 1.47 m/s（自寫沒寫速度時的預設）
     private void buildSteps() {
         startPose = new Pose(136, 55, Math.toRadians(-90));
 
         addStep("第 1 段", line(new Pose(136, 55), new Pose(134, 10))
                 .linear(Math.toRadians(270), Math.toRadians(-90))
-                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.62)), kCollectWaitSec, () -> { })
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.82)), kCollectWaitSec, () -> { })
                 .whileDriving(0.0, this::startIntake);
         addStep("第 2 段", line(new Pose(134, 10), new Pose(35.5, 40))
                 .linear(Math.toRadians(270), Math.toRadians(175))
-                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.77)), 0, () -> { })
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(1.0)), 0, () -> { })
                 .thenShoot();
         addStep("第 3 段", line(new Pose(35.5, 40), new Pose(15.75, 48))
                 .linear(Math.toRadians(175), Math.toRadians(180))
-                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.77)), kCollectWaitSec, () -> { })
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(1.0)), kCollectWaitSec, () -> { })
                 .whileDriving(0.0, this::lowerRake)
                 .whileDriving(0.0, this::startIntake)
                 .thenShoot();
         addStep("第 4 段", line(new Pose(15.75, 48), new Pose(96, 24))
                 .linear(Math.toRadians(180), Math.toRadians(-35))
-                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.77)), 0, () -> { });
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(1.0)), 0, () -> { });
         addStep("第 5 段", line(new Pose(96, 24), new Pose(96, 14.96))
                 .linear(Math.toRadians(-35), Math.toRadians(-90))
-                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.77)), kCollectWaitSec, () -> { })
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(1.0)), kCollectWaitSec, () -> { })
                 .whileDriving(0.0, this::startIntake)
                 .thenShoot();
         addStep("第 6 段", curve(new Pose(96, 14.96), new Pose(76.5, 20.5), new Pose(40, 9))
                 .linear(Math.toRadians(270), Math.toRadians(90))
-                .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.77)), 0, () -> { })
+                .with(PedroConstants.foresightConfig.maxPathSpeed.at(1.0)), 0, () -> { })
                 .whileDriving(0.5, this::raiseRake);
     }
 

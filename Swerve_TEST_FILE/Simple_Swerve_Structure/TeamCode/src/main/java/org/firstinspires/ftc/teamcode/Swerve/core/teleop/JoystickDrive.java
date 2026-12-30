@@ -32,6 +32,8 @@ public final class JoystickDrive {
     public double refXMps, refYMps;
     // ! 煞車或急轉時抬頭 → 調小（停得比較遠、轉彎弧比較大）；太大等於沒限制。範圍 2 ~ 9 m/s²
     public double maxDecelMps2 = OIConstants.kTeleMaxDecelMps2;
+    // ! 起步時抬頭 → 調小（加速慢一點）。範圍 2 ~ 9 m/s²
+    public double maxAccelMps2 = OIConstants.kTeleMaxAccelMps2;
     private boolean driving = false;                    // true = 平移搖桿正在推
 
     // 1-3-2 搖桿全推的輪速（單位 m/s）
@@ -248,7 +250,7 @@ public final class JoystickDrive {
         }
 
         // 5-3 R 離實際速度太遠→ 拉回來一點，避免高速時直接逆轉馬達
-        // ! 其他情況要拉得比前進慢（kMaxPullMps2 < kTeleMaxAccelMps2），R 才一定會走到搖桿的方向；
+        // ! 其他情況要拉得比前進慢（kMaxPullMps2 < maxAccelMps2），R 才一定會走到搖桿的方向；
         // ! 否則被對手推著走、輪子零點歪、Pinpoint 方向填反時，R 會被帶走，車子變慢或越開越偏
         double leadX = refXMps - velX;
         double leadY = refYMps - velY;
@@ -260,11 +262,11 @@ public final class JoystickDrive {
             refYMps -= leadY / lead * pullMps;
         }
 
-        // 5-4 R 往目標走一步，每秒最多 kTeleMaxAccelMps2
+        // 5-4 R 往目標走一步，每秒最多 maxAccelMps2
         double gapX = targetX - refXMps;
         double gapY = targetY - refYMps;
         double gap = Math.hypot(gapX, gapY);
-        double stepMps = Math.min(gap, OIConstants.kTeleMaxAccelMps2 * dtSec);
+        double stepMps = Math.min(gap, maxAccelMps2 * dtSec);
         double stepX = gap < 1e-9 ? 0.0 : gapX / gap * stepMps;
         double stepY = gap < 1e-9 ? 0.0 : gapY / gap * stepMps;
         refXMps += stepX;

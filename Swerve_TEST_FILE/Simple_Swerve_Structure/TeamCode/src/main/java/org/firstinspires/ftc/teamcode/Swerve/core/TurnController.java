@@ -57,8 +57,9 @@ public final class TurnController {
         clearStall(lastCurrentRad);
     }
 
-    /** 算伺服功率 */
-    public double calculate(double targetRad, double currentRad, double dtSec, PidfGains gains, double halfSpeedPower) {
+    /** 算伺服功率；smallDeadband：true = 用自動行駛中的小死區 */
+    public double calculate(double targetRad, double currentRad, double dtSec, PidfGains gains, double halfSpeedPower,
+                            boolean smallDeadband) {
         // ! NaN 會一直留在濾波器裡，那顆輪子就再也不會轉，所以一出現就停下並重新開始
         if (Double.isNaN(targetRad) || Double.isNaN(currentRad)) {
             reset();
@@ -93,10 +94,12 @@ public final class TurnController {
         lastCurrentRad = currentRad;
         fresh = false;
 
-        // 2-2 死區遲滯：進 kTurningDeadbandRad、出 kTurningLeaveRad
+        // 2-2 死區遲滯：小於 enterRad 停下來，超過 leaveRad 才重新動
+        double enterRad = smallDeadband ? ModuleConstants.kDrivingTurnDeadbandRad : ModuleConstants.kTurningDeadbandRad;
+        double leaveRad = smallDeadband ? ModuleConstants.kDrivingTurnLeaveRad : ModuleConstants.kTurningLeaveRad;
         holding = holding
-                ? Math.abs(errorRad) < ModuleConstants.kTurningLeaveRad
-                : Math.abs(errorRad) < ModuleConstants.kTurningDeadbandRad
+                ? Math.abs(errorRad) < leaveRad
+                : Math.abs(errorRad) < enterRad
                         && Math.abs(wheelRateRadPerSec) < kHoldMaxRadPerSec
                         && Math.abs(targetRateRadPerSec) < kHoldMaxRadPerSec;
         if (holding) {

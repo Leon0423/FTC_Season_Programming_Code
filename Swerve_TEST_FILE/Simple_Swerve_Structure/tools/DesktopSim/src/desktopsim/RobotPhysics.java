@@ -19,6 +19,7 @@ public final class RobotPhysics {
     public double inertiaKgM2 = 0.30;
     public double tireMu = 0.9;
     public double cgHeightMeters = 0.15;
+    public double bodyDragArea = 0.18;               // 風阻係數 × 迎風面積 (m²)：1.1 × 0.36 m × 0.45 m
     public double stallForceNewtons = 36.7;
     public double stallAmps = 9.2;                   // 每顆馬達 12 V 堵轉電流
     public double rotorMassKg = 1.2;
@@ -35,9 +36,13 @@ public final class RobotPhysics {
 
     // 1-1-1 飛輪與砲台（假設值，調參練習用）
     public double flywheelFreeRpm = 6000.0;
-    public double flywheelFrictionPower = 0.05;      // 摩擦，換算成功率
-    public double flywheelTauSec = 1.0;              // 飛輪多重
-    public double ballDropRpm = 450.0;               // 一顆球帶走多少轉速
+    public double flywheelFrictionPower = 0.035;     // 軸承摩擦，換算成功率
+    public double flywheelAirPower = 0.03;           // 全速時空氣吃掉的功率，跟轉速平方成正比
+    public double flywheelStallNm = 0.144;           // 直驅馬達 12 V 堵轉扭力（1.47 kg·cm）
+    public double flywheelInertiaKgM2 = 2.3e-4;      // 飛輪 + 轉子的轉動慣量：約 180 g、直徑 72 mm 的實心輪 × 2
+    public double flywheelRadiusMeters = 0.036;
+    public double ballMassKg = 0.040;                // 大球（NECTAR 3.6 in）；手冊沒有寫重量，要秤
+    public double shotEfficiency = 0.4;              // 飛輪少掉的能量有多少變成球的動能，其餘是打滑的熱
     public double turretBreakaway = 0.06;            // 砲台伺服起動功率
     public double turretFullPower = 0.45;            // 達到全速的功率
     public double turretMaxRadPerSec = Math.toRadians(400.0);
@@ -45,6 +50,8 @@ public final class RobotPhysics {
     public double turretMaxRad = Double.POSITIVE_INFINITY;
     public double turretTauSec = 0.09;               // 砲台比輪子重
     public double turretServoLagSec = 0.08;
+    public double turretInertiaKgM2 = 0.006;         // 約 1.2 kg、半徑 10 cm 的圓盤
+    public double turretServoNm = 2.0;               // 伺服出力（扣掉齒輪比）
 
     // 1-2 輸入（功率 -1 ~ 1，已經是「輪子方向」：硬體反轉在 SimHardware 處理掉）
     public final double[] drivePower = new double[4];
@@ -90,6 +97,7 @@ public final class RobotPhysics {
     private static final double kStepSec = 0.00025;  // 積分步長
     private static final double kSlipRefMps = 0.06;  // 滑動速度多大時摩擦力飽和
     private static final double kGravity = 9.81;
+    private static final double kAirDensity = 1.2;   // 單位 kg/m³
     private static final double kWallStiffness = 20000;   // 單位 N/m，牆壁硬度
     private static final double kWallDamping = 800;       // 單位 N/(m/s)，撞牆不會彈回來
     private final double[] appliedTurnPower = new double[4];   // PWM 週期內真正輸出的功率
@@ -102,6 +110,7 @@ public final class RobotPhysics {
     private static final double[] kBallGapSec = {0.55, 0.30, 0.80, 0.40, 0.65};
     private int ballCount = 0;
     private double accelFx, accelFy;
+    double extraAmps = 0.0;                                 // 第二座飛輪吃的電
 
     // =====================================================================
     // 2. 推進時間
@@ -161,7 +170,9 @@ public final class RobotPhysics {
         double forward = vx * cos + vy * sin;
         double left = -vx * sin + vy * cos;
         double fx = 0, fy = 0, torque = 0, amps = 0.5;   // 0.5 A：Hub 本身
-        double normal = massKg * kGravity / 4;
+        // 加速時重量往後輪跑、轉彎時往外側跑：重心越高、輪距越短，差越多
+        double shiftX = massKg * (accelFx * cos + accelFy * sin) * cgHeightMeters / (2 * DriveConstants.kWheelBaseMeters);
+        double shiftY = massKg * (-accelFx * sin + accelFy * cos) * cgHeightMeters / (2 * DriveConstants.kTrackWidthMeters);
         double voltRatio = batteryVolts / DriveConstants.kNominalVoltageVolts;
 
         for (int i = 0; i < 4; i++) {
@@ -177,10 +188,11 @@ public final class RobotPhysics {
             double slipLong = wheelMps[i] - (groundX * ex + groundY * ey);
             double slipLat = -(-groundX * ey + groundY * ex);
             double slip = Math.hypot(slipLong, slipLat);
+            double normal = Math.max(0.0, massKg * kGravity / 4 - Math.signum(wheelX(i)) * shiftX - Math.signum(wheelY(i)) * shiftY);
             double grip = tireMu * normal / Math.max(slip, kSlipRefMps);
             double forceLong = grip * slipLong, forceLat = grip * slipLat;
             wheelSlipMps[i] = slip;
-            if (slip > kSlipRefMps) slipMeters += (slip - kSlipRefMps) * dt / 4;
+            if (slip > kSlipRefMps) slipMeters += (slip - kSlipRefMps) * dt * normal / (massKg * kGravity);   // 離地的輪子空轉不算
 
             // 3-5 馬達推力（換算到輪緣）
             double power = drivePower[i];
@@ -210,11 +222,12 @@ public final class RobotPhysics {
             torque += wheelX(i) * bodyFy - wheelY(i) * bodyFx;
         }
 
-        amps += stepMechanisms(dt, voltRatio);
+        amps += stepMechanisms(dt, voltRatio) + extraAmps;
 
         // 3-7 車體運動
-        double ax = (fx * cos - fy * sin + pushXNewtons + wallForce(x, vx, halfSpan(headingRad))) / massKg;
-        double ay = (fx * sin + fy * cos + pushYNewtons + wallForce(y, vy, halfSpan(headingRad - Math.PI / 2))) / massKg;
+        double drag = 0.5 * kAirDensity * bodyDragArea * Math.hypot(vx, vy);   // 再乘速度 = 風阻，方向跟車速相反
+        double ax = (fx * cos - fy * sin - drag * vx + pushXNewtons + wallForce(x, vx, halfSpan(headingRad))) / massKg;
+        double ay = (fx * sin + fy * cos - drag * vy + pushYNewtons + wallForce(y, vy, halfSpan(headingRad - Math.PI / 2))) / massKg;
         vx += ax * dt;
         vy += ay * dt;
         omega += torque / inertiaKgM2 * dt;
@@ -277,7 +290,9 @@ public final class RobotPhysics {
         if (!Double.isNaN(turretServoRad)) {
             double wanted = (turretServoRad - turretAngleRad) / turretServoLagSec;
             wanted = Math.max(-turretMaxRadPerSec, Math.min(turretMaxRadPerSec, wanted));
-            turretRateRadPerSec += (wanted - turretRateRadPerSec) * dt / (turretServoLagSec / 4.0);   // 除以 4 = 剛好不會衝過頭
+            double accelMax = turretServoNm / turretInertiaKgM2;
+            double accel = (wanted - turretRateRadPerSec) / (turretServoLagSec / 4.0);   // 除以 4 = 剛好不會衝過頭
+            turretRateRadPerSec += Math.max(-accelMax, Math.min(accelMax, accel)) * dt;
             turretAngleRad += turretRateRadPerSec * dt;
         } else {
             stepTurretByPower(dt);
@@ -300,8 +315,9 @@ public final class RobotPhysics {
         double emf = flywheelRpm / flywheelFreeRpm;
         double net = power == 0.0 ? 0.0 : power * voltRatio - emf;
         if (hubCoasts && power * emf > 0 && net * power < 0) net = 0.0;
-        double nextRpm = flywheelRpm + net * flywheelFreeRpm * dt / flywheelTauSec;
-        double friction = flywheelFrictionPower * flywheelFreeRpm * dt / flywheelTauSec;
+        double rpmPerPower = Math.toDegrees(flywheelStallNm / flywheelInertiaKgM2) / 6.0 * dt;   // 功率 1 在這一步能加多少 RPM
+        double nextRpm = flywheelRpm + net * rpmPerPower;
+        double friction = (flywheelFrictionPower + flywheelAirPower * emf * emf) * rpmPerPower;
         flywheelRpm = Math.abs(nextRpm) <= friction ? 0.0 : nextRpm - Math.signum(nextRpm) * friction;
         flywheelPositionTicks += flywheelRpm / 60.0 * flywheelTicksPerRev * dt;
 
@@ -310,9 +326,36 @@ public final class RobotPhysics {
             nextBallSec = tSec + 0.35;
         } else if (tSec >= nextBallSec) {
             nextBallSec = tSec + kBallGapSec[ballCount++ % kBallGapSec.length];
-            flywheelRpm = Math.max(0.0, flywheelRpm - ballDropRpm);
+            flywheelRpm = rpmAfterShot(flywheelRpm);
         }
         return Math.max(0.0, net * power) * stallAmps;
+    }
+
+    /** 只推進飛輪與砲台（雙砲台的第二座用）；回傳平均電流 (A) */
+    double stepMechanismsOnly(double dtSec, double volts) {
+        int n = Math.max(1, (int) Math.round(dtSec / kStepSec));
+        double amps = 0.0;
+        for (int i = 0; i < n; i++) {
+            if (tSec >= nextFrameSec) {
+                appliedTurretPower = turretPower;
+                nextFrameSec = Math.max(nextFrameSec + servoFrameSec, tSec);
+            }
+            amps += stepMechanisms(dtSec / n, volts / DriveConstants.kNominalVoltageVolts) / n;
+            tSec += dtSec / n;
+        }
+        return amps;
+    }
+
+    /** 球離開時的速度 (m/s)：單輪加弧板，球在板上滾，中心是輪緣速度的一半 */
+    double ballMps(double rpm) {
+        return Math.toRadians(rpm * 6.0) * flywheelRadiusMeters / 2.0;
+    }
+
+    /** 射一顆之後剩多少轉速：飛輪少掉的動能 = 球的動能（前進 + 空心球自轉 2/3）÷ 效率 */
+    double rpmAfterShot(double rpm) {
+        double ballJoules = 0.5 * ballMassKg * ballMps(rpm) * ballMps(rpm) * (1.0 + 2.0 / 3.0) / shotEfficiency;
+        double omega = Math.toRadians(rpm * 6.0);
+        return Math.toDegrees(Math.sqrt(Math.max(0.0, omega * omega - 2.0 * ballJoules / flywheelInertiaKgM2))) / 6.0;
     }
 
     private void stepTurretByPower(double dt) {

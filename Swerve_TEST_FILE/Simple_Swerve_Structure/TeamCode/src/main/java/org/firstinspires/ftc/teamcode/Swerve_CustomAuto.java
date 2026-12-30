@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 自寫 Swerve 自動
+ * 自寫演算法 Swerve 自動
  * ! INIT 時車子要靜止不動（約 1 s）：正在校正 Pinpoint 的 IMU
  * ! 位置全靠 Pinpoint（驅動馬達沒有編碼器），先用「Test_3_Pinpoint」確認方向
  */
@@ -113,7 +113,6 @@ public class Swerve_CustomAuto extends OpObject {
     // 3. 路徑設定（在這裡寫路徑）
     // =====================================================================
 
-    // ? 被擋住沒到點時，目前仍會執行那段的動作。放置、夾取這類動作要不要改成「到點才做」？
     // ? 要的話在 action(...) 後面加 .onlyWhenArrived()，例如 .then(action(...).onlyWhenArrived())
 
 
@@ -121,16 +120,16 @@ public class Swerve_CustomAuto extends OpObject {
     private static final double kSpeedLowMps = 1.79;
     private static final double kSpeedHighMps = 1.85;
 
-    // ? 這條路線和 Swerve_PedroAuto 的 buildSteps() 目前不一樣（這裡第 2 段是曲線），要不要同步？
     // * 每段格式：終點 (x, y) 單位 in、終點車頭 heading 單位 deg、速度上限 speed 單位 m/s
     private static PathBuilder buildPath(AutoGains gains) {
         return new PathBuilder(136, 55, -90, gains)
-                .line(134, 10, -90, kSpeedLowMps)
-                .curve(new double[][]{{73, 19.5}}, 35.5, 40, -180, kSpeedLowMps)
-                .line(15.75, 48, 180, kSpeedHighMps)
-                .line(96, 24, -35, kSpeedHighMps)
-                .line(96, 14.96, -90, kSpeedHighMps)
-                .curve(new double[][]{{76.5, 20.5}}, 40, 9, 90, kSpeedHighMps);
+                .line(133, 11).heading(-90).speed(1.79)
+                .curve(new double[][]{{70, 19}}, 30, 47.83).heading(-180).speed(1.79)
+                .line(15.75, 47.83).heading(180).speed(1.85)
+                .line(96.06, 20.47).heading(-90).speed(1.85)
+                .line(96.06, 15.75)
+                .line(118.5, 37.5).heading(-90).speed(1.85)
+                .line(40.5, 8.5).heading(90).speed(1.85);
     }
 
     /** 建立動作 */

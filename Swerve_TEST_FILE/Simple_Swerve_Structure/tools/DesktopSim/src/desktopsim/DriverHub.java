@@ -26,6 +26,8 @@ import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
 import org.firstinspires.ftc.teamcode.Swerve.core.tuning.SwerveTuner;
 import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
 import java.io.IOException;
@@ -89,7 +91,7 @@ final class DriverHub implements OpModeServices {
     final SwerveModule[] modules = new SwerveModule[4];
     SwerveSubsystem swerve;
     private JoystickDrive joystick;
-    private Turret turret;
+    private Turret turret, secondTurret;   // 第二座：單砲台是 null
     private AimTarget aim;
     private final List<SegmentCommand> commands = new ArrayList<>();
     double[] pathXY = new double[0];                       // 單位 m，場地座標
@@ -146,7 +148,7 @@ final class DriverHub implements OpModeServices {
         RobotLog.clearGlobalWarningMsg();
         aligned = parked = stopWanted = false;
         hardware.turretUsed = false;
-        turret = null;
+        turret = secondTurret = null;
         aim = null;
         arrived = new Semaphore(0);
         go = new Semaphore(0);
@@ -364,7 +366,7 @@ final class DriverHub implements OpModeServices {
     private void findParts() {
         swerve = null;
         joystick = null;
-        turret = null;
+        turret = secondTurret = null;
         aim = null;
         commands.clear();
         Arrays.fill(modules, null);
@@ -411,7 +413,10 @@ final class DriverHub implements OpModeServices {
         }
         if (object instanceof SwerveSubsystem) swerve = (SwerveSubsystem) object;
         if (object instanceof JoystickDrive) joystick = (JoystickDrive) object;
-        if (object instanceof Turret) turret = (Turret) object;
+        if (object instanceof Turret) {
+            if (turret == null || ((Turret) object).getConfig() != TurretConstants.kPairB) turret = (Turret) object;
+            else secondTurret = (Turret) object;
+        }
         if (object instanceof AimTarget) aim = (AimTarget) object;
         if (object instanceof SegmentCommand) commands.add((SegmentCommand) object);
         // 6-3 繼續往欄位裡找
@@ -430,8 +435,43 @@ final class DriverHub implements OpModeServices {
         }
     }
 
+    boolean hasSecondTurret() {
+        return secondTurret != null;
+    }
+
+    /** 第一座的設定：雙砲台的 A 跟單砲台裝在不同地方；OpMode 沒有砲台時用單砲台的 */
+    TurretConfig getTurretConfig() {
+        return turret == null ? TurretConstants.kMain : turret.getConfig();
+    }
+
     /** OpMode 的砲台要轉到哪裡 (deg) */
     double getTurretTargetDeg() {
+        return targetDeg(turret);
+    }
+
+    double getSecondTurretTargetDeg() {
+        return targetDeg(secondTurret);
+    }
+
+    /** OpMode 現在算得出瞄準結果的 AimTarget；沒有就是 null */
+    AimTarget getSolvedAim() {
+        return aim != null && aim.hasSolution() ? aim : null;
+    }
+
+    /** OpMode 的砲台瞄場地上的哪一點 {x, y}（in）；沒有在瞄準時是 NaN */
+    double[] getTurretAimInches() {
+        return aimInches(turret);
+    }
+
+    double[] getSecondTurretAimInches() {
+        return aimInches(secondTurret);
+    }
+
+    private double[] aimInches(Turret turret) {
+        return turret == null || getSolvedAim() == null ? new double[]{Double.NaN, Double.NaN} : turret.getTarget().getPoint();
+    }
+
+    private double targetDeg(Turret turret) {
         if (turret == null || isTuner() || phase != Phase.RUNNING) return Double.NaN;
         // ! 沒有目標時 getTargetDeg() 還是上一次的角度，要看 Turret 現在的模式才知道有沒有在瞄準
         String mode;
@@ -446,6 +486,23 @@ final class DriverHub implements OpModeServices {
                 || mode.equals("FIELD_ANGLE") && hardware.getPinpointStatus().equals("READY")
                 || mode.equals("AUTO_AIM") && aim != null && aim.hasSolution();
         return aiming ? turret.getTargetDeg() : Double.NaN;
+    }
+
+    /**
+     * 模擬的砲台現在幾度 (deg，-180 ~ 180)，跟 getTurretTargetDeg() 比
+     * ! 要扣掉「目標角度修正」，不然修正 3° 以上時，畫面會一直說砲台還在轉
+     */
+    double getTurretDeg(double physicalRad) {
+        return withoutTrimDeg(turret, physicalRad);
+    }
+
+    double getSecondTurretDeg(double physicalRad) {
+        return withoutTrimDeg(secondTurret, physicalRad);
+    }
+
+    private static double withoutTrimDeg(Turret turret, double physicalRad) {
+        double trimDeg = turret == null ? 0.0 : turret.getAngleTrimDeg();
+        return Math.toDegrees(SwerveMath.angleWrapRad(physicalRad - Math.toRadians(trimDeg)));
     }
 
     /** 這一圈程式要求的車速 (m/s) */

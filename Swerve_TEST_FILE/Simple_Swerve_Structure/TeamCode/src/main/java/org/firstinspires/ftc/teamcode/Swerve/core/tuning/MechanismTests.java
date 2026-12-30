@@ -131,7 +131,7 @@ final class MechanismTests {
             jumped = !jumped && Math.abs(movedRad) > kJumpRad;
             if (jumped) return;
             lastRawRad = rawRad;
-            sweepRad += movedRad * TurretConstants.kEncoderDirection;
+            sweepRad += movedRad * TurretConstants.kEncoderDirection / TurretConstants.kEncoderGearRatio;
             steadySweepRad += (sweepRad - steadySweepRad) * 0.08;
             minSweepRad = Math.min(minSweepRad, sweepRad);
             maxSweepRad = Math.max(maxSweepRad, sweepRad);
@@ -139,7 +139,7 @@ final class MechanismTests {
 
         /** 記下現在的位置 */
         void mark(int point) {
-            double rawRad = lastRawRad + (steadySweepRad - sweepRad) * TurretConstants.kEncoderDirection;
+            double rawRad = lastRawRad + (steadySweepRad - sweepRad) * TurretConstants.kEncoderDirection * TurretConstants.kEncoderGearRatio;
             if (point == 0) {
                 markDeg[1] = markDeg[2] = Double.NaN;
                 maxSweepRad -= steadySweepRad;

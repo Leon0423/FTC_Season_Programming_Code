@@ -316,6 +316,11 @@ public final class PathFollower {
         return aligning;
     }
 
+    /** true = 正在沿路徑行駛（不含起步對輪、最後 3 cm 與原地轉） */
+    public boolean isDrivingPath() {
+        return !aligning && !finalApproach;
+    }
+
     /** 離終點的直線距離 (m) */
     public double getDistanceToEndMeters() {
         return distanceToEndMeters;

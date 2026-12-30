@@ -27,13 +27,13 @@
 -->
 <style>
 /* 顏色跟調參網頁同一套，那邊改了這裡也要改 */
-:root { --bg:#ffd12e; --bg-2:#ffb51c; --panel:#fffdf5; --raised:#fbf1cd; --line:rgba(64,46,0,.14); --strong-line:rgba(64,46,0,.34);
-  --ink:#1d1808; --ink-2:#51472a; --ink-3:#685a33; --accent:#ffc400; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%236e4a00' stroke-opacity='.13' stroke-width='2'%3E%3Cpath d='M60 0V20a13 13 0 1 1 0 20V120M0 60H80a13 13 0 1 0 20 0H120'/%3E%3C/svg%3E"); --button:#1d1808; --button-ink:#ffdb57; --bad:#b3201f; --bad-soft:#fde0da;
-  --shadow:0 1px 0 rgba(255,255,255,.8) inset,0 3px 0 rgba(96,64,0,.16);
+:root { --bg:#eeebef; --bg-2:#e4e0e6; --panel:#fcfbfc; --raised:#efebf0; --line:rgba(35,32,35,.13); --strong-line:rgba(35,32,35,.34);
+  --ink:#232023; --ink-2:#5c5460; --ink-3:#6b6270; --accent:#f8da78; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' fill='none' stroke='%23232023' stroke-opacity='.05'%3E%3Cpath d='M48 .5H.5V48'/%3E%3C/svg%3E"); --button:#232023; --button-ink:#f8da78; --bad:#bf2f56; --bad-soft:#fadde5;
+  --shadow:0 1px 2px rgba(35,32,35,.08);
   --font:"Noto Sans TC","PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei",system-ui,sans-serif; color-scheme:light; }
-:root[data-theme=dark] { --bg:#1b160a; --bg-2:#100d06; --panel:#221d10; --raised:#30291a; --line:rgba(255,236,170,.12); --strong-line:rgba(255,236,170,.3);
-  --ink:#fbf5e3; --ink-2:#cfc4a3; --ink-3:#a89d78; --accent:#ffce1f; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23ffd650' stroke-opacity='.07' stroke-width='2'%3E%3Cpath d='M60 0V20a13 13 0 1 1 0 20V120M0 60H80a13 13 0 1 0 20 0H120'/%3E%3C/svg%3E"); --button:#ffce1f; --button-ink:#1d1808; --bad:#ff9b8f; --bad-soft:#452019;
-  --shadow:0 1px 0 rgba(255,240,190,.05) inset,0 3px 0 rgba(0,0,0,.35); color-scheme:dark; }
+:root[data-theme=dark] { --bg:#1a181b; --bg-2:#141215; --panel:#232023; --raised:#2f2b30; --line:rgba(246,242,244,.12); --strong-line:rgba(246,242,244,.3);
+  --ink:#f6f2f4; --ink-2:#bdb4bf; --ink-3:#9d939f; --accent:#f8da78; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' fill='none' stroke='%23ffffff' stroke-opacity='.035'%3E%3Cpath d='M48 .5H.5V48'/%3E%3C/svg%3E"); --button:#f8da78; --button-ink:#232023; --bad:#ee6c8a; --bad-soft:#42262e;
+  --shadow:none; color-scheme:dark; }
 * { box-sizing:border-box; scrollbar-color:var(--strong-line) transparent; }
 [hidden] { display:none !important; }
 body { display:flex; flex-direction:column; height:100vh; margin:0; background:var(--mat),linear-gradient(160deg,var(--bg),var(--bg-2)) fixed; color:var(--ink);
@@ -67,9 +67,9 @@ main[data-left=off] .left, main[data-right=off] .right { padding:0 6px; } main[d
 /* 按鈕 */
 .tool { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:30px; padding:2px 8px; border:0; border-radius:8px; background:none; font-weight:600; white-space:nowrap; transition:background .15s; }
 .tool:not(:disabled):hover { background:var(--line); }
-.tool[aria-pressed=true] { background:var(--accent); color:#1d1808; font-weight:700; }
+.tool[aria-pressed=true] { background:var(--accent); color:#232023; font-weight:700; }
 .icon { display:grid; place-items:center; flex:none; width:32px; height:32px; padding:0; border:0; border-radius:8px; background:none; }
-.icon:not(:disabled):hover { background:var(--line); } .icon[aria-pressed=true] { background:var(--accent); color:#1d1808; }
+.icon:not(:disabled):hover { background:var(--line); } .icon[aria-pressed=true] { background:var(--accent); color:#232023; }
 .seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px; padding:3px; border-radius:10px; background:var(--raised); } .seg .tool { min-height:27px; padding:0 2px; font-size:12px; }
 #engine { grid-template-columns:repeat(2,68px); }
 
@@ -79,11 +79,11 @@ main[data-left=off] .left, main[data-right=off] .right { padding:0 6px; } main[d
 .pill { display:flex; flex-direction:column; gap:2px; align-self:flex-start; padding:4px; border:1px solid var(--line); border-radius:11px; background:var(--raised); } .pill hr { width:20px; margin:4px auto; border:0; border-top:1px solid var(--strong-line); }
 .fit { position:relative; container-type:size; display:grid; place-items:center; flex:1; min-width:0; min-height:0; }
 #field { display:block; width:min(100cqw,100cqh); aspect-ratio:1; touch-action:none; cursor:crosshair; }
-#hint { position:absolute; padding:10px 16px; border-radius:10px; background:#1d1808e8; color:#fbf5e3; font-size:14px; font-weight:700; pointer-events:none; }
+#hint { position:absolute; padding:10px 16px; border-radius:10px; background:#232023e8; color:#f6f2f4; font-size:14px; font-weight:700; pointer-events:none; }
 #error { position:absolute; top:14px; max-width:min(90%,520px); padding:7px 12px; border-radius:9px; background:var(--bad-soft); color:var(--bad); font-weight:700; white-space:pre-line; pointer-events:none; } #error:empty { display:none; }
-#mouse { position:absolute; top:4px; right:0; padding:2px 8px; border-radius:7px; background:#1d1808d0; color:#fbf5e3; font-size:11px; pointer-events:none; } #mouse:empty { display:none; }
+#mouse { position:absolute; top:4px; right:0; padding:2px 8px; border-radius:7px; background:#232023d0; color:#f6f2f4; font-size:11px; pointer-events:none; } #mouse:empty { display:none; }
 #help { max-width:300px; padding:14px 18px; border:1px solid var(--strong-line); border-radius:12px; background:var(--panel); color:var(--ink); } #help p { margin:3px 0; } #help b { display:inline-block; min-width:64px; }
-#speedKey { width:60px; height:6px; border-radius:4px; background:linear-gradient(90deg,#5aa6f5,#ff8a4c); }
+#speedKey { width:60px; height:6px; border-radius:4px; background:linear-gradient(90deg,#6f6236,#f8da78); }
 
 /* 動畫的播放列 */
 .film { display:flex; align-items:center; gap:8px; } [data-embed] main[data-right=off] .film { padding-right:90px; }
@@ -107,10 +107,10 @@ main[data-left=off] .left, main[data-right=off] .right { padding:0 6px; } main[d
 .leg { position:relative; display:flex; align-items:center; }
 .leg:not(:last-child)::before { content:""; position:absolute; left:14px; top:50%; height:100%; width:3px; background:repeating-linear-gradient(var(--accent) 0 8px,transparent 8px 14px); }
 .pick { position:relative; display:flex; flex:1; align-items:center; gap:8px; min-width:0; min-height:36px; padding:3px 5px; border:0; border-radius:9px; background:none; text-align:left; }
-.pick:hover { background:var(--raised); } .pick[aria-pressed=true] { background:var(--accent); color:#1d1808; }
-.pick .no { display:grid; place-items:center; flex:none; width:21px; height:21px; border:2px solid #1d1808; border-radius:50%; background:#fff; color:#1d1808; font-size:11px; font-weight:800; line-height:1; }
-.pick b, .pick small { display:block; line-height:1.35; } .pick small { font-size:11px; color:var(--ink-2); } .pick[aria-pressed=true] small { color:#4a3a08; }
-.leg .drop { position:absolute; right:4px; } .leg .pick[aria-pressed=true] + .drop { color:#1d1808; }
+.pick:hover { background:var(--raised); } .pick[aria-pressed=true] { background:var(--accent); color:#232023; }
+.pick .no { display:grid; place-items:center; flex:none; width:21px; height:21px; border:2px solid #232023; border-radius:50%; background:#fff; color:#232023; font-size:11px; font-weight:800; line-height:1; }
+.pick b, .pick small { display:block; line-height:1.35; } .pick small { font-size:11px; color:var(--ink-2); } .pick[aria-pressed=true] small { color:#4a4038; }
+.leg .drop { position:absolute; right:4px; } .leg .pick[aria-pressed=true] + .drop { color:#232023; }
 .drop { width:26px; height:26px; border:0; border-radius:50%; background:none; color:var(--ink-3); } .drop:hover { background:var(--bad-soft); color:var(--bad); }
 @media (hover:hover) { .leg:not(:hover,:focus-within) .drop { opacity:0; } }
 
@@ -121,13 +121,13 @@ main[data-left=off] .left, main[data-right=off] .right { padding:0 6px; } main[d
 .point { display:grid; grid-template-columns:54px 1fr 1fr 26px; align-items:center; gap:5px; margin-top:-6px; } .point b { font-size:12px; } .title { display:flex; align-items:center; justify-content:space-between; min-height:26px; font-size:11px; color:var(--ink-2); } .title .small { color:var(--ink); }
 input[type=number] { appearance:textfield; } input[type=number]::-webkit-inner-spin-button { appearance:none; }
 .speed { display:flex; align-items:center; gap:7px; } .speed input { flex:1; min-width:0; } .speed b { min-width:36px; text-align:right; font-size:13px; }
-input[type=range] { appearance:none; height:20px; margin:0; background:linear-gradient(90deg,#5aa6f5,#ff8a4c) center/100% 5px no-repeat; cursor:pointer; }
-input[type=range]::-webkit-slider-thumb { appearance:none; width:16px; height:16px; border:2.5px solid #1d1808; border-radius:50%; background:#ffce1f; }
-input[type=range]::-moz-range-thumb { width:12px; height:12px; border:2.5px solid #1d1808; border-radius:50%; background:#ffce1f; }
+input[type=range] { appearance:none; height:20px; margin:0; background:linear-gradient(90deg,#8edce6,#ef9e72) center/100% 5px no-repeat; cursor:pointer; }
+input[type=range]::-webkit-slider-thumb { appearance:none; width:16px; height:16px; border:2.5px solid #232023; border-radius:50%; background:#f8da78; }
+input[type=range]::-moz-range-thumb { width:12px; height:12px; border:2.5px solid #232023; border-radius:50%; background:#f8da78; }
 .check { display:flex; align-items:center; justify-content:space-between; min-height:26px; } .check > span { font-size:12.5px; color:inherit; }
 input[type=checkbox] { position:relative; appearance:none; flex:none; width:34px; height:20px; margin:0; border:2px solid var(--strong-line); border-radius:99px; background:var(--raised); cursor:pointer; }
 input[type=checkbox]::after { content:""; position:absolute; left:2px; top:2px; width:12px; height:12px; border-radius:50%; background:var(--ink-3); transition:transform .15s; }
-input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); } input[type=checkbox]:checked::after { background:#1d1808; transform:translateX(14px); }
+input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); } input[type=checkbox]:checked::after { background:#232023; transform:translateX(14px); }
 
 /* 演算法參數：一格 = 名稱、數字、改回程式裡的值，下面是滑桿 */
 #save { margin:10px 0 4px; }
@@ -141,7 +141,7 @@ input[type=checkbox]:checked { background:var(--accent); border-color:var(--acce
 .knob[data-changed] > span:first-child { text-decoration:underline 2px var(--accent); text-underline-offset:3px; } .knob[data-changed] input[type=number] { border-color:var(--accent); font-weight:700; }
 
 /* 程式碼 */
-#code { display:block; width:100%; margin:6px 0; padding:8px 10px; border:0; border-radius:9px; background:#100d06; color:#fbf0cf; font:11px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace; white-space:pre; resize:vertical; }
+#code { display:block; width:100%; margin:6px 0; padding:8px 10px; border:0; border-radius:9px; background:#141215; color:#f6f2f4; font:11px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace; white-space:pre; resize:vertical; }
 
 @media (max-width:860px) {   /* 窄視窗：上下排，整頁一起捲 */
   body { height:auto; } main { grid-template-columns:minmax(0,1fr); } aside { overflow:visible; } .stage { order:-1; } .fold { display:none; }
@@ -186,7 +186,7 @@ input[type=checkbox]:checked { background:var(--accent); border-color:var(--acce
     <div id="codeSide"><textarea id="code" rows="22" spellcheck="false" aria-label="程式碼"></textarea><p class="muted" id="codeHelp"></p></div>
   </aside>
 </main>
-<div id="help" popover><p><b>點空白處</b>加一段</p><p><b>拖線</b>拉彎</p><p><b>拖圓點</b>移動</p><p><b>拖箭頭</b>轉車頭</p><p><b>Delete</b>刪掉選到的那一段</p><p class="row"><b>線的顏色</b>慢<span id="speedKey"></span><span id="speedText"></span></p></div>
+<div id="help" popover><p><b>點空白處</b>加一段</p><p><b>拖線</b>拉彎</p><p><b>拖圓點</b>移動</p><p><b>拖箭頭</b>轉車頭</p><p><b>Delete</b>刪掉選到的那一段</p><p class="row"><b>線</b>每段一色，慢<span id="speedKey"></span><span id="speedText"></span></p></div>
 
 <script src="/car.js"></script>   <!-- 車子與砲台的畫法，跟模擬器共用 -->
 <script>
@@ -239,7 +239,7 @@ let shapes = [];
 let heads = [];
 let steps = [];
 let engine = 'own';
-let info = {robotLengthIn: 13, robotWidthIn: 13, achievableMps: 2, defaultMps: 1.4};
+let info = {robotLengthIn: 13, robotWidthIn: 13, topMps: 1.79, defaultMps: 1.4};
 
 /** 第 i 段的終點 */
 function endOf(i) {
@@ -334,10 +334,11 @@ function calls(p) {
   if (p.pass) list.push(p.passSpeed != null ? ['passThrough', p.passSpeed] : ['passThrough']);
   return list;
 }
-const kMinPercent = 5, kMaxPercent = 85;
+const kMinPercent = 5, kMaxPercent = 100;
 const toCm = v => Math.round(v * 25.4) / 10, fromCm = v => Math.round(v / 0.0254) / 100;   // 程式用 in，畫面用 cm
-const toPercent = mps => Math.round(mps / info.achievableMps * 100);
-const toMps = percent => Math.round(percent * info.achievableMps) / 100;   // 小數 2 位
+// * 100% = 自動真的會跑的最快（AutoConstants.kTopSpeedMps）；寫得比它快，車上也是用它
+const toPercent = mps => Math.min(100, Math.round(mps / info.topMps * 100));
+const toMps = percent => Math.round(percent * info.topMps) / 100;   // 小數 2 位
 const waitSec = then => +(/^[^"]*"(?:\\.|[^"\\])*"\s*,\s*([\d.]+)/.exec(then) || [0, 0])[1];
 function toWire({start, pieces}) {
   const lines = [['start', start.x, start.y, start.deg]];
@@ -497,7 +498,20 @@ function handles() {
   return [...mine, ...groups.reverse().flat()];
 }
 
+const kLegColors = ['#f8da78', '#8edce6', '#ee6c8a', '#b1dc80', '#ef9e72', '#a99deb'];   // 每一段一個顏色，圖上的線、圓點、左邊清單都一樣
+const legColor = i => kLegColors[i % kLegColors.length];
 const degText = deg => `${Math.round(deg) + 0}°`;   // + 0：不要出現 -0
+
+/** 截面積要看哪裡：正在播的動畫 → 滑鼠指的地方 → 停在半路的動畫 → 選到的那一點 */
+function aimSpot() {
+  if (ticking || film && filmSec && !mouseAt) {
+    const row = film.points[Math.floor(clamp(filmSec / film.stepSec, 0, film.points.length - 1))];   // ! 瞄準點不內插：換籃框時會滑過中間
+    return {at: filmAt(filmSec), row, where: '動畫'};
+  }
+  const deg = selected < 0 ? model.start.deg : heads[selected] ?? 0;
+  if (mouseAt && !dragging?.from) return {at: [...mouseAt, deg], where: '滑鼠'};   // 拖車頭箭頭時車子沒有動，看選到的那一點
+  return {at: [...endOf(selected), deg], where: selected < 0 ? '起點' : `第 ${selected + 1} 段`};
+}
 
 function draw() {
   // 5-1 準備畫布
@@ -521,35 +535,46 @@ function draw() {
     g.drawImage(fieldImage, corner, corner, fieldImage.naturalWidth * k, fieldImage.naturalHeight * k);
     g.restore();
   }
+  // 5-2-1 截面積瞄準點預覽：不用等動畫，見 aimSpot()
+  if (info.goals) {
+    const {at: [x, y, deg], row, where} = aimSpot(), goal = row ? row.slice(19, 21) : info.goals[x < 72 ? 0 : 1];
+    const moving = drawAimPreview(g, [kLeft, kTop, size], toPx([x, y]), info.opening, goal, {x, y, deg}, row ? {x: row[12], y: row[13]} : {x: 0, y: 0}, [], `${where} `);
+    if (moving && !ticking) requestAnimationFrame(draw);   // 還在過渡
+  }
   // 5-3 車子會掃過的地方
   const trace = box => { box.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...toPx(p))); g.closePath(); };
   const robot = (point, stroke, fill) => {
     const box = corners(point);
     g.beginPath(); trace(box);
     g.fillStyle = fill; g.fill(); g.strokeStyle = stroke; g.lineWidth = 2; g.stroke();
-    line([box[0], box[3]], '#ffce1f', 5);   // 黃色的那一邊 = 車頭
+    line([box[0], box[3]], '#f8da78', 5);   // 黃色的那一邊 = 車頭
   };
   g.beginPath();
   for (const {points} of preview || []) for (const point of points) trace(corners(point));
-  g.fillStyle = '#ffce1f1f'; g.fill();
+  g.fillStyle = '#f8da781f'; g.fill();
   for (const {points} of preview || []) for (const point of points) if (isOutside(point)) robot(point, '#ff5a5a', '#ff5a5a30');
-  // 5-4 路線：顏色 = 速度
+  // 5-4 路線：顏色 = 第幾段，越亮 = 越快
   if (hover !== null && shapes[hover]) line(shapes[hover], '#ffffff55', 16);
-  if (shapes[selected]) line(shapes[selected], '#ffce1f66', 16);
+  if (shapes[selected]) line(shapes[selected], '#f8da7866', 16);
   if (preview) {
-    const mix = t => `rgb(${[[90, 255], [166, 138], [245, 76]].map(([a, b]) => Math.round(a + (b - a) * t))})`;
+    const mix = (i, t) => `rgb(${[1, 3, 5].map(at => Math.round(parseInt(legColor(i).slice(at, at + 2), 16) * (0.45 + 0.55 * t)))})`;
+    let at = -1;   // 伺服器給的每一條線是畫的第幾段：看終點對到哪個圓點
+    const legOf = preview.map(({points}) => {
+      const [x, y] = points[points.length - 1], found = model.pieces.findIndex((_, i) => i > at && Math.hypot(endOf(i)[0] - x, endOf(i)[1] - y) < 0.5);
+      return at = found < 0 ? at + 1 : found;
+    });
     for (const {points} of preview) line(points.map(p => [p[0], p[1]]), '#000c', 7);
-    for (const {points} of preview) points.slice(1).forEach((p, i) =>
-      line([points[i].slice(0, 2), p.slice(0, 2)], mix(clamp(p[3] / info.achievableMps * 100 / kMaxPercent, 0, 1)), 4));
-  } else for (const points of shapes.length ? shapes : [[-1, ...model.pieces.keys()].map(endOf)]) line(points, '#ff8a4c', 3, [7, 7]);
+    preview.forEach(({points}, leg) => points.slice(1).forEach((p, i) =>
+      line([points[i].slice(0, 2), p.slice(0, 2)], mix(legOf[leg], clamp(p[3] / info.topMps, 0, 1)), 4.5)));
+  } else for (const points of shapes.length ? shapes : [[-1, ...model.pieces.keys()].map(endOf)]) line(points, '#f8da78', 3, [7, 7]);
   // 5-5 起點與每段終點的車身
-  robot([model.start.x, model.start.y, model.start.deg], '#fffdf5', '#fffdf526');
-  for (const {points} of preview || []) robot(points[points.length - 1], '#fffdf5', '#fffdf526');
+  robot([model.start.x, model.start.y, model.start.deg], '#fcfbfc', '#fcfbfc26');
+  for (const {points} of preview || []) robot(points[points.length - 1], '#fcfbfc', '#fcfbfc26');
   // 5-5-1 模擬：整條真的走過的地方（細白線），播放時加粗已經走過的部分，加上車子現在的位置
   if (film) {
-    line(film.points.map(p => p.slice(0, 2)), '#fffdf5b0', 1.2);
+    line(film.points.map(p => p.slice(0, 2)), '#fcfbfcb0', 1.2);
     const now = filmAt(filmSec);
-    line([...film.points.slice(0, Math.floor(filmSec / film.stepSec) + 1), now].map(p => p.slice(0, 2)), '#fffdf5', 2.5);
+    line([...film.points.slice(0, Math.floor(filmSec / film.stepSec) + 1), now].map(p => p.slice(0, 2)), '#fcfbfc', 2.5);
     if (!filmSec) drawFilmCar(g, now);
   }
   // 5-6 拖曳點
@@ -559,7 +584,7 @@ function draw() {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const h of handles().reverse()) {
     const [px, py] = toPx(h.at), mine = h.i === selected;
-    if (h.from) line([h.from, h.at], '#ffce1f', 3, [2, 6]);
+    if (h.from) line([h.from, h.at], '#f8da78', 3, [2, 6]);
     g.save();
     g.translate(px, py);
     g.beginPath();
@@ -568,10 +593,10 @@ function draw() {
       g.beginPath(); g.moveTo(11, 0); g.lineTo(-7, -9); g.lineTo(-3, 0); g.lineTo(-7, 9); g.closePath();
     } else if (h.small) { g.rotate(Math.PI / 4); g.rect(-6, -6, 12, 12);
     } else g.arc(0, 0, mine ? 11 : 9, 0, 7);
-    g.fillStyle = h.from || mine && !h.small ? '#ffce1f' : '#fffdf5';
-    g.fill(); g.strokeStyle = '#1d1808'; g.lineWidth = 3; g.stroke();
+    g.fillStyle = h.from || h.i < 0 ? '#fcfbfc' : legColor(h.i);
+    g.fill(); g.strokeStyle = '#232023'; g.lineWidth = 3; g.stroke();
     g.restore();
-    if (!h.from && !h.small) { g.fillStyle = '#1d1808'; g.font = `800 ${mine ? 12 : 10.5}px ${font}`; g.fillText(h.i < 0 ? '起' : h.i + 1, px, py + 0.5); }
+    if (!h.from && !h.small) { g.fillStyle = '#232023'; g.font = `800 ${mine ? 12 : 10.5}px ${font}`; g.fillText(h.i < 0 ? '起' : h.i + 1, px, py + 0.5); }
   }
   // 5-6-1 開始播之後車子在最上面，經過圓點時才看得到輪子與砲台
   if (film && filmSec) drawFilmCar(g, filmAt(filmSec));
@@ -583,8 +608,8 @@ function draw() {
     const text = degText(deg), half = g.measureText(text).width / 2 + 6, away = info.robotLengthIn / 2 * scale() + 16, [cx, cy] = toPx(endOf(i));
     const x = clamp(cx - Math.cos(rad(deg)) * (away + half - 11), kLeft + half + 2, kLeft + size - half - 2), y = clamp(cy + Math.sin(rad(deg)) * away, kTop + 13, kTop + size - 13);
     g.beginPath(); g.roundRect(x - half, y - 9, 2 * half, 18, 9);
-    g.fillStyle = i === selected ? '#ffce1f' : '#1d1808'; g.fill(); g.strokeStyle = '#ffce1f'; g.lineWidth = 1.5; g.stroke();
-    g.fillStyle = i === selected ? '#1d1808' : '#ffdb57'; g.fillText(text, x, y + 0.5);
+    g.fillStyle = i === selected ? '#f8da78' : '#232023'; g.fill(); g.strokeStyle = '#f8da78'; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = i === selected ? '#232023' : '#f8da78'; g.fillText(text, x, y + 0.5);
   });
   g.restore();
   // 5-8 座標軸
@@ -599,7 +624,7 @@ function draw() {
 // =====================================================================
 // 6. 滑鼠與鍵盤
 // =====================================================================
-let dragging = null, moved = false;
+let dragging = null, moved = false, mouseAt = null;   // mouseAt：滑鼠在場地上的哪裡（in），不在就是 null
 
 /** 貝茲曲線走到 t（0 ~ 1）時，n 個點各佔多少 */
 function weights(n, t) {
@@ -657,7 +682,9 @@ canvas.onpointermove = event => {
   $('mouse').textContent = `x ${toCm(snap(x))}、y ${toCm(snap(y))} cm`;
   const under = dragging || grab(x, y), on = under && under.line ? under.i : null;
   canvas.style.cursor = dragging ? 'grabbing' : under ? 'grab' : '';
-  if (hover !== on) { hover = on; draw(); }
+  hover = on;
+  mouseAt = x >= 0 && x <= 144 && y >= 0 && y <= 144 ? [x, y] : null;
+  if (!ticking) draw();
   if (on !== null && preview) {
     const [near] = preview.flatMap(s => s.points).map(p => [Math.hypot(p[0] - x, p[1] - y), p]).reduce((a, b) => b[0] < a[0] ? b : a).slice(1);
     $('mouse').textContent = `車頭 ${degText(Math.atan2(Math.sin(rad(near[2])), Math.cos(rad(near[2]))) * 180 / Math.PI)}、速度 ${toPercent(near[3])}%`;
@@ -674,7 +701,7 @@ canvas.onpointerup = canvas.onpointercancel = () => {   // 按著的時候不模
   else if (!film && !$('play').disabled) { clearTimeout(simTimer); simulate(asked); }
   moved = false;
 };
-canvas.onpointerleave = () => { $('mouse').textContent = ''; hover = null; draw(); };
+canvas.onpointerleave = () => { $('mouse').textContent = ''; hover = mouseAt = null; draw(); };
 document.onkeydown = event => {
   if (/INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
   if (kEmbed && !event.repeat && ['Space', 'Escape'].includes(event.code)) parent.postMessage(event.code, '*');   // 調參網頁那邊的車子要能停
@@ -720,7 +747,7 @@ $('dropPiece').onclick = () => removePiece(selected);
 function showList() {
   const pick = i => () => { selected = i; showSide('form'); showPanels(); draw(); };
   const row = (i, title, detail) => {
-    const button = el('button', {className: 'pick', onclick: pick(i)}, el('span', {className: 'no', textContent: i < 0 ? '起' : i + 1}),
+    const button = el('button', {className: 'pick', onclick: pick(i)}, el('span', {className: 'no', textContent: i < 0 ? '起' : i + 1, style: `background:${i < 0 ? '#fcfbfc' : legColor(i)}`}),
       el('span', {}, el('b', {textContent: title}), el('small', {textContent: detail})));
     button.setAttribute('aria-pressed', i === selected);
     const box = el('div', {className: 'leg'}, button);
@@ -965,7 +992,7 @@ function showKnobs() {
  * ! 要跟調參網頁測完顯示的一樣（swerve_tuner/index.html 的 METRIC）：兩個 P 不換算，測到 0.2 這裡就是 0.2
  */
 function knobUnit(knob) {
-  if (knob.unit === 'in/s') return [2.54 / info.achievableMps, '%'];
+  if (knob.unit === 'in/s') return [0.0254, 'm/s'];
   return {'in': [2.54, 'cm'], 'in/s²': [0.0254, 'm/s²']}[knob.unit] || [1, knob.unit];
 }
 function knobRow(knob) {
@@ -1061,7 +1088,7 @@ const kEmbed = new URLSearchParams(location.search).has('embed');
 function setTheme(theme) { document.documentElement.dataset.theme = theme; draw(); }
 window.addEventListener('message', event => { if (kEmbed && event.source === parent && event.data.theme) setTheme(event.data.theme); });
 (async () => {
-  setTheme(new URLSearchParams(location.search).get('theme') || store('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  setTheme(new URLSearchParams(location.search).get('theme') || store('theme') || 'dark');
   document.body.toggleAttribute('data-embed', kEmbed);
   try { model = JSON.parse(store('drawnRoute')) || model; selected = model.pieces.length - 1; } catch (e) { /* 存壞了就從空的開始 */ }
   if (store('engine') === 'pedro') engine = 'pedro';

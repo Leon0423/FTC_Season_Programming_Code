@@ -41,6 +41,9 @@ public class Constants {
         // 1-3-1 死區遲滯（鎖死，不調）：誤差小於 1° 停下來，之後超過 2° 才重新動
         public static final double kTurningDeadbandRad = Math.toRadians(1.0);   // = 1°
         public static final double kTurningLeaveRad = Math.toRadians(2.0);      // = 2°
+        // 1-3-1-1 自寫自動行駛中改用這組（鎖死，不調）：邊走邊慢慢轉時輪子只差幾度，死區太大車頭會一頓一頓
+        public static final double kDrivingTurnDeadbandRad = Math.toRadians(0.2);   // = 0.2°
+        public static final double kDrivingTurnLeaveRad = Math.toRadians(0.4);      // = 0.4°
         // 1-3-2 翻面遲滯（鎖死，不調）：誤差超過 90° + 15° 才改成「輪子轉另一邊、馬達反轉」
         public static final double kFlipHysteresisRad = Math.toRadians(15.0);   // = 15°
         // 1-3-3 轉向伺服規格（Axon 6 V：0.12 s / 60°）
@@ -205,6 +208,8 @@ public class Constants {
     public static final class AutoConstants {
 
         // 4-1 速度與角速度上限（鎖死，不調；每一段的速度在路徑裡用 .speed() 選）
+        // * 自動的 100%：只用可達速度的 85%，留 15% 給修正位置、轉車頭與電壓下降；用滿的話沒有力氣修正，會走歪、衝過頭
+        public static final double kTopSpeedMps = DriveConstants.kMaxAchievableSpeedMps * 0.85;   // ≈ 1.79
         public static final double kDefaultSegmentSpeedMps =
                 DriveConstants.kMaxAchievableSpeedMps * 0.7;                    // ≈ 1.47，路徑沒寫速度時用
         public static final double kMaxAngularSpeedRadiansPerSecond =
@@ -265,6 +270,10 @@ public class Constants {
         // ! 煞車、反向、急轉時抬頭 → 調小這個（2 ~ 9 m/s²，可在手動即時調整頁拉）
         // TODO: 換機器（重心高度、重量、輪胎）要重新確認
         public static final double kTeleMaxDecelMps2 = 5.0;
+        // 5-2-1-1 起步推力上限：驅動馬達的電流 ≈ 這個 × 堵轉電流，全速行駛不受影響
+        // ! 起步時電壓掉太多（13 V 掉到 10 V）、螢幕閃或 Hub 重開 → 降；覺得起步太慢 → 升。範圍 0.3 ~ 1
+        // TODO: 換機器（重量、電池）要重新確認
+        public static final double kTeleMaxPushPower = 0.7;
         // 5-2-2 驅動馬達的反應延遲（鎖死，不調）：加速時多給「加速度 × 此時間」的速度，車子才跟得上
         // ! 自寫自動（PathFollower）起步也用這個值
         public static final double kDriveLagSec = 0.25;

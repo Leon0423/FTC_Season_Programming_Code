@@ -270,7 +270,7 @@ public class SwerveTuner extends LinearOpMode {
 
         // 6-3 按住才轉
         // ! 按過 STOP 就要全部放開再重新按，不然下一圈又會轉起來
-        double turn = gamepad1.right_bumper ? 1.0 : gamepad1.left_bumper ? -1.0 : 0.0, roll = gamepad1.b ? 1.0 : 0.0;
+        double turn = gamepad1.right_bumper ? 1.0 : gamepad1.left_bumper ? -1.0 : 0.0, roll = gamepad1.b && !gamepad1.start ? 1.0 : 0.0;
         if (turn == 0.0 && roll == 0.0) padStopped = false;
         jog(padPod, padStopped ? 0.0 : turn, padStopped ? 0.0 : roll);
     }

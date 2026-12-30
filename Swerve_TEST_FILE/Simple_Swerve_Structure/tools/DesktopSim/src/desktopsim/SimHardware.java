@@ -79,13 +79,15 @@ public final class SimHardware extends HardwareMap {
     public Runnable onPinpointRead = () -> { };
 
     public boolean turretUsed = false;         // true = 程式轉過砲台
+    public boolean secondWheelStuck = false;   // true = B 的飛輪不會轉
+    public final RobotPhysics second = new RobotPhysics();   // 雙砲台的 B：只用裡面的飛輪與砲台
+    private boolean secondUsed = false;        // 程式沒用到 B 就不算，省時間
 
     // 1-3 統計
     public int hubWrites = 0;                  // 馬達 + 伺服寫入次數
     public int voltageReads = 0;
 
     // 1-4 內部
-    private final TurretConfig turret;         // 模擬的是哪一座砲台
     private final Random random;
     private final Map<String, Object> devices = new HashMap<>();
     private final double[] commandedDrive = new double[4];   // 程式寫下的功率（還沒生效）
@@ -110,11 +112,10 @@ public final class SimHardware extends HardwareMap {
         this(physics, seed, TurretConstants.kMain);
     }
 
-    /** shortcut: 只有一座砲台的硬體 */
+    /** turret = 第一座砲台；第二座見 2-5 */
     public SimHardware(RobotPhysics physics, long seed, TurretConfig turret) {
         super(new SimContext(), null);
         this.physics = physics;
-        this.turret = turret;
         random = new Random(seed);
 
         // 2-1 控制程式的時鐘換成模擬時間
@@ -148,32 +149,45 @@ public final class SimHardware extends HardwareMap {
 
         // 2-4 飛輪、送球、砲台
         physics.flywheelTicksPerRev = FlywheelConstants.kTicksPerRev;
-        devices.put(FlywheelConstants.kMotorName, proxy(DcMotorEx.class, (o, m, a) -> flywheelCall(m, a)));
+        devices.put(FlywheelConstants.kMotorName, proxy(DcMotorEx.class, (o, m, a) -> flywheelCall(physics, m, a)));
         devices.put(IntakeConstants.kRollerName, proxy(DcMotorEx.class, (o, m, a) -> defaultValue(m)));
         devices.put(IntakeConstants.kFeederName, proxy(DcMotorEx.class, (o, m, a) -> {
             if (m.getName().equals("setPower")) physics.feeding = (Double) a[0] * Intake.Mode.SHOOT.feederPower > 0.0;
             return defaultValue(m);
         }));
-        if (turret.type == TurretConstants.Type.SERVO) {
-            devices.put(turret.servoName, proxy(Servo.class, (o, m, a) -> {
+        addTurret(turret, physics, () -> turretUsed = true);
+
+        // 2-5 雙砲台的第二座
+        second.flywheelTicksPerRev = FlywheelConstants.kTicksPerRev;
+        devices.put(FlywheelConstants.kSecondMotorName, proxy(DcMotorEx.class, (o, m, a) -> {
+            secondUsed = true;
+            return secondWheelStuck && m.getName().equals("getVelocity") ? 0.0 : flywheelCall(second, m, a);
+        }));
+        if (!TurretConstants.kPairB.servoName.equals(turret.servoName)) addTurret(TurretConstants.kPairB, second, () -> secondUsed = true);
+    }
+
+    /** 一座砲台的伺服（CR 型還有編碼器）；onUse = 程式第一次讓它轉時 */
+    private void addTurret(TurretConfig config, RobotPhysics body, Runnable onUse) {
+        if (config.type == TurretConstants.Type.SERVO) {
+            devices.put(config.servoName, proxy(Servo.class, (o, m, a) -> {
                 if (m.getName().equals("setPosition")) {
-                    double servoDeg = ((Double) a[0] - turret.centerPosition) * TurretConstants.kServoRangeDeg;
-                    physics.turretServoRad = Math.toRadians(servoDeg / TurretConstants.kGearRatio * turret.direction);
-                    turretUsed = true;
+                    double servoDeg = ((Double) a[0] - config.centerPosition) * TurretConstants.kServoRangeDeg;
+                    body.turretServoRad = Math.toRadians(servoDeg / TurretConstants.kGearRatio * config.direction);
+                    onUse.run();
                 }
                 return defaultValue(m);
             }));
-        } else {
-            devices.put(turret.servoName, proxy(CRServo.class, (o, m, a) -> {
-                if (m.getName().equals("setPower")) {
-                    physics.turretPower = (Double) a[0] * turret.direction;
-                    turretUsed |= physics.turretPower != 0.0;
-                }
-                return defaultValue(m);
-            }));
-            devices.put(turret.encoderName, new AnalogInput(proxy(AnalogInputController.class, (o, m, a) ->
-                    m.getName().equals("getAnalogInputVoltage") ? turretVolts() : defaultValue(m)), 0));
+            return;
         }
+        devices.put(config.servoName, proxy(CRServo.class, (o, m, a) -> {
+            if (m.getName().equals("setPower")) {
+                body.turretPower = (Double) a[0] * config.direction;
+                if (body.turretPower != 0.0) onUse.run();
+            }
+            return defaultValue(m);
+        }));
+        devices.put(config.encoderName, new AnalogInput(proxy(AnalogInputController.class, (o, m, a) ->
+                m.getName().equals("getAnalogInputVoltage") ? turretVolts(config, body) : defaultValue(m)), 0));
     }
 
     // =====================================================================
@@ -197,6 +211,10 @@ public final class SimHardware extends HardwareMap {
         physics.step(loopSec - delay - lag);
         samplePinpoint();
         physics.step(lag);
+        if (secondUsed) {
+            second.feeding = physics.feeding;
+            physics.extraAmps = second.stepMechanismsOnly(loopSec, physics.batteryVolts);
+        }
     }
 
     /** 車子被直接搬到新位置後呼叫：里程輪沒有滾，位置從這裡接續 */
@@ -220,6 +238,11 @@ public final class SimHardware extends HardwareMap {
         return new SwerveMath.Pose2d(pinpoint.x, pinpoint.y, pinpoint.heading);
     }
 
+    /** 回報的速度 {vx, vy, omega}（m/s、rad/s）；斷線時是 0 */
+    public double[] getPinpointVelocity() {
+        return new double[]{pinpoint.velX, pinpoint.velY, pinpoint.velOmega};
+    }
+
     public String getPinpointStatus() {
         return pinpoint.status.name();
     }
@@ -228,8 +251,8 @@ public final class SimHardware extends HardwareMap {
     public void stopAll() {
         Arrays.fill(commandedDrive, 0.0);
         Arrays.fill(commandedTurn, 0.0);
-        physics.turretPower = 0.0;
-        physics.flywheelEnabled = false;
+        physics.turretPower = second.turretPower = physics.extraAmps = 0.0;
+        physics.flywheelEnabled = second.flywheelEnabled = false;
         physics.feeding = false;
     }
 
@@ -342,7 +365,7 @@ public final class SimHardware extends HardwareMap {
     // =====================================================================
 
     /** 跟 SDK 一樣：RUN_USING_ENCODER 時 setPower(0) 是「目標轉速 0」，會急煞 */
-    private Object flywheelCall(Method method, Object[] args) {
+    private static Object flywheelCall(RobotPhysics physics, Method method, Object[] args) {
         switch (method.getName()) {
             case "setMode":
                 physics.flywheelClosedLoop = args[0] == DcMotor.RunMode.RUN_USING_ENCODER;
@@ -372,11 +395,11 @@ public final class SimHardware extends HardwareMap {
     }
 
     /** 砲台角度 → 類比編碼器電壓 */
-    private double turretVolts() {
+    private double turretVolts(TurretConfig config, RobotPhysics body) {
         if (turretEncoderDead) return 0.0;
-        double angleRad = physics.turretAngleRad + Math.toRadians(random.nextGaussian() * encoderNoiseDeg);
-        double turns = (Math.toRadians(turret.encoderOffsetDeg + turretMountErrorDeg)
-                + angleRad * turret.encoderDirection) / (2 * Math.PI);
+        double angleRad = body.turretAngleRad + Math.toRadians(random.nextGaussian() * encoderNoiseDeg);
+        double turns = (Math.toRadians(config.encoderOffsetDeg + turretMountErrorDeg)
+                + angleRad * TurretConstants.kEncoderGearRatio * config.encoderDirection) / (2 * Math.PI);
         return TurretConstants.kAnalogMinVolts + (turns - Math.floor(turns))
                 * (TurretConstants.kAnalogMaxVolts - TurretConstants.kAnalogMinVolts);
     }

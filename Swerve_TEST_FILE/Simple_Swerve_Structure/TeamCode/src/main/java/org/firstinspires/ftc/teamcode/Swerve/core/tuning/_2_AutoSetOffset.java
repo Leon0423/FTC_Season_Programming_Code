@@ -56,7 +56,7 @@ public class _2_AutoSetOffset extends LinearOpMode {
 
     private void handleButtons() {
         // 3-1 A：目前方向存成 offset
-        if (gamepad1.a && !lastA) {
+        if (gamepad1.a && !gamepad1.start && !lastA) {
             int okCount = 0;
             for (SwerveModule m : modules) {
                 if (m.saveCurrentAsOffset()) okCount++;
@@ -81,7 +81,7 @@ public class _2_AutoSetOffset extends LinearOpMode {
     /** 按住 B 時四顆驅動馬達一起正轉，放開就停 */
     private boolean isDriveTestActive() {
         // ! INIT 階段不出力（比賽規則：INIT 時機器不能動）
-        return opModeIsActive() && gamepad1.b;
+        return opModeIsActive() && gamepad1.b && !gamepad1.start;
     }
 
     private void runDriveTest() {

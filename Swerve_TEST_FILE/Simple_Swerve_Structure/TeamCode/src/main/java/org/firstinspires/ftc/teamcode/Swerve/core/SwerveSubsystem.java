@@ -67,6 +67,8 @@ public class SwerveSubsystem {
     // 1-4 設定與狀態
     private boolean voltageCompensation = DriveConstants.kAutoVoltageCompensation;
     private double maxPushPower = Double.NaN;   // NaN = 不限制驅動馬達的電流
+    private double startPushPower = Double.NaN; // NaN = 起步不限制
+    private long lastLimitNanos = SwerveModule.nanoClock.getAsLong();
     private double driveKsPower = DriveConstants.kDriveKsPower;
     private double driveKvPowerPerMps = DriveConstants.kDriveKvPowerPerMps;
     private boolean startPoseFromAuto;   // true = 建構子接續 Auto 結束的位置
@@ -150,13 +152,20 @@ public class SwerveSubsystem {
             module.update();
         }
 
-        // 3-4 限制驅動馬達的電流（只有調參會開）
+        // 3-4 限制驅動馬達的電流：手動只壓起步，調參一直限制
+        long now = SwerveModule.nanoClock.getAsLong();
+        double sinceLimitSec = (now - lastLimitNanos) / 1e9;
+        lastLimitNanos = now;
         if (!Double.isNaN(maxPushPower)) {
             double cos = Math.cos(heading), sin = Math.sin(heading);
             for (int i = 0; i < 4; i++) {
                 modules[i].limitDriveCurrent(maxPushPower,
                         wheelGroundMps(i, velXMps * cos + velYMps * sin, -velXMps * sin + velYMps * cos), batteryVolts);
             }
+        } else if (!Double.isNaN(startPushPower)) {
+            // ! 車子正在自轉時不限制，不然車頭煞不住，會多轉約 6°
+            double push = Math.abs(velOmegaRadPerSec) > 2.0 ? 1.0 : startPushPower;
+            for (SwerveModule module : modules) module.limitStartCurrent(push, sinceLimitSec);
         }
     }
 
@@ -328,12 +337,12 @@ public class SwerveSubsystem {
 
     /** 以底盤速度開車 */
     public void drive(double vxMps, double vyMps, double omegaRadPerSec, boolean fieldRelative, double dtSec) {
-        drive(vxMps, vyMps, omegaRadPerSec, fieldRelative, dtSec, false);
+        drive(vxMps, vyMps, omegaRadPerSec, fieldRelative, dtSec, false, false);
     }
 
-    /** 同上 */
+    /** 同上；steerOnly：只轉輪子不出力；smallTurnDeadband：轉向用自動行駛中的小死區 */
     public void drive(double vxMps, double vyMps, double omegaRadPerSec, boolean fieldRelative, double dtSec,
-                      boolean steerOnly) {
+                      boolean steerOnly, boolean smallTurnDeadband) {
         // 4-1 場地速度 → 車身速度
         // ! ω 用 Pinpoint 實測的，不是搖桿要求的：4-3 縮小輪速後車子轉得比要求慢，用要求值會補過頭
         double forwardMps = vxMps, leftMps = vyMps;
@@ -392,7 +401,8 @@ public class SwerveSubsystem {
         for (int i = 0; i < 4; i++) {
             boolean flip = together ? SwerveModule.shouldFlip(meanErrorRad, meanGroundMps)
                     : Math.abs(sideErrorRad[i]) > kSpinFlipRad;
-            modules[i].setDesiredState(targetMps[i], targetRad[i], voltageScale, alignedPowerScale, groundMps[i], flip);
+            modules[i].setDesiredState(targetMps[i], targetRad[i], voltageScale, alignedPowerScale, groundMps[i], flip,
+                    smallTurnDeadband);
         }
     }
 
@@ -444,6 +454,13 @@ public class SwerveSubsystem {
     /** 限制驅動馬達的電流，見 SwerveModule.limitDriveCurrent；範圍 0 ~ 1，越小電壓掉越少、起步越慢 */
     public void setMaxPushPower(double maxPushPower) {
         this.maxPushPower = maxPushPower;
+    }
+
+    /** 起步時的推力上限（手動用），見 SwerveModule.limitStartCurrent；範圍 0 ~ 1，1 或 NaN = 不限制 */
+    public void setStartPushPower(double startPushPower) {
+        boolean off = !(startPushPower < 1.0);
+        this.startPushPower = off ? Double.NaN : startPushPower;
+        if (off) for (SwerveModule module : modules) module.limitDriveCurrent(9.0, 0.0, DriveConstants.kNominalVoltageVolts);
     }
 
     /** 即時更換驅動前饋：功率 = kS × sign(v) + kV × v */
