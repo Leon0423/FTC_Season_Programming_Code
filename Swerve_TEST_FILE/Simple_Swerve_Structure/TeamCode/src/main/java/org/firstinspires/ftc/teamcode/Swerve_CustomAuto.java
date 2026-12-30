@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.PanelsView;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
@@ -116,20 +117,17 @@ public class Swerve_CustomAuto extends OpObject {
     // ? 要的話在 action(...) 後面加 .onlyWhenArrived()，例如 .then(action(...).onlyWhenArrived())
 
 
-    // * 速度上限（單位 m/s）：前兩段用低速，之後用高速
-    private static final double kSpeedLowMps = 1.79;
-    private static final double kSpeedHighMps = 1.85;
-
+    // * 速度寫成 AutoConstants.kTopSpeedMps * 比例；kTopSpeedMps 已經乘過 85%（≈ 1.79 m/s），不用再乘
     // * 每段格式：終點 (x, y) 單位 in、終點車頭 heading 單位 deg、速度上限 speed 單位 m/s
     private static PathBuilder buildPath(AutoGains gains) {
         return new PathBuilder(136, 55, -90, gains)
-                .line(133, 11).heading(-90).speed(1.79)
-                .curve(new double[][]{{70, 19}}, 30, 47.83).heading(-180).speed(1.79)
-                .line(15.75, 47.83).heading(180).speed(1.85)
-                .line(96.06, 20.47).heading(-90).speed(1.85)
+                .line(133, 11).heading(-90).speed(AutoConstants.kTopSpeedMps * 1.00)
+                .curve(new double[][]{{70, 19}}, 30, 47.83).heading(-180).speed(AutoConstants.kTopSpeedMps * 1.00)
+                .line(15.75, 47.83).heading(180).speed(AutoConstants.kTopSpeedMps * 1.00)
+                .line(96.06, 20.47).heading(-90).speed(AutoConstants.kTopSpeedMps * 1.00)
                 .line(96.06, 15.75)
-                .line(118.5, 37.5).heading(-90).speed(1.85)
-                .line(40.5, 8.5).heading(90).speed(1.85);
+                .line(118.5, 37.5).heading(-90).speed(AutoConstants.kTopSpeedMps * 1.00)
+                .line(40.5, 8.5).heading(90).speed(AutoConstants.kTopSpeedMps * 1.00);
     }
 
     /** 建立動作 */

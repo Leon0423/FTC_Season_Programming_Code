@@ -347,7 +347,10 @@ function toWire({start, pieces}) {
 }
 function toCode({start, pieces}) {
   const pairs = v => '{' + Array.from({length: v.length / 2}, (_, i) => `{${v[2 * i]}, ${v[2 * i + 1]}}`).join(', ') + '}';
+  // * 速度輸出成「常數 * 比例」：kTopSpeedMps 已經乘過 85%，1.00 就是畫面上的 100%
+  const speed = mps => `AutoConstants.kTopSpeedMps * ${Math.min(1, mps / info.topMps).toFixed(2)}`;
   const write = ([name, ...v]) => {
+    if (name === 'speed' || name === 'passThrough' && v.length) return `.${name}(${speed(v[0])})`;
     if (name === 'headingAt') return `.headingAt(new double[][]${pairs(v)})`;
     if (name === 'curve' || name === 'spline') return `.${name}(new double[][]${pairs(v.slice(0, -2))}, ${v.slice(-2).join(', ')})`;
     return `.${name}(${v.join(', ')})`;
@@ -384,8 +387,10 @@ function parse(text) {
   // 4-1 註解和字串換成一樣長的空白：找括號時不會被裡面的字騙到，位置也不變
   const mask = text.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"/g, s => ' '.repeat(s.length));
   const constants = new Map([...mask.matchAll(/(\w+)\s*=\s*(-?[\d.]+)\s*;/g)].map(m => [m[1], +m[2]]));
+  constants.set('AutoConstants.kTopSpeedMps', info.topMps);
   const number = word => {
-    const value = constants.has(word) ? constants.get(word) : word ? Number(word) : NaN;
+    const value = word.split('*').map(w => w.trim())   // 可以寫成「常數 * 比例」
+      .reduce((product, w) => product * (constants.has(w) ? constants.get(w) : w ? Number(w) : NaN), 1);
     if (!Number.isFinite(value)) throw new Error(`看不懂「${word}」：請改成數字，或把整個檔案貼上來（才找得到常數）`);
     return value;
   };
