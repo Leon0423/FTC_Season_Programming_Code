@@ -28,7 +28,7 @@ final class ConstantsWriter {
             + "|\\{" + kNumber + "(?:, " + kNumber + ")*\\}"
             + "|new PidfGains\\(" + kNumber + ", " + kNumber + ", " + kNumber + "\\)"
             + "|RevHubOrientationOnRobot\\.(?:Logo|Usb)FacingDirection\\.[A-Z]+"
-            + "|AimMode\\.(?:POINT|LINE|CHORD)"
+            + "|AimMode\\.(?:POINT|LINE|CHORD|PROJECTION)"
             + "|GoBildaPinpointDriver\\.EncoderDirection\\.(?:FORWARD|REVERSED)");
     private static final List<String> kPodFields = List.of(
             "driveMotorReversed", "turnServoReversed", "analogMinVolts", "analogMaxVolts", "turnHalfSpeedPower", "fallbackOffsetDeg");

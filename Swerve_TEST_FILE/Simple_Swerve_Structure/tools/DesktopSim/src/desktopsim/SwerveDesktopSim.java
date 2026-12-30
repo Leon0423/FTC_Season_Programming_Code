@@ -12,6 +12,7 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
 import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath.Pose2d;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
@@ -68,7 +69,7 @@ public final class SwerveDesktopSim {
     static final double kPushSec = 0.14;
     private static final double kBlockSec = 1.5;           // 「擋住」多久
     private static final int kSampleCapacity = 2500;
-    static final Pose2d kTeleStart = pose(24, 16, 0);
+    static final Pose2d kTeleStart = pose(TeleOpStartConstants.kStartXInches, TeleOpStartConstants.kStartYInches, TeleOpStartConstants.kStartHeadingDeg);
     private static final int kAnimateLoops = 2;            // 畫路線的動畫：每幾圈記一點
     private static final double kAnimateMaxSec = 60.0;     // 動畫最長跑多久
 
@@ -109,6 +110,7 @@ public final class SwerveDesktopSim {
     // 1-5-1 Driver Hub：跑真正的 OpMode
     private final DriverHub hub = new DriverHub(physics, hardware, kTeleStart);
     private boolean hubMode = false;
+    private static Process hubProcess;                     // 從這裡打開的啟動中心
     private final Gamepad[] pads = {new Gamepad(), new Gamepad()};   // 網頁送來的手把 1、2
 
     // 1-6 干擾與故障
@@ -248,7 +250,9 @@ public final class SwerveDesktopSim {
         robot.vyInPerSec = toInches(physics.vy);
         robot.omegaRadPerSec = physics.omega;
         AimConstants.AimMode mode = turrets.length == 2 && aimMode == AimConstants.AimMode.LINE ? AimConstants.AimMode.POINT : aimMode;
-        double[] point = AimTarget.aimPoint(mode, AimTarget.goalInHalf(alliance, half, aimOffset), robot.xInches, robot.yInches, robot.vxInPerSec, robot.vyInPerSec);
+        double[] goal = AimTarget.goalInHalf(alliance, half, aimOffset);
+        double[] point = turrets.length == 2 && mode == AimConstants.AimMode.PROJECTION ? AimTarget.projectionPoint(goal, 0, 0)
+                : AimTarget.aimPoint(mode, goal, robot.xInches, robot.yInches, robot.vxInPerSec, robot.vyInPerSec);
         double[][] points = {point, point};
         shownGapInches = Double.NaN;
         pairAims = null;
@@ -256,7 +260,7 @@ public final class SwerveDesktopSim {
             double[] a = robot.pivot(turrets[0].xInches, turrets[0].yInches), b = robot.pivot(turrets[1].xInches, turrets[1].yInches);
             leftTurret = AimTarget.pickLeft(point, a, b, leftTurret, pairGapInches);
             pairAims = AimTarget.splitGoal(point, a, b, leftTurret, pairGapInches);
-            points = new double[][]{{pairAims[0], pairAims[1], point[2], point[3]}, {pairAims[2], pairAims[3], point[2], point[3]}};
+            points = new double[][]{AimTarget.movedTo(point, pairAims[0], pairAims[1]), AimTarget.movedTo(point, pairAims[2], pairAims[3])};
             shownGapInches = pairAims[4];
         }
         for (int i = 0; i < turrets.length; i++) {
@@ -545,9 +549,9 @@ public final class SwerveDesktopSim {
     }
 
     private boolean isInsideField(Pose2d start) {
-        double low = RobotPhysics.kRobotHalfMeters - 0.02;
-        double high = DistanceUnit.INCH.toMeters(kFieldInches) - low;
-        boolean inside = start.getX() > low && start.getX() < high && start.getY() > low && start.getY() < high;
+        double field = DistanceUnit.INCH.toMeters(kFieldInches);
+        double low = Math.min(DriveConstants.kRobotLengthMeters, DriveConstants.kRobotWidthMeters) / 2 - 0.02, high = field - low;   // 路線上每一點的朝向不知道，用比較窄的那一邊
+        boolean inside = RobotPhysics.isInsideField(start.getX(), start.getY(), start.getHeading(), field);
         for (double value : pathXY) inside &= value > low && value < high;
         return inside;
     }
@@ -856,9 +860,7 @@ public final class SwerveDesktopSim {
         // ! 會改檔案，只收這個網頁自己送的 POST（別的網站也能對 localhost 送要求）
         Path teamcode = webDir.resolve("../../../TeamCode/src/main/java/org/firstinspires/ftc/teamcode").normalize();
         server.createContext("/api/constants", ex -> {
-            String host = ex.getRequestHeaders().getFirst("Host"), origin = ex.getRequestHeaders().getFirst("Origin");
-            boolean mine = ex.getRequestMethod().equals("POST") && ("http://" + host).equals(origin)
-                    && (host.equals("localhost:" + port) || host.equals("127.0.0.1:" + port));
+            boolean mine = isFromThisPage(ex, port);
             int status = mine ? 200 : 403;
             String text = "{\"ok\":false,\"error\":\"只能從模擬器的網頁使用\"}";
             if (mine) {
@@ -878,7 +880,34 @@ public final class SwerveDesktopSim {
             }
             send(ex, status, "application/json; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
         });
+        // 7-8 單獨開模擬器時，按「真的機器」才打開啟動中心
+        server.createContext("/api/hub", ex -> {
+            boolean mine = isFromThisPage(ex, port);
+            if (mine) startHub(webDir);
+            send(ex, mine ? 200 : 403, "application/json; charset=utf-8", ("{\"ok\":" + mine + "}").getBytes(StandardCharsets.UTF_8));
+        });
         server.start();
+    }
+
+    /** true = 模擬器自己的網頁送的 POST；別的網站也能對 localhost 送要求 */
+    private static boolean isFromThisPage(HttpExchange ex, int port) {
+        String host = ex.getRequestHeaders().getFirst("Host"), origin = ex.getRequestHeaders().getFirst("Origin");
+        return ex.getRequestMethod().equals("POST") && ("http://" + host).equals(origin)
+                && (host.equals("localhost:" + port) || host.equals("127.0.0.1:" + port));
+    }
+
+    /** 用同一份編譯結果打開啟動中心，不用重新編譯；模擬器關掉時一起關 */
+    private static synchronized void startHub(Path webDir) throws IOException {
+        if (hubProcess != null && hubProcess.isAlive()) return;
+        hubProcess = new ProcessBuilder(Paths.get(System.getProperty("java.home"), "bin", "java").toString(), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+                "-Dsim.data=" + System.getProperty("sim.data", ""), "-cp", System.getProperty("java.class.path"),
+                "desktopsim.Hub", System.getProperty("sim.assets"), webDir.toString(), "--quiet").inheritIO().start();
+        Process started = hubProcess;
+        // ! 強制結束啟動中心時它來不及關自己開的程式，所以連底下的一起關
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            started.descendants().forEach(ProcessHandle::destroy);
+            started.destroy();
+        }));
     }
 
     private synchronized String writeConstants(Path teamcode, String group) throws IOException {
@@ -975,7 +1004,8 @@ public final class SwerveDesktopSim {
                 .put("fieldIn", kFieldInches)
                 .put("wheelBaseIn", toInches(DriveConstants.kWheelBaseMeters))
                 .put("trackIn", toInches(DriveConstants.kTrackWidthMeters))
-                .put("robotIn", toInches(2 * RobotPhysics.kRobotHalfMeters))
+                .put("robotLengthIn", toInches(DriveConstants.kRobotLengthMeters))
+                .put("robotWidthIn", toInches(DriveConstants.kRobotWidthMeters))
                 .put("turretEndDeg", TurretConstants.kType == TurretConstants.Type.CR ? TurretRig.kEndDeg : Double.NaN)   // null = 沒有轉不到的地方
                 .put("turretReadyDeg", TurretConstants.kReadyToleranceDeg)
                 .put("aimLineHalfIn", AimConstants.kLineHalfInches).put("ballIn", AimConstants.kBallInches)
@@ -1228,9 +1258,10 @@ public final class SwerveDesktopSim {
         if ("pose".equals(key)) {
             String[] parts = value.split(",");
             if (parts.length != 3) throw new IllegalArgumentException("位置要 3 個數字");
-            double edge = toInches(RobotPhysics.kRobotHalfMeters);   // 不能擺進牆裡
-            hub.placeCar(clamp(Double.parseDouble(parts[0]), edge, kFieldInches - edge),
-                    clamp(Double.parseDouble(parts[1]), edge, kFieldInches - edge), Double.parseDouble(parts[2]));
+            double deg = Double.parseDouble(parts[2]), headingRad = Math.toRadians(deg);
+            double edgeX = toInches(RobotPhysics.halfSpan(headingRad)), edgeY = toInches(RobotPhysics.halfSpan(headingRad - Math.PI / 2));   // 不能擺進牆裡
+            hub.placeCar(clamp(Double.parseDouble(parts[0]), edgeX, kFieldInches - edgeX),
+                    clamp(Double.parseDouble(parts[1]), edgeY, kFieldInches - edgeY), deg);
         } else if (key != null) {
             LiveTune.set(key, value);
         }
@@ -1332,7 +1363,7 @@ public final class SwerveDesktopSim {
     // 9. 內部類別
     // =====================================================================
 
-    // 9-1 跑一次路線：順序跟 Swerve_PoseAuto 的狀態機一樣，順便記錄每段的成績
+    // 9-1 跑一次路線：順序跟 Swerve_CustomAuto 的狀態機一樣，順便記錄每段的成績
     static final class AutoRun {
         enum State { RUN, WAIT, DONE, FAULT }
 

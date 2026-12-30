@@ -24,29 +24,20 @@ import java.util.Locale;
  * ! INIT 時車子要靜止不動（約 1 s）：正在校正 Pinpoint 的 IMU
  * ! 位置全靠 Pinpoint（驅動馬達沒有編碼器），先用「Test_3_Pinpoint」確認方向
  */
-@Autonomous(name = "Swerve_PoseAuto", group = "Swerve")
-public class Swerve_PoseAuto extends OpObject {
+@Autonomous(name = "Swerve_CustomAuto", group = "Swerve")
+public class Swerve_CustomAuto extends OpObject {
 
     // =====================================================================
     // 1. 欄位
     // =====================================================================
 
-    // 1-1 起點
-    // TODO: 換成實際場地起點
-    private static final double kStartXInches = 0.0;
-    private static final double kStartYInches = 0.0;
-    private static final double kStartHeadingDeg = 0.0;     // 單位 deg，範圍 -180 ~ 180，逆時針為正
-
-    // 1-2 每段速度上限（各段也可以自己填；24 in 的短段最高只跑到 ≈ 1.1 m/s）
-    private static final double kSegmentSpeedMps = 1.2;
-
-    // 1-3 底盤、路徑
+    // 1-1 底盤、路徑
     private SwerveSubsystem swerve;
     private Pose2d startPose;                                  // 單位 m / rad
     private final List<SegmentCommand> commands = new ArrayList<>();
     private double[] pathXY;
 
-    // 1-4 狀態機
+    // 1-2 狀態機
     private AutoState state = AutoState.RUN;
     private boolean started;                                   // 按過 START 了嗎
     private int segmentIndex = 0;                              // 目前第幾段（從 0 開始）
@@ -126,24 +117,20 @@ public class Swerve_PoseAuto extends OpObject {
     // ? 要的話在 action(...) 後面加 .onlyWhenArrived()，例如 .then(action(...).onlyWhenArrived())
 
 
-    /** 測試路徑 */
+    // * 速度上限（單位 m/s）：前兩段用低速，之後用高速
+    private static final double kSpeedLowMps = 1.79;
+    private static final double kSpeedHighMps = 1.85;
+
+    // ? 這條路線和 Swerve_PedroAuto 的 buildSteps() 目前不一樣（這裡第 2 段是曲線），要不要同步？
+    // * 每段格式：終點 (x, y) 單位 in、終點車頭 heading 單位 deg、速度上限 speed 單位 m/s
     private static PathBuilder buildPath(AutoGains gains) {
-        return new PathBuilder(kStartXInches, kStartYInches, kStartHeadingDeg, gains)
-                // 3-1 往 +x 24 in，車頭維持 0°
-                .line(24.0, 0.0, 0.0, kSegmentSpeedMps)
-                .then(action("段 1 到點", 0.0, () -> {
-                    // TODO: 到點後的動作（例如手臂、夾爪）
-                }))
-                // 3-2 往 +y 24 in，車頭維持 0°
-                .line(24.0, 24.0, 0.0, kSegmentSpeedMps)
-                .then(action("段 2 到點", 0.0, () -> {
-                    // TODO: 到點後的動作
-                }))
-                // 3-3 原地轉到 90°
-                .turn(90.0)
-                .then(action("段 3 到點", 0.0, () -> {
-                    // TODO: 到點後的動作
-                }));
+        return new PathBuilder(136, 55, -90, gains)
+                .line(134, 10, -90, kSpeedLowMps)
+                .curve(new double[][]{{73, 19.5}}, 35.5, 40, -180, kSpeedLowMps)
+                .line(15.75, 48, 180, kSpeedHighMps)
+                .line(96, 24, -35, kSpeedHighMps)
+                .line(96, 14.96, -90, kSpeedHighMps)
+                .curve(new double[][]{{76.5, 20.5}}, 40, 9, 90, kSpeedHighMps);
     }
 
     /** 建立動作 */

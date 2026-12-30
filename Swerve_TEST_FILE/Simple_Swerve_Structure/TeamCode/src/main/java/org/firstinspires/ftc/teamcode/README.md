@@ -20,8 +20,8 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 │     ├─ java/org/firstinspires/ftc/teamcode/   ← 你在這裡
 │     │  ├─ Swerve_TeleOp          手動
 │     │  ├─ Swerve_PathTeleOp      手動（路線修正版）：偏了會自己走回來，按 X 開 / 關，其他按鍵一樣
-│     │  ├─ Swerve_PoseAuto        自寫自動
-│     │  ├─ Swerve_Autonomous      Pedro 自動
+│     │  ├─ Swerve_CustomAuto        自寫自動
+│     │  ├─ Swerve_PedroAuto      Pedro 自動
 │     │  ├─ Swerve/            底盤
 │     │  │  ├─ Constants       平常只改這個檔
 │     │  │  ├─ pedro/          Pedro Pathing 的設定
@@ -46,8 +46,8 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 | --- | --- | --- |
 | 改名稱、尺寸、速度、P / D / F | [`Swerve/Constants.java`](Swerve/Constants.java) | 照編號分區，註解有範圍與調整方向 |
 | 改按鍵、掛新機構 | [`Swerve_TeleOp.java`](Swerve_TeleOp.java) | 最上面是按鍵表；`Loop()` 從上往下就是每圈流程 |
-| 改自寫自動的路線 | [`Swerve_PoseAuto.java`](Swerve_PoseAuto.java) | `buildPath()` |
-| 改 Pedro 自動的路線 | [`Swerve_Autonomous.java`](Swerve_Autonomous.java) | `buildSteps()` |
+| 改自寫自動的路線 | [`Swerve_CustomAuto.java`](Swerve_CustomAuto.java) | `buildPath()` |
+| 改 Pedro 自動的路線 | [`Swerve_PedroAuto.java`](Swerve_PedroAuto.java) | `buildSteps()` |
 | 改 Pedro 的數字與路線選項 | [`Swerve/pedro/PedroConstants.java`](Swerve/pedro/PedroConstants.java) | 有 `TODO:` 的那幾行；選項在 3-1-1 |
 | 寫一個新機構 | [`arch/op/OpBehavior.java`](arch/op/OpBehavior.java) | 最上面有範例和注意事項 |
 
@@ -68,7 +68,7 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 | 模擬練習 | 跟實車一樣的調參網頁，車子是模擬的 |
 | 接真的機器 | 見第 4 節 |
 | 遙控模擬器 | 開車、看四個輪子的圖表、看單砲台或雙砲台跟著目標轉、放故障；「Driver Hub」分頁可以選 OpMode，按 INIT / START / STOP |
-| 自動路徑（在左邊清單） | 用滑鼠拖出路線和曲線，右邊選「自寫」或「Pedro」並拉參數，每次改完會自動模擬一次，顯示時間和誤差。按「複製 Java」：自寫的貼進 `Swerve_PoseAuto` 取代整個 `buildPath()`，Pedro 的貼進 `Swerve_Autonomous` 取代整個 `buildSteps()`。參數滿意再按「寫進程式」 |
+| 自動路徑（在左邊清單） | 用滑鼠拖出路線和曲線，右邊選「自寫」或「Pedro」並拉參數，每次改完會自動模擬一次，顯示時間和誤差。按「複製 Java」：自寫的貼進 `Swerve_CustomAuto` 取代整個 `buildPath()`，Pedro 的貼進 `Swerve_PedroAuto` 取代整個 `buildSteps()`。參數滿意再按「寫進程式」 |
 
 網頁上方的「Driver Hub」按鈕會打開可以拖動的小視窗：選 OpMode，按 INIT / START / STOP，在模擬的車子上跑。選「接真的機器」時，同一顆按鈕控制的是真的機器，見第 4 節。
 
@@ -85,14 +85,15 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 | 想調 | 怎麼做 |
 | --- | --- |
 | 瞄準點 | 在場地圖上按住靶拖，或用滑桿和「−」「＋」；手把 2 十字鍵也可以。四個籃框共用，動一個另外三個跟著移 |
-| 瞄法（瞄點、瞄線、最長線） | 按按鈕，或按手把 2 的 X |
-| 飛輪轉速、進球功率、視角、速度 | 「即時調整」裡的按鈕和滑桿；分成實測、瞄準、飛輪、進球、模式、細調六頁，砲台與飛輪的 P / D / F 在「細調」 |
+| 瞄法（瞄點、瞄線、最長線、正射影） | 按按鈕，或按手把 2 的 X |
+| 不照距離、直接改飛輪轉速 | 手把 2 的 L3 減、R3 加（搖桿往下壓）（一次 100 RPM，從現在的轉速開始）；B 改回依距離。實測中 L3 / R3 改的是試射轉速 |
+| 飛輪轉速、進球功率、視角、速度 | 「即時調整」裡的按鈕和滑桿；分成實測、砲台、瞄準、飛輪、進球、模式、細調幾頁；SERVO 型砲台的正前方、兩端、提前量在「砲台」，CR 型的 P / D / F 與飛輪的 P / F 在「細調」 |
 | 畫面太擠、太大 | 上方「狀態 / 砲台 / 圖表 / 調整」叫出或收起；框框標題的 ▼ 收合；框框右下角按住拖改大小；`↺` 恢復原本的版面 |
-| 圖上的車子跟真的位置不一樣 | 按住圖上的車子拖過去，再選車頭朝哪。只跑手動、沒接自動時一定要做，不然會瞄錯地方 |
+| 圖上的車子跟真的位置不一樣 | 按住圖上的車子拖過去，再選車頭朝哪。只跑手動時，INIT 前把車擺在藍方籃框正前方（車尾靠牆、車子中心 y = 147.3 cm、車頭朝籃框，`TeleOpStartConstants`）就不用拖；擺別的地方一定要拖，不然會瞄錯地方 |
 
 改了馬上生效，重按 INIT 也還在（模式與速度除外），App 重開才會回到原本。滿意了按「確定，寫進程式」。
 
-網頁最上面可以換「模擬」或「真的機器」，兩邊用起來一樣；要先按 STOP 才能換。真的機器要先安裝一次新的程式。
+網頁最上面可以換「模擬」或「真的機器」，兩邊用起來一樣；要先按 STOP 才能換，不用重新編譯。車子畫多大看 `DriveConstants` 的 `kRobotLengthMeters`、`kRobotWidthMeters`；座標是車子中心。真的機器要先安裝一次新的程式。
 
 模擬器跑的是真正的程式，但有三件事看不到：
 
@@ -120,7 +121,7 @@ powershell -ExecutionPolicy Bypass -File tools\DesktopSim\run.ps1 check
 | ---- | -------- | -------- |
 | 0. 選 `Swerve_TeleOp`，INIT、START | 「實測」→「開始實測」 | Y |
 | 1. 開到要測的位置 | 圖上的車對不上，就拖過去或改數字 | 不行，要用電腦；接著自動跑的不用 |
-| 2. 調轉速 | 「−」「＋」或打數字 | LB 減、RB 加，一次 25 RPM |
+| 2. 調轉速 | 「−」「＋」或打數字 | L3 減、R3 加，一次 25 RPM |
 | 3. 調瞄準點 | 拖籃框圖上的黃圈，或按左、右、裡、外 | 十字鍵 |
 | 4. 射幾球（手把 1 的 RT），最好了就停穩記下 | 「這樣最好，記下來」 | A |
 | 5. 換位置，從 1 再來；記夠了就套用試射 | 「套用，馬上試射」 | |
@@ -172,6 +173,7 @@ powershell -ExecutionPolicy Bypass -File tools\DesktopSim\run.ps1 check
 - 機器上所有的 OpMode 都能選，INIT / START / STOP、手把、鍵盤、Telemetry、出錯訊息都有。第一次用之前，要先把新的程式裝到車上一次。
 - 真的 Driver Hub 可以同時連著，兩邊都能按 STOP。**跑的時候請把它放在手邊**，電腦當機時才停得下來。
 - 會自己停下來的情況：關掉小視窗或網頁、斷線 2 秒、自動跑滿 30 秒。只有 `Swerve_Tuner` 在跑時，關掉小視窗只是藏起來，調參才不會中斷。
+- 調參時驅動馬達會限制電流（`SwerveTuner` 的 `kMaxPushPower`），起步比比賽慢一點，電壓才不會一直掉；比賽的 TeleOp、自動不受影響。
 - 用真的 Driver Hub 啟動的，不會因為電腦斷線而停。
 - 只能用在練習，**比賽一定要用真的 Driver Hub**。設定 Robot Configuration 也要用真的。
 
@@ -277,7 +279,7 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 | --- | --- |
 | `sleep()`、`while` 等待 | 用 `StateMachine` |
 | 再建立一個 `SwerveSubsystem` | 從 OpMode 傳進來 |
-| 用 `gamepad1`（按鍵幾乎都用掉了） | 用 `gamepad2`（十字鍵、X、Y、A、LB、RB 除外，已用來瞄準與實測） |
+| 用 `gamepad1`（按鍵幾乎都用掉了） | 用 `gamepad2`（十字鍵、X、Y、A、L3、R3 除外，已用來瞄準與實測） |
 | 自己呼叫 `clearBulkCache()` | 不用做，`OpObject` 每圈會清 |
 | `telemetry.addLine()` | `Debug.Log("名稱", 數值)` |
 | 為了改一個數字一直重新安裝 | 在 `Swerve_TeleOp` 第 6 區加一行 `LiveTune.number(...)`，網頁就會多一個滑桿 |
@@ -290,11 +292,19 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 | --- | --- | --- | --- | --- |
 | `Intake` | 吸球、送球 | 模式有變才寫兩顆馬達的功率 | 馬達 `intake 1`、`intake 2` | 確認方向：吸球時兩顆都是正轉，射球時 `intake 2` 要反過來把球送進飛輪 |
 | `Flywheel` | 飛輪轉速 | 算目標轉速，交給馬達內建 PIDF；停止時斷電滑行 | 馬達 `shooter`（要接編碼器線） | 確認方向，用調參網頁的「飛輪」那一章調；目標座標沒填時用固定的 `kNoTargetRpm`，填了才依距離查表 |
-| `AimTarget` | 算目標距離與砲台角度 | 讀底盤位置與速度，先看車子在哪個半場，選那一半的 CELL，瞄它的開口（`kAimMode` 選瞄正中央、瞄線或最長線的中點），再幫每一座砲台算距離、角度、角度變化速度；位置不能相信時沒有結果 | 無 | 籃框位置照手冊填好了（`kBlueLeftGoalInches`、`kBlueRightGoalInches`，紅方自動算）；瞄準點用「實測」量，存在 `kAimOffsetInches`，四個籃框共用（見第 3 節）；要第一個掛 |
-| `Turret` | 砲台轉向 | 讀編碼器 → 檢查斷線、超出兩端、卡住 → 死區外用 PD 加速度前饋，只在兩端極限之間轉 | 伺服 `turn`；CR 型再加類比 `turnEncoder` | SERVO 型：確認方向與正前方的 position。CR 型：用調參網頁的「砲台」那一章量正中間、兩端，再調 PID；編碼器要跟砲台 1:1；兩端沒量之前只在開機位置左右各 170° 內轉 |
+| `AimTarget` | 算目標距離與砲台角度 | 讀底盤位置與速度，先看車子在哪個半場，選那一半的 CELL，瞄它的開口（`kAimMode` 預設用底邊的正射影：正面瞄中點，在旁邊瞄遠側三分之一，太斜時瞄回中點；也可以選正中央、瞄線或最長線的中點），再幫每一座砲台算距離、角度、角度變化速度；位置不能相信時沒有結果 | 無 | 籃框位置照手冊填好了（`kBlueLeftGoalInches`、`kBlueRightGoalInches`，紅方自動算）；瞄準點用「實測」量，存在 `kAimOffsetInches`，四個籃框共用（見第 3 節）；要第一個掛 |
+| `Turret` | 砲台轉向 | 讀編碼器 → 檢查斷線、超出兩端、卡住 → 死區外用 PD 加速度前饋，只在兩端極限之間轉 | 伺服 `servo`；CR 型再加類比 `turnEncoder` | SERVO 型：確認方向與正前方的 position。CR 型：用調參網頁的「砲台」那一章量正中間、兩端，再調 PID；編碼器要跟砲台 1:1；兩端沒量之前只在開機位置左右各 170° 內轉 |
 | `Limelight` | 相機的左右、上下偏角 | 背景抓影像，要用時拿最新一筆 | Limelight 3A `limelight` | 確認紅藍 pipeline；目前沒有機構在用它 |
 
-砲台有兩種伺服，在 `TurretConstants.kType` 選：`SERVO`（位置型，不用編碼器）或 `CR`（連續旋轉＋類比編碼器）。
+砲台有兩種伺服，在 `TurretConstants.kType` 選：`SERVO`（位置型，不用編碼器）或 `CR`（連續旋轉＋類比編碼器）。現在是 `SERVO`；它沒有 PID，調參網頁不會有「砲台」那一章，改在「即時調整 → 砲台」調。
+
+**SERVO 型量正前方與兩端**（車架高或停好，手不要靠近砲台，先把線理鬆）：
+
+1. 選 `Swerve_TeleOp`，按 INIT。**先不要按 START**：到「即時調整 → 砲台」選「量伺服」，再按 START。伺服會先直接跳到 `kCenterPosition`，之後拉「伺服位置」都是慢慢轉。
+2. 拉「伺服位置」到砲台對準車頭，把數字填到「正前方」。
+3. 往小的方向轉，快到底時一次按一格；線快拉緊或快撞到就停，往回 0.01 ~ 0.02，填到「最小」。
+4. 往大的方向做一樣的事，填到「最大」。
+5. 選「自動瞄準」，確認不會扯到線，按「確定，寫進程式」，重新安裝。
 
 **雙砲台**：在 `TurretConstants` 照 `kMain` 多寫一行設定，再多 `new` 一個 `Turret`、一個 `Flywheel`，用同一個 `AimTarget`。左右會自動分開，完整範例在 `SubsystemConstants.java` 最上面。
 

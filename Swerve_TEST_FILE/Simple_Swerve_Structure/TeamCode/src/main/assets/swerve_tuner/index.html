@@ -3238,7 +3238,7 @@ const Steps = (() => {
 
   // 8-2 調修正力道，看路線走得準不準
   const AT_LIMIT = '力道已經加到上限：換充飽的電池，再檢查有沒有輪子卡住。';
-  const SLOWER = '到 Swerve_Autonomous，在那一段路線最後加 .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.4))，那一段就會慢下來。';
+  const SLOWER = '到 Swerve_PedroAuto，在那一段路線最後加 .with(PedroConstants.foresightConfig.maxPathSpeed.at(0.4))，那一段就會慢下來。';
   const pedroHold = {
     id: 'pedroHold', chapter: 'pedro', kind: 'test', motion: 'dash', title: '跟到點、停穩', goal: '目標往前跳 15 公分再回來、往左轉 40° 再回來，看車子能不能很快跟到、停穩。',
     params: ['pedroTranslationP', 'pedroHeadingP'], space: { front: .8, back: .8, left: .8, right: .8 }, before: pedroBefore,
@@ -4086,11 +4086,11 @@ const Learn = (() => {
     ['Swerve_TeleOp.java', '手動：按鍵、掛新機構', [
       ['換按鍵', '都在 `handleButtons()`。同一顆鍵只能在一個地方讀。'],
       ['掛上手臂、滾輪', '在 `Init()` 加一行 `RegisterBehavior(...)`。底盤用 `gamepad1`，機構用 `gamepad2`。']]],
-    ['Swerve_PoseAuto.java', '自寫自動：路線', [
+    ['Swerve_CustomAuto.java', '自寫自動：路線', [
       ['改起點', '1-1：單位是 in 和 deg。'],
       ['改路線', '第 3 區 `buildPath()`：一行 `.line(x, y, 車頭角度, 速度)` 就是一段。x、y 是要走到的點，單位 in。'],
       ['到點做動作', '`.then(action(...))`。不要用 `sleep`，要等就填等待秒數。']]],
-    ['Swerve_Autonomous.java', 'Pedro 自動：路線', [
+    ['Swerve_PedroAuto.java', 'Pedro 自動：路線', [
       ['改路線', '`buildSteps()`：一行 `addStep()` 就是一段。']]],
   ];
 

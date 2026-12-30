@@ -6,6 +6,9 @@ import com.bylazar.panels.Panels;
 import com.bylazar.telemetry.PanelsTelemetry;
 import com.bylazar.telemetry.TelemetryManager;
 
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -26,7 +29,7 @@ public final class PanelsView {
     // =====================================================================
 
     private static final double kInchesPerMeter = 1.0 / 0.0254;
-    private static final double kRobotRadiusInches = 8.0;         // 畫面上的車子大小，只影響顯示
+    private static final double kRobotRadiusInches = DistanceUnit.METER.toInches(DriveConstants.kRobotWidthMeters) / 2;
     private static final long kPeriodMs = 100;                    // 送出週期
 
     private static volatile Frame latest;

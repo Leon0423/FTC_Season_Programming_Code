@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** 自寫自動 的路線測試：跑的程式跟 Swerve_PoseAuto 完全一樣，調好直接能用 */
+/** 自寫自動 的路線測試：跑的程式跟 Swerve_CustomAuto 完全一樣，調好直接能用 */
 final class RouteTest extends TunerTest {
 
     // =====================================================================
@@ -77,14 +77,13 @@ final class RouteTest extends TunerTest {
         if (resetGains) host.autoGains = AutoGains.defaults();
         applyGains(host.autoGains, gainsJson);
         gainsText = gainsText(host.autoGains);
-        host.swerve.setVoltageCompensation(DriveConstants.kAutoVoltageCompensation);
         startPose = host.swerve.getPose();
         commands.addAll(SegmentCommand.createAll(host.swerve,
                 buildRoute(route, startPose, returnToStart, host.autoGains), host.autoGains));
         for (int i = 0; i < commands.size(); i++) stats.add(new SegmentStats());
     }
 
-    /** 跑目前這段，做法跟 Swerve_PoseAuto 一樣：到點就接下一段 */
+    /** 跑目前這段，做法跟 Swerve_CustomAuto 一樣：到點就接下一段 */
     @Override
     String step(double tSec) {
         SegmentCommand command = commands.get(index);

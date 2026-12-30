@@ -25,7 +25,7 @@ public class Flywheel extends OpBehavior {
     private static final double kWriteToleranceRpm = 10.0;
 
     private final AimTarget aim;                 // 知不知道距離
-    private final AimTarget.TurretAim target;    // 這一座砲台離瞄準點多遠
+    private final AimTarget.TurretAim target;    // 這一座砲台射的球要飛多遠
     private final String motorName;
     private final DcMotorSimple.Direction direction;
     private DcMotorEx motor;           // 找不到時是 null

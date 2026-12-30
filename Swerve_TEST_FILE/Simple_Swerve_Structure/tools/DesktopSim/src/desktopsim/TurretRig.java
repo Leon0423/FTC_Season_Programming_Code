@@ -26,7 +26,7 @@ final class TurretRig {
 
     double xInches, yInches;
     double targetDeg = Double.NaN;                         // 相對車頭
-    double distanceInches = Double.NaN;                    // 轉軸到目標
+    double distanceInches = Double.NaN;                    // 球要飛多遠
     double aimXInches = Double.NaN, aimYInches = Double.NaN;   // 正在瞄場地上的哪一點
 
     private final RobotPhysics physics = new RobotPhysics();   // 只用到裡面的砲台

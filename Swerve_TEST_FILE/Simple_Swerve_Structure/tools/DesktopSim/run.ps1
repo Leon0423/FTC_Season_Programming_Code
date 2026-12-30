@@ -29,7 +29,7 @@ if (-not (Test-Path (Join-Path $main 'java'))) { throw "找不到 $main\java：D
 $studio = 'C:\Program Files\Android\Android Studio'
 $jdk = "$studio\jbr\bin"
 $out = Join-Path $here "out\$Mode"                         # 分開放：檢查時不會動到開著的模擬器
-$mainClasses = @{ all = 'Hub', 'TunerSim', 'SwerveDesktopSim'; web = , 'SwerveDesktopSim'; tuner = , 'TunerSim'; check = , 'PhysicsCheck' }[$Mode]
+$mainClasses = @{ all = 'Hub', 'TunerSim', 'SwerveDesktopSim'; web = 'SwerveDesktopSim', 'Hub', 'TunerSim'; tuner = , 'TunerSim'; check = , 'PhysicsCheck' }[$Mode]
 
 # 1. 從 Gradle 快取找 FTC SDK 的 jar（只掃一次，之後在清單裡找）
 $jars = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.gradle\caches') -Recurse -Filter 'classes.jar' -ErrorAction SilentlyContinue |
@@ -71,6 +71,13 @@ if ($Mode -eq 'all') {
         $oldIds = @($old.ProcessId) + @($children | ForEach-Object { $_.ProcessId })
         Stop-Process -Id $oldIds -Force -ErrorAction SilentlyContinue
         Wait-Process -Id $oldIds -Timeout 10 -ErrorAction SilentlyContinue
+    }
+    # * 單獨開著的遙控模擬器（run.ps1 web）會占住 8780，新的那一份開不起來，網頁看到的就一直是舊的
+    $lone = if (-not $Quiet) { Get-NetTCPConnection -LocalPort 8780 -State Listen -ErrorAction SilentlyContinue }
+    if ($lone -and (Get-CimInstance Win32_Process -Filter "ProcessId=$($lone[0].OwningProcess)").CommandLine -match 'desktopsim\.SwerveDesktopSim ') {
+        Write-Host '關掉單獨開著的遙控模擬器，換成新的'
+        Stop-Process -Id $lone[0].OwningProcess -Force -ErrorAction SilentlyContinue
+        Wait-Process -Id $lone[0].OwningProcess -Timeout 10 -ErrorAction SilentlyContinue
     }
     Write-Host '編譯中，約 10 秒…'
 }

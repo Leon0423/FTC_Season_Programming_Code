@@ -84,6 +84,9 @@ public class SwerveTuner extends LinearOpMode {
     // 1-4 一顆一顆轉輪子用的固定功率：看得清楚、也推得動就好
     private static final double kJogPower = 0.3;
 
+    // 1-5 驅動馬達的電流上限，範圍 0.3 ~ 1；越小電壓掉越少，但太小起步慢、跑不到最高速，量到的極速會偏低
+    private static final double kMaxPushPower = 0.4;
+
     // =====================================================================
     // 2. 欄位：硬體與參數（測試類別也會用）
     // =====================================================================
@@ -147,6 +150,8 @@ public class SwerveTuner extends LinearOpMode {
     public void runOpMode() {
         // 5-1 底盤、校正 IMU
         swerve = new SwerveSubsystem(hardwareMap);
+        swerve.setMaxPushPower(kMaxPushPower);
+        swerve.setVoltageCompensation(true);   // 調參一律當成 12 V 的電池，電量不同時結果才一樣
         for (int i = 0; i < 4; i++) {
             modules[i] = swerve.getModule(i);
             podNames[i] = modules[i].getName();
@@ -310,7 +315,6 @@ public class SwerveTuner extends LinearOpMode {
         setCoast(false);
         message = "";
         progress = 0.0;
-        swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);   // 路線測試會自己打開
         try {
             test.begin();
         } catch (JSONException | IllegalArgumentException e) {

@@ -253,8 +253,8 @@ public class AimTarget extends OpBehavior {
             double[] a = robot.pivot(turrets.get(0).config), b = robot.pivot(turrets.get(1).config);
             leftTurret = pickLeft(point, a, b, leftTurret, AimConstants.kPairGapInches);
             double[] pair = splitGoal(point, a, b, leftTurret, AimConstants.kPairGapInches);
-            turrets.get(0).solve(robot, new double[]{pair[0], pair[1], point[2], point[3]});
-            turrets.get(1).solve(robot, new double[]{pair[2], pair[3], point[2], point[3]});
+            turrets.get(0).solve(robot, movedTo(point, pair[0], pair[1]));
+            turrets.get(1).solve(robot, movedTo(point, pair[2], pair[3]));
             return;
         }
 
@@ -266,6 +266,8 @@ public class AimTarget extends OpBehavior {
         if (!Double.isNaN(customXInches) && !Double.isNaN(customYInches)) return new double[]{customXInches, customYInches, 0.0, 0.0};
         double[] goal = goalInHalf(alliance, half, aimOffset);
         if (testing) return new double[]{goal[0], goal[1], 0.0, 0.0};
+        // ! 兩座砲台已經左右拉開，再移到三分之一會太靠近邊
+        if (aimMode == AimConstants.AimMode.PROJECTION && turrets.size() == 2) return projectionPoint(goal, 0.0, 0.0);
         if (aimMode == AimConstants.AimMode.POINT || aimMode == AimConstants.AimMode.LINE && turrets.size() == 2) {
             return pathAim(alliance, half, goal, aimPath, robot.xInches, robot.yInches, robot.vxInPerSec, robot.vyInPerSec);
         }
@@ -331,9 +333,43 @@ public class AimTarget extends OpBehavior {
                 sign * rate * (path[3] + 2.0 * path[4] * t), sign * rate * (path[5] + 2.0 * path[6] * t)};
     }
 
-    /** 瞄哪一點 {x, y, 那一點沿著 x、y 移動的速度}（單位 in、in/s） */
+    /**
+     * 底邊中點沿著底邊移 slide {x, y, 移動的速度 x, y, 從底邊到開口中間 x, y}（單位 in、in/s）
+     * 平行投影不改變比例：正射影的中點、三分之一，就是底邊的中點、三分之一
+     */
+    public static double[] projectionPoint(double[] goal, double slideInches, double slideInPerSec) {
+        double inward = goal[0] < AimConstants.kFieldInches / 2 ? 1.0 : -1.0;
+        double[] right = AimConstants.kOpeningInches[0], left = AimConstants.kOpeningInches[4];
+        double toX = inward * (left[0] + right[0]) / 2, toY = inward * (left[1] + right[1]) / 2;
+        return new double[]{goal[0] + toX, goal[1] + toY + slideInches, 0.0, slideInPerSec, -toX, -toY};
+    }
+
+    /** 正射影要從中點往場地 +y 移多少 (in)：正面 0、在旁邊往遠側移到三分之一、太斜時回到 0 */
+    private static double projectionSlide(double[] goal, double robotXInches, double robotYInches) {
+        double halfEdge = AimConstants.kOpeningInches[4][1], third = halfEdge / 3, side = goal[1] - robotYInches;
+        double beside = SwerveMath.clamp((Math.abs(side) - halfEdge) / AimConstants.kThirdSlideInches, 0.0, 1.0);
+        // 三分之一那點離端點，從車子看過去有幾顆球寬：0.5 顆以下瞄正中間，0.6 顆以上瞄三分之一
+        double toEdgeX = projectionPoint(goal, 0.0, 0.0)[0] - robotXInches;
+        double seenBalls = (halfEdge - third) * Math.abs(toEdgeX) / Math.max(1e-6, Math.hypot(toEdgeX, side)) / AimConstants.kBallInches;
+        return Math.copySign(third * beside * SwerveMath.clamp((seenBalls - 0.5) / 0.1, 0.0, 1.0), side);
+    }
+
+    /** 同一種瞄準點換到別的位置，其他欄位不變 */
+    public static double[] movedTo(double[] point, double xInches, double yInches) {
+        double[] moved = point.clone();
+        moved[0] = xInches;
+        moved[1] = yInches;
+        return moved;
+    }
+
+    /** 瞄哪一點 {x, y, 那一點沿著 x、y 移動的速度}（單位 in、in/s）；PROJECTION 多兩格，見 projectionPoint() */
     public static double[] aimPoint(AimConstants.AimMode mode, double[] goal, double robotXInches, double robotYInches,
                                     double robotVxInPerSec, double robotVyInPerSec) {
+        if (mode == AimConstants.AimMode.PROJECTION) {
+            double dtSec = 0.001, now = projectionSlide(goal, robotXInches, robotYInches);
+            double next = projectionSlide(goal, robotXInches + robotVxInPerSec * dtSec, robotYInches + robotVyInPerSec * dtSec);
+            return projectionPoint(goal, now, (next - now) / dtSec);
+        }
         if (mode == AimConstants.AimMode.CHORD) {
             double dtSec = 0.01;
             double[] now = chordPoint(goal, new double[]{robotXInches, robotYInches});
@@ -447,14 +483,16 @@ public class AimTarget extends OpBehavior {
             return new double[]{vxInPerSec - omegaRadPerSec * (pivot[1] - yInches), vyInPerSec + omegaRadPerSec * (pivot[0] - xInches)};
         }
 
-        /** 從轉軸瞄一點：{相對車頭要轉到幾 rad（-π ~ π）, 那個角度的變化速度 rad/s, 離多遠 in} */
+        /** 從轉軸瞄一點：{相對車頭要轉到幾 rad（-π ~ π）, 那個角度的變化速度 rad/s, 球要飛多遠 in} */
         public double[] aimFrom(double[] pivot, double[] point) {
             double dx = point[0] - pivot[0], dy = point[1] - pivot[1], distance = Math.hypot(dx, dy);
             if (distance < AimConstants.kMinAimDistanceInches) return new double[]{Double.NaN, 0.0, distance};
             double[] velocity = pivotVelocity(pivot);
             double vx = velocity[0] - point[2], vy = velocity[1] - point[3];
+            // ! 球要落在開口中間，不是底邊上：距離要多算這一段，不然會射太短
+            double flyInches = point.length > 4 ? Math.hypot(dx + point[4], dy + point[5]) : distance;
             return new double[]{SwerveMath.angleWrapRad(Math.atan2(dy, dx) - headingRad),
-                    (dy * vx - dx * vy) / (distance * distance) - omegaRadPerSec, distance};
+                    (dy * vx - dx * vy) / (distance * distance) - omegaRadPerSec, flyInches};
         }
     }
 
@@ -476,7 +514,7 @@ public class AimTarget extends OpBehavior {
             double leadSec = Math.hypot(ball[0], ball[1]) > 2.0 ? AimConstants.kBallFlightSec : 0.0;
             driftXInches = ball[0] * leadSec;
             driftYInches = ball[1] * leadSec;
-            double[] aim = robot.aimFrom(pivot, new double[]{point[0] - driftXInches, point[1] - driftYInches, point[2], point[3]});
+            double[] aim = robot.aimFrom(pivot, movedTo(point, point[0] - driftXInches, point[1] - driftYInches));
             if (!Double.isNaN(aim[0])) turretRad = aim[0];
             rateRadPerSec = aim[1];
             distanceInches = aim[2];
@@ -500,7 +538,7 @@ public class AimTarget extends OpBehavior {
             return rateRadPerSec;
         }
 
-        /** 這座的轉軸到瞄準點多遠 (in) */
+        /** 這座射出去的球要飛多遠 (in)，給飛輪查轉速 */
         public double getDistanceInches() {
             return distanceInches;
         }

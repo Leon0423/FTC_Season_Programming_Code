@@ -26,7 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Pedro 的三種測試：底盤、演算法跟 Swerve_Autonomous 用同一份 PedroConstants */
+/** Pedro 的三種測試：底盤、演算法跟 Swerve_PedroAuto 用同一份 PedroConstants */
 final class PedroTests {
 
     // =====================================================================

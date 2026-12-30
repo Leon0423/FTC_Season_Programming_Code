@@ -25,7 +25,7 @@ public final class SubsystemConstants {
         // TODO: 換機器要重新確認名稱與方向
         public static final String kRollerName = "intake 1";       // 吸球
         public static final String kFeederName = "intake 2";       // 把球送進飛輪
-        public static final DcMotorSimple.Direction kRollerDirection = DcMotorSimple.Direction.FORWARD;
+        public static final DcMotorSimple.Direction kRollerDirection = DcMotorSimple.Direction.REVERSE;
         public static final DcMotorSimple.Direction kFeederDirection = DcMotorSimple.Direction.FORWARD;
 
         // 2-1 功率（範圍 0 ~ 1，方向在 Intake.Mode）
@@ -106,10 +106,13 @@ public final class SubsystemConstants {
         public enum AimMode {
             POINT,   // 瞄點：永遠瞄正中央
             LINE,    // 瞄線：正前方瞄正中央，越往旁邊開越往線的遠端移
-            CHORD    // 最長線：從車子往開口掃，球經過開口最長的那條線，瞄它的正中間
+            CHORD,   // 最長線：從車子往開口掃，球經過開口最長的那條線，瞄它的正中間
+            PROJECTION   // 正射影：正面瞄底邊正中間，在旁邊就瞄遠側的三分之一；太斜時瞄回正中間
         }
 
-        public static final AimMode kAimMode = AimMode.POINT;
+        public static final AimMode kAimMode = AimMode.PROJECTION;
+        // 正射影：車子超出籃框寬度後，再開這麼遠就完全移到三分之一（鎖死，不調）；慢慢移，砲台才不會來回跳
+        static final double kThirdSlideInches = 5.0;
         // 車子離開口正前方這麼遠就移到線的端點（鎖死，不調）
         public static final double kLineFullInches = 48.0;
         // 開口的五個角，俯視、相對開口正中央 {往場地中央, 左右}（鎖死，不調）
@@ -176,9 +179,9 @@ public final class SubsystemConstants {
 
         // 6-1 共用
         // TODO: 換機器要重新確認
-        public static final Type kType = Type.CR;
+        public static final Type kType = Type.SERVO;
         public static final String kServoName = "turn";
-        public static final double kDirection = -1.0;               // 伺服正方向：逆時針 +1，順時針 -1
+        public static final double kDirection = 1.0;               // 伺服正方向：逆時針 +1，順時針 -1
         public static final double kOffsetXInches = -1.5;           // 砲台轉軸相對車子中心（前為正）
         public static final double kOffsetYInches = 0.0;            // 同上（左為正）
         public static final double kReadyToleranceDeg = 3.0;        // 差這麼多以內算瞄準了，要比 kDeadbandDeg 大
@@ -186,9 +189,11 @@ public final class SubsystemConstants {
         // 6-2 SERVO 型
         public static final double kGearRatio = 10.0 / 11.0;        // 砲台齒數 / 伺服齒數
         public static final double kServoRangeDeg = 350.0;          // position 0 → 1 伺服轉多少
-        public static final double kCenterPosition = 0.87;          // 砲台朝正前方時的 position
-        public static final double kMinPosition = 0.0;
-        public static final double kMaxPosition = 1.0;
+        // TODO: 換機器要重量：即時調整「砲台」選「量伺服」，量法見 README 第 5 節
+        public static final double kCenterPosition = 0.27;          // 砲台朝正前方時的 position
+        // ! 0 ~ 1 = 還沒量，程式會讓伺服轉到底，可能扯到線或撞到
+        public static final double kMinPosition = 0.0;              // 範圍 0 ~ 1：線還沒拉緊的最小 position
+        public static final double kMaxPosition = 1.0;              // 範圍 0 ~ 1：線還沒拉緊的最大 position
 
         // TODO: 實車確認；邊跑時砲台落後就調大，超前就調小
         public static final double kServoLeadSec = 0.08;            // 估計值

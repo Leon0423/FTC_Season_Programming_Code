@@ -3,6 +3,8 @@ package org.firstinspires.ftc.teamcode.Swerve;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+
 /**
  * Swerve 常數：換機器、調參時只改這個檔
  * ! 資料夾放在 org.firstinspires.ftc.teamcode 底下，名稱不要改，import 就都不用動
@@ -76,7 +78,12 @@ public class Constants {
         public static final double[] kWheelYMeters = {
                 +kTrackWidthMeters / 2, -kTrackWidthMeters / 2, +kTrackWidthMeters / 2, -kTrackWidthMeters / 2};
 
-        // 2-2-2 最大旋轉角速度 = 線速度 / 輪子到中心距離
+        // 2-2-2 車身外框（含最外面的保險桿）：模擬器畫多大、離牆多近、TeleOp 起點都用它
+        // TODO: 用捲尺量實車；現在是 CAD 底盤板的 33.2 × 33.2 cm，不含伸出去的機構
+        public static final double kRobotLengthMeters = 0.332;       // 前後，單位 m
+        public static final double kRobotWidthMeters = 0.332;        // 左右，單位 m
+
+        // 2-2-3 最大旋轉角速度 = 線速度 / 輪子到中心距離
         public static final double kDriveBaseRadiusMeters =
                 Math.hypot(kWheelBaseMeters / 2, kTrackWidthMeters / 2);
         public static final double kPhysicalMaxAngularSpeedRadiansPerSecond =
@@ -85,8 +92,8 @@ public class Constants {
         // 2-3 驅動前饋（12 V 下）：功率 = kS × sign(v) + kV × v
         // ! kS 沒量之前維持 0：Auto 最後幾公分、最後幾度，以及 heading hold 的小修正都可能推不動車
         // TODO: 填入前饋測試結果（kS 單位 power，範圍 0 ~ 1；kV 單位 power / (m/s)）
-        public static final double kDriveKsPower = 0.066;
-        public static final double kDriveKvPowerPerMps = 0.428;
+        public static final double kDriveKsPower = 0.082;
+        public static final double kDriveKvPowerPerMps = 0.436;
         public static final double kMaxAchievableSpeedMps =
                 (1.0 - kDriveKsPower) / kDriveKvPowerPerMps;         // 12 V 全功率可達速度
         public static final double kMinAchievableSpeedMps = 0.1;     // 低電壓時的下限
@@ -117,33 +124,33 @@ public class Constants {
                 "lf", "lfTurn", "lfTurnEncoder",
                 /* 驅動反轉 */ true, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.004, 3.197,
-                /* 半速功率 */ 0.204,
-                /* fallbackOffsetDeg */ 134.7, "front_left_offset_rad",
-                new PidfGains(0.171, 0.0016, 0.09));
+                /* 半速功率 */ 0.223,
+                /* fallbackOffsetDeg */ 21.4, "front_left_offset_rad",
+                new PidfGains(0.15, 0.0016, 0.09));
 
         public static final PodConfig kFrontRightPod = new PodConfig("FR",
                 "rf", "rfTurn", "rfTurnEncoder",
                 /* 驅動反轉 */ false, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.002, 3.185,
-                /* 半速功率 */ 0.203,
-                /* fallbackOffsetDeg */ 178.2, "front_right_offset_rad",
-                new PidfGains(0.148, 0.0054, 0.089));
+                /* 半速功率 */ 0.257,
+                /* fallbackOffsetDeg */ 259.8, "front_right_offset_rad",
+                new PidfGains(0.148, 0.0048, 0.08));
 
         public static final PodConfig kBackLeftPod = new PodConfig("BL",
                 "lb", "lbTurn", "lbTurnEncoder",
                 /* 驅動反轉 */ true, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.006, 3.184,
-                /* 半速功率 */ 0.202,
-                /* fallbackOffsetDeg */ 148.1, "back_left_offset_rad",
-                new PidfGains(0.207, 0.0048, 0.087));
+                /* 半速功率 */ 0.214,
+                /* fallbackOffsetDeg */ 317.1, "back_left_offset_rad",
+                new PidfGains(0.145, 0.0056, 0.09));
 
         public static final PodConfig kBackRightPod = new PodConfig("BR",
                 "rb", "rbTurn", "rbTurnEncoder",
                 /* 驅動反轉 */ false, /* 轉向反轉 */ true,
                 /* minV, maxV */ 0.001, 3.192,
-                /* 半速功率 */ 0.206,
-                /* fallbackOffsetDeg */ 244.0, "back_right_offset_rad",
-                new PidfGains(0.14, 0.0047, 0.094));
+                /* 半速功率 */ 0.223,
+                /* fallbackOffsetDeg */ 351.3, "back_right_offset_rad",
+                new PidfGains(0.14, 0.0047, 0.09));
 
         // 2-6-1 四顆一起（順序 FL, FR, BL, BR）
         public static final PodConfig[] kAllPods = {
@@ -213,11 +220,11 @@ public class Constants {
         // 2. 減速度：煞車點頭、衝過頭 > 1 cm → 降
         public static final double kMaxDecelMetersPerSecondSquared = 2.0;
         // 3. 平移 kP：衝過頭 → 降；停不進 1 cm → 升。通常 4 ~ 5，網頁自動調會試 3 ~ 7
-        public static final double kPTranslation = 5.0;                            // 單位 (m/s) / m
+        public static final double kPTranslation = 5.6;                            // 單位 (m/s) / m
         // 4. 朝向 kP：誤差 > 1.5° → 升；車頭來回晃 → 降。通常 4 ~ 6，網頁自動調會試 2 ~ 8
-        public static final double kPThetaController = 5.0;                        // 單位 (rad/s) / rad
+        public static final double kPThetaController = 7.7;                        // 單位 (rad/s) / rad
         // 5. 彎道加速度：彎道往外滑 > 2 cm → 降
-        public static final double kMaxLateralAccelMps2 = 2.0;
+        public static final double kMaxLateralAccelMps2 = 1.0;
 
         // 4-3 到點判定（鎖死，不調）：位置、朝向都在容許內，而且車子幾乎停住，維持 kSettleTimeSec
         public static final double kPositionToleranceMeters = 0.02;
@@ -252,9 +259,12 @@ public class Constants {
         // 5-2-1 換方向與起步的加速度上限：不能超過輪胎抓地力（約 8 ~ 9），超過只會打滑或翹起來
         // ! 起步打滑或翹頭 → 降到 5.0；重心很低又覺得轉彎鈍 → 升到 7.5（模擬中全速反向會開始有翹起的風險）
         // ! 全速反向（前 → 後）時翹起 → 降這個
-        // ! 全速轉彎（前 → 左右）時翹起 → 降這個沒有用（那是輪胎側面煞車的力道），要把重的東西往下放，重心大約低於 12 cm
+        // ! 全速轉彎（前 → 左右）或放開時翹起 → 調 kTeleMaxDecelMps2
         // TODO: 換機器（重心高度、重量、輪胎）要重新確認
         public static final double kTeleMaxAccelMps2 = 7.0;
+        // ! 煞車、反向、急轉時抬頭 → 調小這個（2 ~ 9 m/s²，可在手動即時調整頁拉）
+        // TODO: 換機器（重心高度、重量、輪胎）要重新確認
+        public static final double kTeleMaxDecelMps2 = 5.0;
         // 5-2-2 驅動馬達的反應延遲（鎖死，不調）：加速時多給「加速度 × 此時間」的速度，車子才跟得上
         // ! 自寫自動（PathFollower）起步也用這個值
         public static final double kDriveLagSec = 0.25;
@@ -288,9 +298,11 @@ public class Constants {
     public static final class TeleOpStartConstants {
 
         // 6-1 起始位置（Pedro 座標，單位 in / deg；SwerveSubsystem 建構子換算一次）
+        // 藍方籃框的正前方：車尾貼著 x = 0 那面牆，車頭朝籃框
+        // ! 實車也要擺在這裡再按 INIT，不然程式以為的位置是錯的，砲台會瞄歪
         // TODO: 自動階段停車點固定後，填入自動結束時的位置
-        public static final double kStartXInches = 0.0;
-        public static final double kStartYInches = 0.0;
+        public static final double kStartXInches = DistanceUnit.METER.toInches(DriveConstants.kRobotLengthMeters) / 2;
+        public static final double kStartYInches = 58.0;          // = 147.3 cm
         public static final double kStartHeadingDeg = 0.0;           // 單位 deg，範圍 -180 ~ 180
 
         // 6-2 Auto → TeleOp 位置交接：存值沒過期就用它，否則用 6-1

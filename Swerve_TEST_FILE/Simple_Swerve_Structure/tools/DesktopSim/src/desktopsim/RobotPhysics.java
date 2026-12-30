@@ -90,7 +90,6 @@ public final class RobotPhysics {
     private static final double kStepSec = 0.00025;  // 積分步長
     private static final double kSlipRefMps = 0.06;  // 滑動速度多大時摩擦力飽和
     private static final double kGravity = 9.81;
-    static final double kRobotHalfMeters = 0.19;
     private static final double kWallStiffness = 20000;   // 單位 N/m，牆壁硬度
     private static final double kWallDamping = 800;       // 單位 N/(m/s)，撞牆不會彈回來
     private final double[] appliedTurnPower = new double[4];   // PWM 週期內真正輸出的功率
@@ -214,8 +213,8 @@ public final class RobotPhysics {
         amps += stepMechanisms(dt, voltRatio);
 
         // 3-7 車體運動
-        double ax = (fx * cos - fy * sin + pushXNewtons + wallForce(x, vx)) / massKg;
-        double ay = (fx * sin + fy * cos + pushYNewtons + wallForce(y, vy)) / massKg;
+        double ax = (fx * cos - fy * sin + pushXNewtons + wallForce(x, vx, halfSpan(headingRad))) / massKg;
+        double ay = (fx * sin + fy * cos + pushYNewtons + wallForce(y, vy, halfSpan(headingRad - Math.PI / 2))) / massKg;
         vx += ax * dt;
         vy += ay * dt;
         omega += torque / inertiaKgM2 * dt;
@@ -247,11 +246,22 @@ public final class RobotPhysics {
         return Math.abs(nextRate) <= frictionStep ? 0.0 : nextRate - Math.signum(nextRate) * frictionStep;
     }
 
+    /** 車子朝 headingRad 時，中心到最前緣（場地 x 方向）多遠 (m)；y 方向給 headingRad - 90° */
+    static double halfSpan(double headingRad) {
+        return (Math.abs(Math.cos(headingRad)) * DriveConstants.kRobotLengthMeters + Math.abs(Math.sin(headingRad)) * DriveConstants.kRobotWidthMeters) / 2;
+    }
+
+    /** true = 這個位置整台車都在場地裡（容許 2 cm） */
+    static boolean isInsideField(double x, double y, double headingRad, double fieldMeters) {
+        double reachX = halfSpan(headingRad) - 0.02, reachY = halfSpan(headingRad - Math.PI / 2) - 0.02;
+        return x > reachX && x < fieldMeters - reachX && y > reachY && y < fieldMeters - reachY;
+    }
+
     /** 牆壁的推力 (N)：車身陷進牆裡才有，只會往場內推 */
-    private double wallForce(double position, double velocity) {
+    private double wallForce(double position, double velocity, double halfMeters) {
         if (fieldMeters <= 0.0) return 0.0;
-        double low = kRobotHalfMeters - position;                    // > 0：碰到 0 那面牆
-        double high = position - (fieldMeters - kRobotHalfMeters);   // > 0：碰到另一面牆
+        double low = halfMeters - position;                    // > 0：碰到 0 那面牆
+        double high = position - (fieldMeters - halfMeters);   // > 0：碰到另一面牆
         if (low > 0) return Math.max(0.0, low * kWallStiffness - velocity * kWallDamping);
         if (high > 0) return Math.min(0.0, -high * kWallStiffness - velocity * kWallDamping);
         return 0.0;

@@ -7,8 +7,8 @@
 <link rel="icon" href="data:,">
 <!--
   自動路徑：用滑鼠畫、調參數，產生可以直接貼的 Java
-    自寫  整個 buildPath()，貼進 Swerve_PoseAuto
-    Pedro 整個 buildSteps()，貼進 Swerve_Autonomous
+    自寫  整個 buildPath()，貼進 Swerve_CustomAuto
+    Pedro 整個 buildSteps()，貼進 Swerve_PedroAuto
   * 路線、車頭、速度、時間、動畫都是伺服器用車上同一份程式算的，這裡只負責畫和改，不另外算一次
   * 版面照官方 Pedro Visualizer：上面工具列、左邊路線與車子、中間場地與時間軸、右邊只放選到的那一段
   * 參數與程式碼平常收著，按上面的按鈕才會換到右邊
@@ -239,7 +239,7 @@ let shapes = [];
 let heads = [];
 let steps = [];
 let engine = 'own';
-let info = {robotIn: 15, achievableMps: 2, defaultMps: 1.4};
+let info = {robotLengthIn: 13, robotWidthIn: 13, achievableMps: 2, defaultMps: 1.4};
 
 /** 第 i 段的終點 */
 function endOf(i) {
@@ -314,7 +314,7 @@ async function refresh() {
   $('error').textContent = routeError = error;
   $('play').disabled = !preview || !preview.length;
   $('run').disabled = $('play').disabled || engine === 'pedro';
-  $('run').title = engine === 'pedro' ? '模擬器的自動分頁只跑自寫的；Pedro 在這一頁按「看動畫」，或貼進 Swerve_Autonomous 後用 Driver Hub 跑' : '';
+  $('run').title = engine === 'pedro' ? '模擬器的自動分頁只跑自寫的；Pedro 在這一頁按「看動畫」，或貼進 Swerve_PedroAuto 後用 Driver Hub 跑' : '';
   showResult();
   draw();
   if (!$('play').disabled) simulate(mine);
@@ -470,8 +470,8 @@ const toField = event => {
 };
 /** 車身四個角 (in) */
 function corners([x, y, deg]) {
-  const half = info.robotIn / 2, c = Math.cos(rad(deg)) * half, s = Math.sin(rad(deg)) * half;
-  return [[x + c - s, y + s + c], [x - c - s, y - s + c], [x - c + s, y - s - c], [x + c + s, y + s - c]];
+  const a = info.robotLengthIn / 2, b = info.robotWidthIn / 2, c = Math.cos(rad(deg)), s = Math.sin(rad(deg));
+  return [[a, b], [-a, b], [-a, -b], [a, -b]].map(([front, left]) => [x + c * front - s * left, y + s * front + c * left]);
 }
 const isOutside = point => corners(point).some(corner => corner.some(v => v < -0.1 || v > 144.1));
 
@@ -580,7 +580,7 @@ function draw() {
   [-1, ...model.pieces.keys()].forEach(i => {
     const deg = i < 0 ? model.start.deg : heads[i];
     if (deg === undefined) return;
-    const text = degText(deg), half = g.measureText(text).width / 2 + 6, away = info.robotIn / 2 * scale() + 16, [cx, cy] = toPx(endOf(i));
+    const text = degText(deg), half = g.measureText(text).width / 2 + 6, away = info.robotLengthIn / 2 * scale() + 16, [cx, cy] = toPx(endOf(i));
     const x = clamp(cx - Math.cos(rad(deg)) * (away + half - 11), kLeft + half + 2, kLeft + size - half - 2), y = clamp(cy + Math.sin(rad(deg)) * away, kTop + 13, kTop + size - 13);
     g.beginPath(); g.roundRect(x - half, y - 9, 2 * half, 18, 9);
     g.fillStyle = i === selected ? '#ffce1f' : '#1d1808'; g.fill(); g.strokeStyle = '#ffce1f'; g.lineWidth = 1.5; g.stroke();
@@ -946,8 +946,8 @@ $('seek').oninput = () => { filmSec = +$('seek').value; pauseFilm(); draw(); };
 // 9. 演算法與參數：現在的值放在伺服器，這裡只顯示和修改
 // =====================================================================
 const kEngines = {
-  own: {label: '自寫', group: 'auto', help: '「複製 Java」後貼進 Swerve_PoseAuto，取代整個 buildPath() 方法（起點也在裡面）。要改舊的路線：把整個 Swerve_PoseAuto 檔案貼進上面這格。動作會原樣保留，段與段之間的註解不會。'},
-  pedro: {label: 'Pedro', group: 'pedro', help: '「複製 Java」後貼進 Swerve_Autonomous，取代整個 buildSteps() 方法。Pedro 的程式碼不能貼回來改：路線會留在這一頁，要改請在這裡改完再複製。'}};
+  own: {label: '自寫', group: 'auto', help: '「複製 Java」後貼進 Swerve_CustomAuto，取代整個 buildPath() 方法（起點也在裡面）。要改舊的路線：把整個 Swerve_CustomAuto 檔案貼進上面這格。動作會原樣保留，段與段之間的註解不會。'},
+  pedro: {label: 'Pedro', group: 'pedro', help: '「複製 Java」後貼進 Swerve_PedroAuto，取代整個 buildSteps() 方法。Pedro 的程式碼不能貼回來改：路線會留在這一頁，要改請在這裡改完再複製。'}};
 const isSwitch = knob => knob.min === 0 && knob.max === 1 && knob.step === 1;
 const isChanged = knob => Math.abs(knob.value - knob.def) > knob.step / 10;
 

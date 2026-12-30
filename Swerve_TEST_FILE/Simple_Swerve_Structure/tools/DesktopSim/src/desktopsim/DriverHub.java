@@ -342,9 +342,7 @@ final class DriverHub implements OpModeServices {
     }
 
     private static boolean isInsideField(Pose2d pose) {
-        double low = RobotPhysics.kRobotHalfMeters - 0.02;
-        double high = DistanceUnit.INCH.toMeters(SwerveDesktopSim.kFieldInches) - low;
-        return pose.getX() > low && pose.getX() < high && pose.getY() > low && pose.getY() < high;
+        return RobotPhysics.isInsideField(pose.getX(), pose.getY(), pose.getHeading(), DistanceUnit.INCH.toMeters(SwerveDesktopSim.kFieldInches));
     }
 
     private Pose2d toField(double x, double y, double headingRad) {

@@ -29,20 +29,20 @@ const turretReady = turret => turret.targetDeg != null && !turret.blind && Math.
 
 /** 場地上的車子：車頭有燈光，煞車時車尾亮紅燈 */
 function drawCarOnField(g, cx, cy, deg, k, {wheels, turrets, paint, braking}) {
-  const half = info.robotIn / 2 * k;
+  const half = info.robotLengthIn / 2 * k, wide = info.robotWidthIn / 2 * k;   // 車頭朝 +x：前後、左右各一半
   g.save();
   g.translate(cx, cy);
   g.rotate(-rad(deg));
   const beam = g.createLinearGradient(half, 0, half * 4.2, 0);
   beam.addColorStop(0, '#fff6c855'); beam.addColorStop(1, '#fff6c800');
   g.fillStyle = beam;
-  g.beginPath(); g.moveTo(half, -half * 0.7); g.lineTo(half * 4.2, -half * 1.9); g.lineTo(half * 4.2, half * 1.9); g.lineTo(half, half * 0.7); g.fill();
+  g.beginPath(); g.moveTo(half, -wide * 0.7); g.lineTo(half * 4.2, -wide * 1.9); g.lineTo(half * 4.2, wide * 1.9); g.lineTo(half, wide * 0.7); g.fill();
   g.fillStyle = paint; g.strokeStyle = '#000'; g.lineWidth = 1.5;
-  g.beginPath(); g.roundRect(-half, -half, 2 * half, 2 * half, 5); g.fill(); g.stroke();
+  g.beginPath(); g.roundRect(-half, -wide, 2 * half, 2 * wide, 5); g.fill(); g.stroke();
   g.fillStyle = '#fffdf5';
-  g.beginPath(); g.roundRect(-half + 3, -half + 3, 2 * half - 6, 2 * half - 6, 3); g.fill();
-  g.fillStyle = '#ffe58a'; for (const side of [-1, 1]) g.fillRect(half - 2.5, side * half * 0.62 - 2.5, 3, 5);
-  g.fillStyle = braking ? '#ff2d2d' : '#7a2020'; for (const side of [-1, 1]) g.fillRect(-half - 0.5, side * half * 0.62 - 3, 3, 6);
+  g.beginPath(); g.roundRect(-half + 3, -wide + 3, 2 * half - 6, 2 * wide - 6, 3); g.fill();
+  g.fillStyle = '#ffe58a'; for (const side of [-1, 1]) g.fillRect(half - 2.5, side * wide * 0.62 - 2.5, 3, 5);
+  g.fillStyle = braking ? '#ff2d2d' : '#7a2020'; for (const side of [-1, 1]) g.fillRect(-half - 0.5, side * wide * 0.62 - 3, 3, 6);
   g.fillStyle = '#191919';
   g.beginPath(); g.moveTo(half - 3, 0); g.lineTo(half - 11, -6); g.lineTo(half - 11, 6); g.fill();
   for (const wheel of wheels) {

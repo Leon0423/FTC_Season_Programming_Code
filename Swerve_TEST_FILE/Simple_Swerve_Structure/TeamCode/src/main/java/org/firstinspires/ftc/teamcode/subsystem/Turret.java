@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.subsystem;
 
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
@@ -20,7 +21,7 @@ public class Turret extends OpBehavior {
     // =====================================================================
 
     private enum Mode {
-        OFF, AUTO_AIM, ROBOT_ANGLE, FIELD_ANGLE, OPEN_LOOP
+        OFF, AUTO_AIM, ROBOT_ANGLE, FIELD_ANGLE, OPEN_LOOP, POSITION
     }
 
     // 1-1 換算好的常數（deg → rad 只在這裡做一次）
@@ -32,6 +33,8 @@ public class Turret extends OpBehavior {
     private static final double kPositionWriteTolerance = 0.0015;
 
     private static final double kLimitMarginRad = Math.toRadians(3.0);
+
+    private static final double kMeasurePositionPerSec = 0.1;              // 量伺服時慢慢轉，才來得及停
 
     // 一圈之內角度變超過這麼多 = 編碼器線鬆了，不是真的轉
     private static final double kJumpRad = Math.toRadians(60.0);
@@ -70,6 +73,11 @@ public class Turret extends OpBehavior {
     private double writtenPower = 0.0;
     private double writtenPosition = Double.NaN;   // NaN = 還沒寫過
 
+    private double centerPosition;                 // SERVO 型：朝正前方時的 position
+    private double leadSec = TurretConstants.kServoLeadSec;
+    private double minPosition = TurretConstants.kMinPosition, maxPosition = TurretConstants.kMaxPosition;
+    private double wantedPosition;                 // 量伺服時要轉到的 position
+
     // 1-6 CR 型的控制狀態
     private final PIDFController pid = new PIDFController(TurretConstants.kP, 0.0, TurretConstants.kD)
             .setOutputRange(-TurretConstants.kMaxPower, TurretConstants.kMaxPower);
@@ -101,6 +109,7 @@ public class Turret extends OpBehavior {
         this.config = config;
         target = aim == null ? null : aim.addTurret(config);
         isServo = config.type == TurretConstants.Type.SERVO;
+        centerPosition = config.centerPosition;
         positionPerRad = config.direction * TurretConstants.kGearRatio / Math.toRadians(TurretConstants.kServoRangeDeg);
         setRange(config.encoderOffsetDeg, config.minAngleDeg, config.maxAngleDeg);
     }
@@ -141,6 +150,32 @@ public class Turret extends OpBehavior {
     public void runOpenLoop(double power) {
         mode = Mode.OPEN_LOOP;
         openLoopPower = power;
+    }
+
+    /** 換 SERVO 型的正前方 position (0 ~ 1) 與提前量 (s) */
+    public void setServo(double centerPosition, double leadSec) {
+        this.centerPosition = centerPosition;
+        this.leadSec = leadSec;
+    }
+
+    /** 換 SERVO 型的兩端 position (0 ~ 1) */
+    public void setServoEnds(double minPosition, double maxPosition) {
+        this.minPosition = Math.min(minPosition, maxPosition);
+        this.maxPosition = Math.max(minPosition, maxPosition);
+    }
+
+    /**
+     * 量伺服用：SERVO 型慢慢轉到這個 position (0 ~ 1)
+     * ! 不受兩端限制；開機後第一次不知道伺服在哪裡，會直接跳過去
+     */
+    public void runToPosition(double position) {
+        mode = Mode.POSITION;
+        wantedPosition = SwerveMath.clamp(position, 0.0, 1.0);
+    }
+
+    /** 最近一次送給伺服的 position (0 ~ 1)，還沒送過是 NaN */
+    public double getPosition() {
+        return writtenPosition;
     }
 
     /** 換 CR 型的增益（單位見 TurretConstants 6-4） */
@@ -251,7 +286,7 @@ public class Turret extends OpBehavior {
 
     /** 目前角度 (rad) */
     private double readAngleRad() {
-        if (isServo) return SwerveMath.angleWrapRad((writtenPosition - config.centerPosition) / positionPerRad);
+        if (isServo) return SwerveMath.angleWrapRad((writtenPosition - centerPosition) / positionPerRad);
         double headingRad = SwerveMath.angleWrapRad((readRawRad() - offsetRad) * config.encoderDirection);
         long now = SwerveModule.nanoClock.getAsLong();
         double dtSeconds = (now - angleNanos) / 1e9;
@@ -319,9 +354,10 @@ public class Turret extends OpBehavior {
     public void Loop() {
         boolean hasTarget = updateTarget();
         if (crServo != null) loopCr(hasTarget);
-        if (servo != null && hasTarget) writePosition(resolvePosition(targetRad));
+        if (servo != null && mode == Mode.POSITION) stepToPosition();
+        else if (servo != null && hasTarget) writePosition(resolvePosition(targetRad));
 
-        if (Debug.isLogCycle() && mode != Mode.OFF) {
+        if (Debug.isLogCycle() && mode != Mode.OFF && mode != Mode.POSITION) {
             Debug.Log(hasTarget ? String.format("砲台 %.0f° / %.0f°", getAngleDeg(), getTargetDeg())
                     : "! 砲台沒有目標：檢查 AimConstants 的目標座標與 Pinpoint");
         }
@@ -332,6 +368,8 @@ public class Turret extends OpBehavior {
         mode = Mode.OFF;
         if (crServo != null) crServo.setPower(0.0);
         writtenPower = 0.0;
+        // * SERVO 型停程式後關掉 PWM，砲台可以用手轉；下次 setPosition 時 SDK 會自動重開
+        if (servo instanceof PwmControl) ((PwmControl) servo).setPwmDisable();
     }
 
     private void warnMissing(String what, String name) {
@@ -346,7 +384,7 @@ public class Turret extends OpBehavior {
     private boolean updateTarget() {
         if (!readTarget()) return false;
         if (isServo) {
-            targetRad = SwerveMath.angleWrapRad(targetRad + targetRateRadPerSec * TurretConstants.kServoLeadSec);
+            targetRad = SwerveMath.angleWrapRad(targetRad + targetRateRadPerSec * leadSec);
         }
         return true;
     }
@@ -486,12 +524,12 @@ public class Turret extends OpBehavior {
 
     /** 角度 → position：同一個角度多轉一圈、少轉一圈也算到 */
     private double resolvePosition(double angleRad) {
-        double nowPosition = Double.isNaN(writtenPosition) ? config.centerPosition : writtenPosition;
+        double nowPosition = Double.isNaN(writtenPosition) ? centerPosition : writtenPosition;
         double best = nowPosition;
         double bestCost = Double.POSITIVE_INFINITY;
         for (int turn = -1; turn <= 1; turn++) {
-            double position = config.centerPosition + (angleRad + turn * 2.0 * Math.PI) * positionPerRad;
-            double clipped = SwerveMath.clamp(position, TurretConstants.kMinPosition, TurretConstants.kMaxPosition);
+            double position = centerPosition + (angleRad + turn * 2.0 * Math.PI) * positionPerRad;
+            double clipped = SwerveMath.clamp(position, minPosition, maxPosition);
             double cost = position == clipped ? Math.abs(position - nowPosition) : 1000.0 + Math.abs(position - clipped);
             if (cost < bestCost) {
                 bestCost = cost;
@@ -499,6 +537,19 @@ public class Turret extends OpBehavior {
             }
         }
         return best;
+    }
+
+    /** 量伺服：每圈往 wantedPosition 走一小步 */
+    private void stepToPosition() {
+        long now = SwerveModule.nanoClock.getAsLong();
+        double stepMax = kMeasurePositionPerSec * SwerveMath.clamp((now - loopNanos) / 1e9, 0.0, 0.1);
+        loopNanos = now;
+        if (Double.isNaN(writtenPosition)) {
+            writePosition(wantedPosition);
+        } else if (writtenPosition != wantedPosition) {
+            writtenPosition += SwerveMath.clamp(wantedPosition - writtenPosition, -stepMax, stepMax);
+            servo.setPosition(writtenPosition);
+        }
     }
 
     private void writePosition(double position) {

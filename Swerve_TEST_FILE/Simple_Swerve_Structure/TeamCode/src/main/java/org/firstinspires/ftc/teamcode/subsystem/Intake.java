@@ -16,7 +16,7 @@ public class Intake extends OpBehavior {
 
     public enum Mode {
         OFF(0.0, 0.0),
-        IDLE(IntakeConstants.kIdleRollerPower, 0.0),        // 慢轉，讓球不會掉出來
+        IDLE(IntakeConstants.kIdleRollerPower, -0.2),        // 慢轉，讓球不會掉出來
         INTAKE(IntakeConstants.kIntakeRollerPower, -0.5),
         // ! 送球輪要跟吸球時相反，球才會進飛輪；寫成正的，射球時反而會把球擋住
         SHOOT(1.0, IntakeConstants.kShootFeederPower),

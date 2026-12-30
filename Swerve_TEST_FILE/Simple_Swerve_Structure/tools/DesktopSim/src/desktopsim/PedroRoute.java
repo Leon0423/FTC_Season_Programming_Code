@@ -368,7 +368,7 @@ final class PedroRoute {
     // 6. 內部類別
     // =====================================================================
 
-    /** Swerve_Autonomous 的一個 addStep() */
+    /** Swerve_PedroAuto 的一個 addStep() */
     static final class Step {
         final Path path;
         final String code;

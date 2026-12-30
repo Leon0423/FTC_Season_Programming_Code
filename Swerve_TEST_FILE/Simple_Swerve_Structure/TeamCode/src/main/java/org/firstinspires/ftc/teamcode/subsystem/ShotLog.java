@@ -171,7 +171,7 @@ public final class ShotLog {
         placed = true;
     }
 
-    /** ! 只跑手動時程式以為車子在 TeleOpStartConstants（預設是場地角落），這時記下來的位置全部是錯的 */
+    /** ! 只跑手動時程式以為車子在 TeleOpStartConstants，沒有真的擺在那裡的話，記下來的位置全部是錯的 */
     private boolean isPlaceKnown() {
         return placed || swerve.wasStartPoseFromAuto() || TeleOpStartConstants.kStartXInches != 0.0 || TeleOpStartConstants.kStartYInches != 0.0;
     }

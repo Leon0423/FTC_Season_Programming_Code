@@ -75,16 +75,16 @@ public class PedroConstants {
 
     // 3-1 要調的數字：現在是起始值，照調參網頁「Pedro」那一章做完後替換
     // 3-1-0 車子本身的能力：用量的，量到多少就填多少
-    public static final double kMaxSpeedInPerSec = 65.0;        // TODO: 全速能跑多快，單位 in/s（網頁「最高速與滑行」會量）
-    public static final double kNaturalDecelInPerSec2 = 30.0;   // TODO: 放掉油門後慢下來的減速度，單位 in/s²（網頁「最高速與滑行」會量）
-    public static final double kBrakeDelaySec = 0.015;          // TODO: 前進煞車的延遲，單位 s，不能是 0（網頁「煞車距離」會量）
-    public static final double kBrakeDecelInPerSec2 = 65.0;     // TODO: 前進煞車的減速度，單位 in/s²（網頁「煞車距離」會量）
-    public static final double kTurnBrakeDelaySec = 0.077;      // TODO: 旋轉煞車的延遲，單位 s（網頁「煞車距離」會量）
-    public static final double kTurnBrakeDecelRadPerSec2 = 10.8;   // TODO: 旋轉煞車的減速度，單位 rad/s²（網頁「煞車距離」會量）
-    public static final double kTranslationP = 0.2;             // TODO: 偏 1 in 用多少功率拉回來，單位 power/in（測試「跟到點、停穩」試）
+    public static final double kMaxSpeedInPerSec = 52.1;        // TODO: 全速能跑多快，單位 in/s（網頁「最高速與滑行」會量）
+    public static final double kNaturalDecelInPerSec2 = 145.8;   // TODO: 放掉油門後慢下來的減速度，單位 in/s²（網頁「最高速與滑行」會量）
+    public static final double kBrakeDelaySec = 0.101;          // TODO: 前進煞車的延遲，單位 s，不能是 0（網頁「煞車距離」會量）
+    public static final double kBrakeDecelInPerSec2 = 180.0;     // TODO: 前進煞車的減速度，單位 in/s²（網頁「煞車距離」會量）
+    public static final double kTurnBrakeDelaySec = 0.072;      // TODO: 旋轉煞車的延遲，單位 s（網頁「煞車距離」會量）
+    public static final double kTurnBrakeDecelRadPerSec2 = 75.1;   // TODO: 旋轉煞車的減速度，單位 rad/s²（網頁「煞車距離」會量）
+    public static final double kTranslationP = 0.3;             // TODO: 偏 1 in 用多少功率拉回來，單位 power/in（測試「跟到點、停穩」試）
     // ! kHeadingP 太大輪子會左右抖：伺服轉輪子約慢 0.1 s，車頭修太兇就來回擺
     // ! 但不能只看模擬就調小：1.5 比較不抖，可是全速過急彎會衝過終點 20 cm 以上，要用實車試
-    public static final double kHeadingP = 3.0;                 // TODO: 歪 1 rad 用多少功率轉回來，單位 power/rad（測試「跟到點、停穩」試）
+    public static final double kHeadingP = 3.6;                 // TODO: 歪 1 rad 用多少功率轉回來，單位 power/rad（測試「跟到點、停穩」試）
 
     // 3-1-1 Foresight 選項：下面都是官方預設值
     public static final double kHeadingDriveRatio = 0.5;                  // 轉車頭與前進誰優先，範圍 0 ~ 1，越大越先轉車頭
@@ -156,7 +156,7 @@ public class PedroConstants {
         foresightConfig.translationalDeviationTolerance.set(kTranslationalDeviationToleranceIn);
         foresightConfig.headingDeviationTolerance.set(Math.toRadians(kHeadingDeviationToleranceDeg));
         foresightConfig.cosineScale.set(kCosineScale);
-        return new PathForesight(foresightConfig);
+        return new PathForesight(foresightConfig, gains);
     }
 
     /**
@@ -499,19 +499,30 @@ public class PedroConstants {
         private static final double kFullHeadingIn = 15.0;
         private static final double kLinearToleranceRad = Math.toRadians(2.0);
         private static final Controller kRelaxedHeading = Controller.proportional(0.5);   // 單位 power/rad
+        // 6-0-4 直線行進中的修正上限（鎖死，不調）：3-1 的 P 是停點推得動車用的，行進中照用輪子會左右抖
+        private static final double kPathSideP = 0.1;          // 單位 power/in，往旁邊拉回路線
+        private static final double kPathSideDeadbandIn = 0.2; // 偏這麼少不修
+        private static final double kPathHeadingP = 1.5;       // 單位 power/rad
+        private static final double kPathHeadingMaxRad = Math.toRadians(10.0);   // 車頭歪超過這個就用原本的 P
+        // ! 車頭轉得比這快也要用原本的 P：不然出發時大轉車頭會煞不住，多轉過頭 5° 以上
+        private static final double kPathHeadingMaxRadPerSec = 0.6;
 
         private final ForesightConfig config;
         private final Controller fullHeading;   // kHeadingP 的車頭修正
+        private final Controller pathHeading;   // 直線行進中的車頭修正
+        private final double pathSideScale;     // 直線行進中，側向偏離只算幾成，範圍 0 ~ 1
         private boolean relaxHeading;           // true = 這一段途中可以放鬆車頭
         private PathTracker path;    // 正在走的路徑
         private boolean departed;    // false = 還在對輪
         private Curve curve;         // 正在走的那一段
         private Pose pose;           // 這一圈的車子位置 (in / rad)
 
-        private PathForesight(ForesightConfig config) {
+        private PathForesight(ForesightConfig config, Gains gains) {
             super(config);
             this.config = config;
             fullHeading = config.headingFeedback.get();
+            pathHeading = Controller.proportional(Math.min(kPathHeadingP, gains.headingP));
+            pathSideScale = kPathSideP / Math.max(kPathSideP, gains.translationP);
         }
 
         @Override
@@ -533,7 +544,13 @@ public class PedroConstants {
             if (curve != path.current().curve) relaxHeading = onlyEndHeadingMatters(path.current());
             curve = path.current().curve;
             pose = state.pose();
-            if (relaxHeading && remainingDistance() > kFullHeadingIn) config.headingFeedback.set(kRelaxedHeading);
+            if (relaxHeading && remainingDistance() > kFullHeadingIn) {
+                config.headingFeedback.set(kRelaxedHeading);
+            } else if (curve != null && closestTangent() != null && isLastStraight()
+                    && Math.abs(SwerveMath.angleWrapRad(path.current().heading(1.0) - pose.heading())) < kPathHeadingMaxRad
+                    && Math.abs(state.twist().omega) < kPathHeadingMaxRadPerSec) {
+                config.headingFeedback.set(pathHeading);
+            }
             DrivePowers powers = super.calculatePath(drivetrain, path, state, dtSec);
             config.headingFeedback.set(fullHeading);   // ! 設定是共用的，守住定點也用它，一定要換回來
             // ! 彎道不給車速：輪子順著車速滾會轉彎轉不夠，衝出路線
@@ -619,6 +636,9 @@ public class PedroConstants {
             // ! 急彎不加 kSideLeadSec：模擬會離線更遠
             double sideLeadSec = isLastStraight() ? kSideLeadSec : 0.0;
             double sideIn = offset.dot(normal) + across * (sideLeadSec + linear + quadratic * Math.abs(across));
+            if (isLastStraight()) {
+                sideIn = pathSideScale * Math.signum(sideIn) * Math.max(0.0, Math.abs(sideIn) - kPathSideDeadbandIn);
+            }
             Vector2D predicted = curve.get(t).plus(curve.tangent(t).times(atIn - onCurveIn))
                     .plus(curve.leftNormal(t).times(sideIn));
 

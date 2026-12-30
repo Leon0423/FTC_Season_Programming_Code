@@ -30,6 +30,8 @@ public final class JoystickDrive {
     private static final double kMinAimMps = 0.02;      // 煞車期間的最低速度命令
     // ! kMinAimMps 要大於 kMinDriveSpeedMps，不然模組會當成停車，輪子就不轉了
     public double refXMps, refYMps;
+    // ! 煞車或急轉時抬頭 → 調小（停得比較遠、轉彎弧比較大）；太大等於沒限制。範圍 2 ~ 9 m/s²
+    public double maxDecelMps2 = OIConstants.kTeleMaxDecelMps2;
     private boolean driving = false;                    // true = 平移搖桿正在推
 
     // 1-3-2 搖桿全推的輪速（單位 m/s）
@@ -107,6 +109,7 @@ public final class JoystickDrive {
         double stickY = deadbandY * maxMps;
 
         // 2-4 平移平順限制：目標與實測速度要在同一個座標
+        double lastVxMps = vxMps, lastVyMps = vyMps;
         if (fieldRelative) {
             // 2-4-1 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標
             limitTranslation(stickX * driverForwardCos - stickY * driverForwardSin,
@@ -119,6 +122,8 @@ public final class JoystickDrive {
                     velXMps * cos + velYMps * sin, -velXMps * sin + velYMps * cos,
                     SwerveMath.clampDtSec(dtSec));
         }
+
+        limitDecel(lastVxMps, lastVyMps, Math.hypot(velXMps, velYMps), SwerveMath.clampDtSec(dtSec));
 
         // 2-5 旋轉：heading hold→ 反打保護
         double omega = deadbandTurn * kFullStickMps / DriveConstants.kDriveBaseRadiusMeters
@@ -148,6 +153,8 @@ public final class JoystickDrive {
         lastLoopNanos = SwerveModule.nanoClock.getAsLong();
         refXMps = 0.0;
         refYMps = 0.0;
+        vxMps = 0.0;
+        vyMps = 0.0;
         driving = false;
         pathActive = false;
         resetHeadingHold();
@@ -228,7 +235,7 @@ public final class JoystickDrive {
     private void limitTranslation(double targetX, double targetY, double velX, double velY, double dtSec) {
         // 5-1 放開搖桿 → 立刻歸零（BRAKE）
         if (targetX == 0.0 && targetY == 0.0) {
-            refXMps = refYMps = vxMps = vyMps = 0.0;
+            refXMps = refYMps = vxMps = vyMps = 0.0;   // 實際的收速在 limitDecel
             driving = false;
             return;
         }
@@ -275,6 +282,27 @@ public final class JoystickDrive {
         vyMps = dirY * speedMps;
     }
 
+    /**
+     * 限制煞車與急轉的力道：會吃掉目前動量的改變（放開、反向、轉彎），每秒最多 maxDecelMps2
+     * * 純加速不受限；Pinpoint 讀不到時車速是 0，等於不限制（放開就停）
+     */
+    private void limitDecel(double lastX, double lastY, double speedMps, double dtSec) {
+        // ! 起點不超過實際車速，頂著牆放開時才不會繼續推
+        double last = Math.hypot(lastX, lastY);
+        if (last > speedMps) {
+            double scale = speedMps / last;
+            lastX *= scale;
+            lastY *= scale;
+        }
+        double changeX = vxMps - lastX, changeY = vyMps - lastY;
+        double change = Math.hypot(changeX, changeY);
+        double maxStep = maxDecelMps2 * dtSec;
+        if (change <= maxStep || changeX * lastX + changeY * lastY >= 0.0) return;
+        vxMps = lastX + changeX / change * maxStep;
+        vyMps = lastY + changeY / change * maxStep;
+        if (Math.hypot(vxMps, vyMps) < kMinAimMps) vxMps = vyMps = 0.0;
+    }
+
     /** 旋轉反打保護：車子還在往反方向轉時，轉太快先輸出 0（煞車），慢下來才逐漸反推 */
     private static double limitTurnReversal(double omegaRadPerSec, double velOmegaRadPerSec) {
         if (omegaRadPerSec * velOmegaRadPerSec >= 0.0) return omegaRadPerSec;
@@ -311,6 +339,8 @@ public final class JoystickDrive {
         // 5-9 鎖住：P 控制
         double errorRad = SwerveMath.angleWrapRad(holdTargetRad - headingRad);
         if (Math.abs(errorRad) < OIConstants.kHeadingHoldToleranceRad) return 0.0;
+        // ! 出死區後慢慢加到全力（容許誤差的 2 倍時）：一出死區就全力的話，低速時輪子會來回抖
+        errorRad *= Math.min(1.0, Math.abs(errorRad) / OIConstants.kHeadingHoldToleranceRad - 1.0);
         double maxOmega = OIConstants.kHeadingHoldMaxAngularSpeedRadiansPerSecond;
         return Math.max(-maxOmega, Math.min(maxOmega, headingHoldKp * errorRad));
     }

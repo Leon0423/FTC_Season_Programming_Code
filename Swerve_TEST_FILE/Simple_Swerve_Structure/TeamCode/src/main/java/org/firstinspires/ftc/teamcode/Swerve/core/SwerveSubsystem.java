@@ -66,6 +66,7 @@ public class SwerveSubsystem {
 
     // 1-4 設定與狀態
     private boolean voltageCompensation = DriveConstants.kAutoVoltageCompensation;
+    private double maxPushPower = Double.NaN;   // NaN = 不限制驅動馬達的電流
     private double driveKsPower = DriveConstants.kDriveKsPower;
     private double driveKvPowerPerMps = DriveConstants.kDriveKvPowerPerMps;
     private boolean startPoseFromAuto;   // true = 建構子接續 Auto 結束的位置
@@ -147,6 +148,15 @@ public class SwerveSubsystem {
         // 3-3 每顆模組讀一次轉向編碼器，這個 loop 的控制都用這次的快取
         for (SwerveModule module : modules) {
             module.update();
+        }
+
+        // 3-4 限制驅動馬達的電流（只有調參會開）
+        if (!Double.isNaN(maxPushPower)) {
+            double cos = Math.cos(heading), sin = Math.sin(heading);
+            for (int i = 0; i < 4; i++) {
+                modules[i].limitDriveCurrent(maxPushPower,
+                        wheelGroundMps(i, velXMps * cos + velYMps * sin, -velXMps * sin + velYMps * cos), batteryVolts);
+            }
         }
     }
 
@@ -429,6 +439,11 @@ public class SwerveSubsystem {
 
     public void setVoltageCompensation(boolean enabled) {
         voltageCompensation = enabled;
+    }
+
+    /** 限制驅動馬達的電流，見 SwerveModule.limitDriveCurrent；範圍 0 ~ 1，越小電壓掉越少、起步越慢 */
+    public void setMaxPushPower(double maxPushPower) {
+        this.maxPushPower = maxPushPower;
     }
 
     /** 即時更換驅動前饋：功率 = kS × sign(v) + kV × v */

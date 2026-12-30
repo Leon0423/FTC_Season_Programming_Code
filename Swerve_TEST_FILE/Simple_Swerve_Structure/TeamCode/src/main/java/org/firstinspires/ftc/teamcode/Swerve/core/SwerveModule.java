@@ -49,6 +49,8 @@ public class SwerveModule {
     private double turnHalfSpeedPower;
     private double driveKsPower = DriveConstants.kDriveKsPower;
     private double driveKvPowerPerMps = DriveConstants.kDriveKvPowerPerMps;
+    private double maxDrivePower = 1.0;      // 往前（輪向）最多給多少，範圍 0 ~ 1
+    private double maxReversePower = 1.0;    // 往後最多給多少，範圍 0 ~ 1
 
     // 1-4 時鐘（單位 ns）：實車用系統時間，DesktopSim 會換成模擬時間
     public static LongSupplier nanoClock = System::nanoTime;
@@ -61,6 +63,10 @@ public class SwerveModule {
     // 1-6 壞讀數判斷（鎖死，不調）：角度變化超過「伺服最快轉速 × 1.5 × 時間 + 5°」就不相信
     private static final double kMaxReadRadPerSec = 1.5 * ModuleConstants.kServoMaxRadPerSec;
     private static final double kReadMarginRad = Math.toRadians(5.0);
+
+    // 1-7 限制電流時反向至少留這麼多（鎖死，不調）
+    // ! 給 0 在 FLOAT 下是滑行，會完全沒有煞車
+    private static final double kMinBrakePower = 0.05;
 
     // =====================================================================
     // 2. 欄位：狀態
@@ -448,8 +454,20 @@ public class SwerveModule {
         return turnController.calculate(targetRad, currentRad, dtSec, turnPidf, turnHalfSpeedPower);
     }
 
+    /**
+     * 限制驅動馬達的電流（調參用）：電流跟「給的電壓 − 馬達轉動自己產生的電壓」成正比，所以限制電壓差就好
+     * maxPushPower：電壓差上限，換算成 12 V 的功率；groundMps：輪子沿輪向的車速 (m/s)
+     */
+    void limitDriveCurrent(double maxPushPower, double groundMps, double batteryVolts) {
+        double perVolt = DriveConstants.kNominalVoltageVolts / batteryVolts;
+        double spinPower = groundMps / DriveConstants.kPhysicalMaxSpeedMetersPerSecond;
+        maxDrivePower = SwerveMath.clamp((maxPushPower + spinPower) * perVolt, kMinBrakePower, 1.0);
+        maxReversePower = SwerveMath.clamp((maxPushPower - spinPower) * perVolt, kMinBrakePower, 1.0);
+    }
+
     /** 驅動馬達寫入 */
     private void setDrivePower(double power) {
+        power = SwerveMath.clamp(power, -maxReversePower, maxDrivePower);
         if (shouldWrite(power, lastDrivePower, lastDriveWriteNanos)) {
             driveMotor.setPower(power);
             lastDrivePower = power;

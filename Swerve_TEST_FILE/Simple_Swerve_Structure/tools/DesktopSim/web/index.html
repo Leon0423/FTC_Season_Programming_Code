@@ -271,7 +271,7 @@ input[type=number]::-webkit-inner-spin-button { display:none; }
     <div class="row legend"><h2>砲台</h2>
       <div class="segment" id="turretMode"><button data-send="turrets" data-value="1">單砲台</button><button data-send="turrets" data-value="2">雙砲台</button></div>
       <div class="segment" id="turretAlliance"><button data-send="alliance" data-value="0">藍方</button><button data-send="alliance" data-value="1">紅方</button></div>
-      <div class="segment" id="turretAim"><button data-send="aimMode" data-value="0" title="永遠瞄開口正中央">瞄點</button><button data-send="aimMode" data-value="1" title="正前方瞄正中央，越往旁邊開越往線的遠端移">瞄線</button><button data-send="aimMode" data-value="2" title="從車子往開口掃，經過開口最長的那條線，瞄它的正中間">最長線</button></div>
+      <div class="segment" id="turretAim"><button data-send="aimMode" data-value="3" title="正面瞄籃框底邊正中間，在旁邊瞄遠側的三分之一">正射影</button><button data-send="aimMode" data-value="0" title="永遠瞄開口正中央">瞄點</button><button data-send="aimMode" data-value="1" title="正前方瞄正中央，越往旁邊開越往線的遠端移">瞄線</button><button data-send="aimMode" data-value="2" title="從車子往開口掃，經過開口最長的那條線，瞄它的正中間">最長線</button></div>
       <span class="muted" id="turretNote"></span><span class="grow"></span>
       <span class="t"><i></i>目標</span><span><i></i>砲管朝哪</span></div>
     <div class="mech">
@@ -499,7 +499,11 @@ async function simTick() {
   if (state && next.t < state.t) samples = [];            // 模擬器重新啟動過
   if (next.pathVersion !== pathVersion) await loadPath(next.pathVersion);
   await syncLive(next);
-  if (next.live) next.turret = liveTurret(next.live);
+  if (next.live) {
+    const actual = next.turret.real ? next.turret.list[0].deg : null;   // SERVO 型回報的是下達的角度：模擬時畫砲台真正的角度
+    next.turret = liveTurret(next.live);
+    if (actual != null) next.turret.list[0].deg = actual;
+  }
   acceptState(next);
 }
 
@@ -511,7 +515,7 @@ async function askRobot(path, body) {
   return reply.json();
 }
 async function robotTick() {
-  if (!info) { info = {...await askRobot('info'), robotIn: 15}; buildOpModes(); }   // 車子多大只影響畫面
+  if (!info) { info = {...await askRobot('info')}; buildOpModes(); }
   await flushWaiting();
   const hub = await askRobot('tick?now=' + Date.now(), readInput());
   if (!hub.ok) throw new Error(hub.error);
@@ -875,7 +879,7 @@ function drawEffects(g, map) {
 
 /** 車子本體在 car.js */
 function drawRobot(g, map, r) {
-  const [cx, cy] = map.to(r.x, r.y), half = info.robotIn / 2 * map.k;
+  const [cx, cy] = map.to(r.x, r.y), half = info.robotLengthIn / 2 * map.k;
   drawCarOnField(g, cx, cy, r.deg + map.turn, map.k, {wheels: state.wheels, turrets: state.turret.list, paint: color.paint, braking: braking > 0.3});
   if (!state.auto.on && !state.hub.on) {
     const a = -rad((state.tele.fieldRelative ? r.deg - r.seenDeg : r.deg) + map.turn), from = half * 1.6;
@@ -890,12 +894,12 @@ function bootTarget() {
   if (!state || !info || state.robot.x == null) return null;
   const box = $('fieldCanvas').getBoundingClientRect(), map = fieldMap(box.width), [x, y] = map.to(state.robot.x, state.robot.y);
   const top = box.top + y;
-  return top > document.querySelector('header').offsetHeight && top < innerHeight ? {x: box.left + x, y: top, size: info.robotIn * map.k, deg: state.robot.deg + map.turn} : null;
+  return top > document.querySelector('header').offsetHeight && top < innerHeight ? {x: box.left + x, y: top, size: info.robotLengthIn * map.k, deg: state.robot.deg + map.turn} : null;
 }
 function drawGhost(g, map, r) {
-  const [x, y] = map.to(r.seenX, r.seenY), half = info.robotIn / 2 * map.k;
+  const [x, y] = map.to(r.seenX, r.seenY), half = info.robotLengthIn / 2 * map.k, wide = info.robotWidthIn / 2 * map.k;
   g.save(); g.translate(x, y); g.rotate(-rad(r.seenDeg + map.turn));
-  g.strokeStyle = '#ff6b6b'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(-half, -half, 2 * half, 2 * half);
+  g.strokeStyle = '#ff6b6b'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(-half, -wide, 2 * half, 2 * wide);
   g.setLineDash([]); g.restore();
   g.fillStyle = '#ff9d9d'; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText('程式以為在這裡', x, y - half * 1.45);
 }
@@ -903,11 +907,11 @@ function drawGhost(g, map, r) {
 /** 車子近看：車頭朝上 */
 function drawCar() {
   const {g, w} = begin($('carCanvas'));
-  const k = w / 21, half = info.robotIn / 2 * k;
+  const k = w / 21, half = info.robotLengthIn / 2 * k, wide = info.robotWidthIn / 2 * k;
   g.translate(w / 2, w / 2 + 4);
   g.fillStyle = color.soft; g.strokeStyle = color.paint; g.lineWidth = 3;
-  g.beginPath(); g.roundRect(-half, -half, 2 * half, 2 * half, 10); g.fill(); g.stroke();
-  for (const side of [-1, 1]) line(g, [[-half * 0.6, -half * 0.6 * side], [half * 0.6, half * 0.6 * side]], color.axis, 4);
+  g.beginPath(); g.roundRect(-wide, -half, 2 * wide, 2 * half, 10); g.fill(); g.stroke();
+  for (const side of [-1, 1]) line(g, [[-wide * 0.6, -half * 0.6 * side], [wide * 0.6, half * 0.6 * side]], color.axis, 4);
   g.fillStyle = color.ink2; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText('▲ 車頭', 0, -half - 2);
   for (const [i, wheel] of state.wheels.entries()) {
     const [front, right] = wheelSpot(wheel.pos), x = right * k, y = -front * k, size = 3.1 * k;
@@ -993,13 +997,13 @@ function drawShots(g, map) {
 function drawTurretView() {
   const {g, w, h} = begin($('turretCanvas'));
   if (!w) return;
-  const k = w / 19, half = info.robotIn / 2 * k, {list, real} = state.turret;
+  const k = w / 19, half = info.robotLengthIn / 2 * k, wide = info.robotWidthIn / 2 * k, {list, real} = state.turret;
   g.translate(w / 2, h / 2);
   g.rotate(-Math.PI / 2);          // 之後 +x = 車頭
   // 5-7 底盤：外框、橫梁、四顆輪子
   g.fillStyle = color.soft; g.strokeStyle = color.paint; g.lineWidth = 0.7 * k;
-  g.beginPath(); g.roundRect(-half, -half, 2 * half, 2 * half, 0.9 * k); g.fill(); g.stroke();
-  for (const x of [-0.42, 0.42]) line(g, [[x * half, -half * 0.94], [x * half, half * 0.94]], color.axis, 0.35 * k);
+  g.beginPath(); g.roundRect(-half, -wide, 2 * half, 2 * wide, 0.9 * k); g.fill(); g.stroke();
+  for (const x of [-0.42, 0.42]) line(g, [[x * half, -wide * 0.94], [x * half, wide * 0.94]], color.axis, 0.35 * k);
   for (const [i, wheel] of state.wheels.entries()) {
     const [x, y] = wheelSpot(wheel.pos).map(v => v * k), a = -rad(wheel.deg);
     g.beginPath(); g.arc(x, y, 2 * k, 0, 7); g.fillStyle = color.surface; g.fill(); g.strokeStyle = color.axis; g.lineWidth = 1.5; g.stroke();
@@ -1435,8 +1439,8 @@ async function syncLive(next) {
 }
 /** 真的機器：換成跟模擬器一樣的格式，畫圖的程式才能共用 */
 function liveState({view}) {
-  const [x, y, deg, mps, lost, broken] = view.pose, [wheelBaseIn, trackIn, maxMps, aimLineHalfIn] = view.size;
-  Object.assign(info, {wheelBaseIn, trackIn, maxMps, aimLineHalfIn, turretReadyDeg: view.turret[4]});
+  const [x, y, deg, mps, lost, broken] = view.pose, [wheelBaseIn, trackIn, maxMps, aimLineHalfIn, robotLengthIn = 15, robotWidthIn = 15] = view.size;   // 15：車上還是舊程式，沒有送車身大小
+  Object.assign(info, {wheelBaseIn, trackIn, maxMps, aimLineHalfIn, robotLengthIn, robotWidthIn, turretReadyDeg: view.turret[4]});
   return {robot: {x, y, deg, mps, seenX: x, seenY: y, seenDeg: deg, poseLost: !!lost, poseBroken: !!broken},
     wheels: [0, 1, 2, 3].map(i => ({pos: i, deg: view.wheels[2 * i], mps: view.wheels[2 * i + 1] * maxMps}))};
 }
@@ -1517,7 +1521,7 @@ function updateLive() {
     showSlider(s, value, liveBoxes);
   }
   const [target, rpm] = view.flywheel, turret = state.turret.list[0];
-  $('liveNow').textContent = `飛輪 ${fix(rpm, 0)} / ${fix(target, 0)} RPM　離瞄準點 ${fix(turret.distCm, 0)} cm　砲台${turret.blind ? '讀不到角度' : `還差 ${fix(turretOff(turret))}°`}`;
+  $('liveNow').textContent = `飛輪 ${fix(rpm, 0)} / ${fix(target, 0)} RPM　離籃框 ${fix(turret.distCm, 0)} cm　砲台${turret.blind ? '讀不到角度' : `還差 ${fix(turretOff(turret))}°`}`;
   [...$('livePose').children].forEach(b => {
     b.textContent = '→↑←↓'[(b.dataset.deg / 90 + (driverView ? 1 : 0)) % 4];
     b.setAttribute('aria-pressed', Math.abs(wrap(state.robot.deg - b.dataset.deg)) < 3);
@@ -1797,13 +1801,25 @@ $('shotSave').onclick = () => {
 };
 
 // 7-6 模擬 ↔ 真的機器：換過去前要先停，車子才不會在沒有人看的時候跑
+const hubUrl = () => info?.hubUrl || 'http://localhost:8099';
+/** 真的機器要經過啟動中心；沒開就請模擬器打開它 */
+async function openHub() {
+  const alive = () => fetch(hubUrl() + '/hub/info', {mode: 'no-cors', signal: AbortSignal.timeout(1000)}).then(() => true, () => false);
+  if (await alive()) return true;
+  await fetch('/api/hub', {method: 'POST'}).catch(() => {});
+  for (let i = 0; i < 20; i++) {
+    await new Promise(done => setTimeout(done, 300));
+    if (await alive()) return true;
+  }
+  return false;
+}
 all('#world button').forEach(button => {
   const robot = button.dataset.world === 'robot';
   button.setAttribute('aria-pressed', robot === kRobot);
   button.onclick = async () => {
     if (robot === kRobot || hubBusy()) return;
-    if (robot && !info?.hubUrl) return showAlert('這次只開了模擬器：在 Android Studio 上方選「DesktopSim」按 ▶ 打開，才能切到真的機器。');
-    const base = robot ? info.hubUrl + '/station' : (await fetch('/hub/info').then(r => r.json())).driveUrl + '/';
+    if (robot && !await openHub()) return showAlert('啟動中心打不開：在 Android Studio 上方選「DesktopSim」按 ▶，換成新的一份。');
+    const base = robot ? hubUrl() + '/station' : (await fetch('/hub/info').then(r => r.json())).driveUrl + '/';
     location.href = `${base}?theme=${isDark() ? 'dark' : 'light'}`;
   };
 });
@@ -1903,7 +1919,7 @@ function sideAt(map, px, py) {
 function onCar(map, px, py) {
   if (!state.live) return false;
   const [x, y] = map.to(state.robot.x, state.robot.y);
-  return Math.hypot(px - x, py - y) < info.robotIn * 0.6 * map.k;
+  return Math.hypot(px - x, py - y) < Math.max(info.robotLengthIn, info.robotWidthIn) * 0.6 * map.k;
 }
 /** 拖哪一個都一樣：存的是離開口正中央多遠，四個籃框一起移 */
 function moveGoal(side, at) {
@@ -1940,8 +1956,9 @@ $('fieldCanvas').onpointermove = event => {
   if (dragging && !dragging.done) {
     dragging.moved ||= Math.hypot(at[0] - dragging.from[0], at[1] - dragging.from[1]) > kDragPx;
     if (dragging.moved) {
-      const [fromX, fromY] = map.from(...dragging.from), {start, side, car} = dragging, edge = car ? info.robotIn / 2 : 0;
-      dragging.at = [clamp(start[0] + x - fromX, edge, 144 - edge), clamp(start[1] + y - fromY, edge, 144 - edge)];
+      const [fromX, fromY] = map.from(...dragging.from), {start, side, car} = dragging, c = Math.abs(Math.cos(rad(state.robot.deg))), s = Math.abs(Math.sin(rad(state.robot.deg)));
+      const edgeX = car ? (c * info.robotLengthIn + s * info.robotWidthIn) / 2 : 0, edgeY = car ? (s * info.robotLengthIn + c * info.robotWidthIn) / 2 : 0;   // 不能拖進牆裡
+      dragging.at = [clamp(start[0] + x - fromX, edgeX, 144 - edgeX), clamp(start[1] + y - fromY, edgeY, 144 - edgeY)];
       if (!car) dragging.at = moveGoal(side, dragging.at);
     }
   } else {
