@@ -1,6 +1,6 @@
 // ! 用到網頁自己的 info（尺寸，來自 /api/info）與 rad()，兩頁都要有
 const wrap = deg => ((deg + 180) % 360 + 360) % 360 - 180;
-const kPaints = {黃: '#f8da78', 粉紅: '#ee6c8a', 橘: '#ef9e72', 綠: '#b1dc80', 青: '#8edce6', 紫: '#a99deb'};
+const kPaints = {黃: '#ffce1f', 粉紅: '#ff5c8a', 橘: '#ff8f3d', 綠: '#7ddc3c', 青: '#2fd3f0', 紫: '#a47dff'};
 
 function line(g, points, stroke, width = 2, dash = []) {
   g.beginPath();
@@ -63,27 +63,27 @@ function drawAimLine(g, to, r, turret) {
   const x = r.x + c * turret.x - s * turret.y, y = r.y + s * turret.x + c * turret.y;
   const a = rad(r.deg + turret.deg), far = turret.distCm == null ? 48 : turret.distCm / 2.54;
   const [driftX, driftY] = turret.drift ?? [0, 0], endX = x + Math.cos(a) * far, endY = y + Math.sin(a) * far;
-  line(g, [to(x, y), to(endX + driftX, endY + driftY)], turretReady(turret) ? '#b1dc80' : '#f8da78', 2, turretReady(turret) ? [] : [6, 5]);
+  line(g, [to(x, y), to(endX + driftX, endY + driftY)], turretReady(turret) ? '#38b552' : '#ffce1f', 2, turretReady(turret) ? [] : [6, 5]);
 }
 
 /** 一座砲台，從上面看 */
 function drawTurret(g, turret, k) {
   const ring = 2.5 * k, pinion = 0.9 * k, a = -rad(turret.deg);
   const gear = (size, teeth, fill) => {
-    for (let i = 0; i < teeth; i++) { const b = i * 2 * Math.PI / teeth; line(g, [[Math.cos(b) * size * 0.8, Math.sin(b) * size * 0.8], [Math.cos(b) * size, Math.sin(b) * size]], '#232023', 0.3 * k); }
-    g.beginPath(); g.arc(0, 0, size * 0.9, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = '#232023'; g.lineWidth = Math.max(1, 0.12 * k); g.stroke();
+    for (let i = 0; i < teeth; i++) { const b = i * 2 * Math.PI / teeth; line(g, [[Math.cos(b) * size * 0.8, Math.sin(b) * size * 0.8], [Math.cos(b) * size, Math.sin(b) * size]], '#221d10', 0.3 * k); }
+    g.beginPath(); g.arc(0, 0, size * 0.9, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = '#221d10'; g.lineWidth = Math.max(1, 0.12 * k); g.stroke();
   };
   g.save();
   g.translate(turret.x * k, -turret.y * k);
-  g.save(); g.translate(ring + pinion * 0.8, 0); g.rotate(-a * ring / pinion); gear(pinion, 8, '#cfc4a3'); line(g, [[0, 0], [pinion * 0.7, 0]], '#232023', 0.2 * k); g.restore();
+  g.save(); g.translate(ring + pinion * 0.8, 0); g.rotate(-a * ring / pinion); gear(pinion, 8, '#cfc4a3'); line(g, [[0, 0], [pinion * 0.7, 0]], '#221d10', 0.2 * k); g.restore();
   g.rotate(a);
-  gear(ring, 28, '#fdf3d0');
-  g.strokeStyle = '#232023'; g.lineWidth = Math.max(1, 0.14 * k);
+  gear(ring, 28, '#fff1bd');
+  g.strokeStyle = '#221d10'; g.lineWidth = Math.max(1, 0.14 * k);
   const box = (x, y, w, h, round, fill) => { g.beginPath(); g.roundRect(x * k, y * k, w * k, h * k, round * k); g.fillStyle = fill; g.fill(); g.stroke(); };
-  box(0, -0.75, 4.4, 1.5, 0.2, '#f8da78');
-  box(3.7, -0.95, 0.9, 1.9, 0.2, turretReady(turret) ? '#b1dc80' : '#232023');
-  box(-1.6, -1.35, 3, 2.7, 0.6, '#f8da78');
-  g.beginPath(); g.arc(0, 0, 0.45 * k, 0, 7); g.fillStyle = '#232023'; g.fill();
+  box(0, -0.75, 4.4, 1.5, 0.2, '#ffce1f');
+  box(3.7, -0.95, 0.9, 1.9, 0.2, turretReady(turret) ? '#38b552' : '#221d10');
+  box(-1.6, -1.35, 3, 2.7, 0.6, '#ffce1f');
+  g.beginPath(); g.arc(0, 0, 0.45 * k, 0, 7); g.fillStyle = '#221d10'; g.fill();
   g.restore();
 }
 
@@ -147,7 +147,7 @@ function drawAimPreview(g, [left, top, size], [carX], opening, goal, r, turret, 
   // 1. 追上真正的值；換角落 = 原地淡出、到另一邊淡入
   const now = performance.now(), gone = (now - previewAt) / 1000, first = aimView.side == null;
   const side = sideOfGoal(goal, r, turret), percent = openingPercent(side), spots = (aims.length ? aims : [goal]).map(p => fromGoal(goal, p));
-  const k = first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-Math.min(gone, 0.05) / kPreviewSec);
+  const k = first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-Math.min(gone, 0.034) / kPreviewSec);
   previewAt = now;
   const turn = Math.atan2(Math.sin(side - aimView.side), Math.cos(side - aimView.side));
   const want = {corner: previewOnLeft ? 1 : 0, red: goal[1] > 72 ? 1 : 0, pass: percent < 50 ? 0 : 1};
@@ -165,16 +165,16 @@ function drawAimPreview(g, [left, top, size], [carX], opening, goal, r, turret, 
   g.translate((onLeft ? left + gap : left + size - w - gap) + w * (1 - grow) / 2, top + (onLeft ? 22 : gap) + high * (1 - grow) / 2);   // 22：讓開左上角的座標軸文字
   g.scale(grow, grow);
   g.beginPath(); g.roundRect(0, 0, w, high, 8); g.clip();
-  g.fillStyle = '#232023'; g.fill();
+  g.fillStyle = '#221d10'; g.fill();
   const map = goalMap(w, h, aimView.side, 0);
-  drawBasket(g, map, opening, mixColor([110, 176, 235], [238, 108, 138], aimView.red), '#232023', show);
+  drawBasket(g, map, opening, mixColor([110, 176, 235], [238, 90, 85], aimView.red), '#221d10', show);
   g.setLineDash([]);
   for (const spot of aimView.aims) {
     const at = map.to(spot);
-    g.beginPath(); g.arc(...at, (info.ballIn ?? 3.6) / 2 * map.k, 0, 7); g.fillStyle = '#f8da7855'; g.fill(); g.strokeStyle = '#fdf3d0'; g.lineWidth = 1; g.stroke();
-    g.beginPath(); g.arc(...at, 3, 0, 7); g.fillStyle = '#f8da78'; g.fill(); g.strokeStyle = '#232023'; g.stroke();
+    g.beginPath(); g.arc(...at, (info.ballIn ?? 3.6) / 2 * map.k, 0, 7); g.fillStyle = '#ffce1f55'; g.fill(); g.strokeStyle = '#fff1bd'; g.lineWidth = 1; g.stroke();
+    g.beginPath(); g.arc(...at, 3, 0, 7); g.fillStyle = '#ffce1f'; g.fill(); g.strokeStyle = '#221d10'; g.stroke();
   }
-  const paint = mixColor([238, 108, 138], [177, 220, 128], aimView.pass);
+  const paint = mixColor([238, 90, 85], [56, 181, 82], aimView.pass);
   g.beginPath(); g.roundRect(1.5, 1.5, w - 3, high - 3, 6.5); g.strokeStyle = paint; g.lineWidth = 3; g.stroke();
   g.font = '600 11px "Noto Sans TC","Microsoft JhengHei",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = paint; g.fillText(`${where}截面積 ${percent}%`, w / 2, high - 12, w - 12);

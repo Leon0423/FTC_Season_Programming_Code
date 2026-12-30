@@ -324,10 +324,10 @@
   const kLetters = [...'SWERVE'].map((c, i) => `<span style="--i:${i}">${c}</span>`).join('');
   const kStyle = `<style>
     #boot { position:fixed; inset:0; z-index:9999; overflow:hidden; cursor:pointer; }
-    #boot i { position:absolute; inset:0; background:radial-gradient(120% 90% at 50% 42%,#3b3437 0,#232023 45%,#131113 100%) #131113; opacity:.99; }
+    #boot i { position:absolute; inset:0; background:radial-gradient(120% 90% at 50% 42%,#4a3a08 0,#221d10 45%,#100d06 100%) #100d06; opacity:.99; }
     #boot b { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding-bottom:22vh; white-space:nowrap; user-select:none;
-      font:700 min(27vw,62vh)/1 Bahnschrift,"DIN Condensed",Impact,sans-serif; font-stretch:75%; letter-spacing:.01em; color:#2a262a; -webkit-text-stroke:4px #6d6470; paint-order:stroke; }
-    #boot b + b { color:#f8da78; }
+      font:700 min(27vw,62vh)/1 Bahnschrift,"DIN Condensed",Impact,sans-serif; font-stretch:75%; letter-spacing:.01em; color:#2c2410; -webkit-text-stroke:4px #8a7a45; paint-order:stroke; }
+    #boot b + b { color:#ffce1f; }
     #boot b + b span { opacity:.004; }
     #boot b span { display:inline-block; will-change:transform,opacity; animation:boot-in .6s calc(var(--i) * .05s) cubic-bezier(.16,1,.3,1) both; }
     #boot canvas { position:absolute; inset:0; width:100%; height:100%; opacity:0; }
