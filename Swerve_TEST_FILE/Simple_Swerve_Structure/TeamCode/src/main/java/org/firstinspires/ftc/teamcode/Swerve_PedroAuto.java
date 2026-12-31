@@ -60,8 +60,8 @@ public class Swerve_PedroAuto extends OpObject {
 
     // 1-2 機構
     private AimTarget aim;
-    private Turret turret;
-    private Flywheel flywheel;
+    private List<Turret> turrets;                              // 雙砲台車有兩座：A、B
+    private List<Flywheel> flywheels;
     private Intake intake;
     private Alliance alliance = Alliance.BLUE;
 
@@ -123,10 +123,10 @@ public class Swerve_PedroAuto extends OpObject {
         intake.setMode(Intake.Mode.INTAKE);
     }
 
-    // TODO: 鏟花手臂的 subsystem 還沒寫；寫好後在這裡放下手臂（只下命令，車子邊走邊放）
+    // TODO: 量好 IntakeConstants 的鏟花位置後，在這裡呼叫 intake.setRake(true)
     private void lowerRake() { }
 
-    // TODO: 鏟花手臂的 subsystem 還沒寫；寫好後在這裡收起手臂
+    // TODO: 量好 IntakeConstants 的鏟花位置後，在這裡呼叫 intake.setRake(false)
     private void raiseRake() { }
 
     /**
@@ -152,12 +152,12 @@ public class Swerve_PedroAuto extends OpObject {
         follower.setPose(startPose);
 
         aim = new AimTarget(follower, alliance);
-        turret = new Turret(aim, TurretConstants.kMain);
-        flywheel = new Flywheel(turret);
+        turrets = Turret.createAll(aim, TurretConstants.kCount == 2);
+        flywheels = Flywheel.createAll(turrets);
         intake = new Intake();
         RegisterBehavior(aim);        // ! 要第一個掛，砲台和飛輪才會用到這一圈的瞄準結果
-        RegisterBehavior(turret);
-        RegisterBehavior(flywheel);
+        turrets.forEach(this::RegisterBehavior);
+        flywheels.forEach(this::RegisterBehavior);
         RegisterBehavior(intake);
     }
 
@@ -183,7 +183,7 @@ public class Swerve_PedroAuto extends OpObject {
     public void Start() {
         follower.setPose(startPose);
         stepIndex = -1;          // -1 = 還在起點：先射球
-        turret.autoAim();
+        turrets.forEach(Turret::autoAim);
         setState(State.AIMING);
     }
 
@@ -218,7 +218,7 @@ public class Swerve_PedroAuto extends OpObject {
         // ! 不會自己恢復：Pinpoint 斷電重開後位置會從 (0, 0, 0) 重新算，繼續走會走錯地方
         if (state != State.LOST && pinpoint.isLost()) {
             stopDriving();
-            flywheel.stopWheel();
+            flywheels.forEach(Flywheel::stopWheel);
             intake.setMode(Intake.Mode.OFF);
             setState(State.LOST);
         }
@@ -253,17 +253,19 @@ public class Swerve_PedroAuto extends OpObject {
         if (state == State.AIMING) {
             intake.setMode(Intake.Mode.IDLE);
             double sec = stateSec();
-            if (sec >= (stepIndex < 0 ? kStartAimSettleSec : kAimSettleSec) && turret.isAtTarget(TurretConstants.kReadyToleranceDeg) || sec >= kAimTimeoutSec) {
-                if (aim.hasDistance()) flywheel.spinByDistance();
-                else flywheel.spinAt(FlywheelConstants.kNoTargetRpm);
+            if (sec >= (stepIndex < 0 ? kStartAimSettleSec : kAimSettleSec) && turrets.stream().allMatch(t -> t.isAtTarget(TurretConstants.kReadyToleranceDeg)) || sec >= kAimTimeoutSec) {
+                for (Flywheel wheel : flywheels) {
+                    if (aim.hasDistance()) wheel.spinByDistance();
+                    else wheel.spinAt(FlywheelConstants.kNoTargetRpm);
+                }
                 setState(State.SPINNING);
             }
-        } else if (state == State.SPINNING && (flywheel.isAtSpeed() || stateSec() >= kSpinTimeoutSec)) {
+        } else if (state == State.SPINNING && (flywheels.stream().allMatch(Flywheel::isAtSpeed) || stateSec() >= kSpinTimeoutSec)) {
             intake.setMode(Intake.Mode.SHOOT);
             setState(State.FEEDING);
         } else if (state == State.FEEDING && stateSec() >= kFeedSec) {
             intake.setMode(Intake.Mode.IDLE);
-            flywheel.stopWheel();
+            flywheels.forEach(Flywheel::stopWheel);
             startStep(stepIndex + 1);
         }
     }

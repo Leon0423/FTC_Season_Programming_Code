@@ -254,6 +254,11 @@ final class PedroRoute {
 
     /** 另外拿一台車跑完，不會動到畫面上那台 */
     Run drive(Algorithm algorithm, Alliance alliance, double loopSec, int loopsPerPoint, double maxSec) {
+        return drive(algorithm, alliance, TurretRig::forSingleFilm, loopSec, loopsPerPoint, maxSec);
+    }
+
+    Run drive(Algorithm algorithm, Alliance alliance, java.util.function.Function<AimTarget, TurretRig[]> rigs,
+              double loopSec, int loopsPerPoint, double maxSec) {
         LongSupplier clock = SwerveModule.nanoClock;
         try {
             // 4-1 放在起點：假 Pinpoint 一開始回報的就是真正的位置，跟起點一致
@@ -267,8 +272,8 @@ final class PedroRoute {
                 hardware.advance(loopSec);
             }
             follower.setPose(start);
-            TurretRig turret = new TurretRig(new AimTarget(follower, alliance));
-            turret.step(loopSec);                        // 先算一次，第一點才有瞄準結果
+            TurretRig[] turrets = rigs.apply(new AimTarget(follower, alliance));
+            for (TurretRig turret : turrets) turret.step(loopSec);   // 先算一次，第一點才有瞄準結果
 
             // 4-2 走路徑 → 停留 → 下一段
             Run run = new Run();
@@ -280,7 +285,7 @@ final class PedroRoute {
                 Vector2D at = Vector2D.cartesian(DistanceUnit.METER.toInches(physics.x), DistanceUnit.METER.toInches(physics.y));
                 boolean last = index >= steps.size() || sec > maxSec;
                 if (last || loop % loopsPerPoint == 0) {
-                    run.points.add(SwerveDesktopSim.filmRow(physics, turret));
+                    run.points.add(SwerveDesktopSim.filmRow(physics, turrets));
                 }
                 if (last) {
                     run.finished = index >= steps.size();
@@ -315,7 +320,7 @@ final class PedroRoute {
                     pausing = false;
                     stateSec = holdSec = t = 0.0;
                 }
-                turret.step(loopSec);
+                for (TurretRig turret : turrets) turret.step(loopSec);
                 hardware.advance(loopSec);
                 sec += loopSec;
                 stateSec += loopSec;

@@ -53,8 +53,8 @@ Claude 調參流程
      15° 都不動、停下後差很多 → kS 沒填或太小；轉回來慢 → kP 加；過衝或左右擺 → kP 降
 
 7. 寫回程式
-   python pidf_tuner.py verify    列出 Constants.java 哪幾行要改成什麼（這支程式不會自己改檔）
-   Claude 改 Constants.java → 編譯 → 人重新 deploy → 再跑一次 verify，全部「一樣」才算完成
+   python pidf_tuner.py verify    列出 robot/<車名>_Constants.java 哪幾行要改成什麼（這支程式不會自己改檔）
+   Claude 改那個檔 → 編譯 → 人重新 deploy → 再跑一次 verify，全部「一樣」才算完成
    ! 關掉 OpMode 增益就會回到 Constants；要接著調，先用 --set 把上一輪的值送回去（state 會提醒）
 
 其他：state 看狀態、stop 停止、journal 看紀錄（--show 12 看某一輪的細節與波形）、
@@ -96,7 +96,7 @@ JOURNAL_PATH = os.path.join(DATA_DIR, "journal.jsonl")
 RUNS_DIR = os.path.join(DATA_DIR, "runs")
 INBOX_PATH = os.path.join(DATA_DIR, "inbox.json")
 CONSTANTS_PATH = os.path.join(HERE, "..", "..", "TeamCode", "src", "main", "java", "org", "firstinspires",
-                              "ftc", "teamcode", "Swerve", "Constants.java")
+                              "ftc", "teamcode", "robot", "{}_Constants.java")   # {} = 車名
 
 DEFAULT_ROBOT = os.environ.get("PIDF_ROBOT", "http://192.168.43.1:8099")
 OPMODE = "Swerve_Tuner"
@@ -607,7 +607,7 @@ def print_drive(entry, previous):
     if line:
         print(f"\n  到目前 {line['count']} 次等速資料連成的直線（量測值）：功率 = {line['kS']} + {line['kV']} × 車速，"
               f"最大誤差 {line['worst']}")
-        print(f"  → 量到的 kS = {line['kS']}（kDriveKsPower 目前是 {constants_values()['kS'][1][0]:g}）、"
+        print(f"  → 量到的 kS = {line['kS']}（kDriveKsPower 目前是 {constants_values(entry['robot'])['kS'][1][0]:g}）、"
               f"kV = {line['kV']}（kDriveKvPowerPerMps）、12 V 極速 = {line['topMps']} m/s")
 
 
@@ -659,7 +659,7 @@ def run_round(args, kind, path, body, moves_robot=False, changes=(), state=None)
     analyze = {"pid": analyze_pid, "ramp": analyze_ramp, "heading": analyze_heading, "drive": analyze_drive}[kind]
     entry = {
         "round": journal[-1]["round"] + 1 if journal else 1, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "session": result["session"], "mock": bool(state.get("mock")), "kind": kind, "reason": args.reason.strip(),
+        "session": result["session"], "mock": bool(state.get("mock")), "robot": state["robot"], "kind": kind, "reason": args.reason.strip(),
         "changes": list(changes), "gains": result["gains"], "headingKP": result["headingKP"],
         "params": {k: v for k, v in result["params"].items() if k not in ("steps", "gains", "events", "stopCount")},
         "volts": [result["voltageStart"], result["voltageMin"], result["voltageEnd"]],
@@ -668,10 +668,12 @@ def run_round(args, kind, path, body, moves_robot=False, changes=(), state=None)
                   [round(gaps[len(gaps) // 2] * 1000, 1), round(gaps[-1] * 1000, 1)],
         "fault": result["fault"], "metrics": analyze(result),
     }
+    # 兩台車的數字不能混著比；沒記車名的舊紀錄都是 oneShooter
+    same_car = lambda e: e["mock"] == entry["mock"] and e.get("robot", "oneShooter") == entry["robot"]
     if kind == "drive" and entry["metrics"]:
-        entry["metrics"]["line"] = drive_line([e for e in journal if e["mock"] == entry["mock"]] + [entry])
+        entry["metrics"]["line"] = drive_line([e for e in journal if same_car(e)] + [entry])
     save_round(entry, result)
-    same = [e for e in journal if e["kind"] == kind and e["mock"] == entry["mock"] and not e["fault"]]
+    same = [e for e in journal if e["kind"] == kind and same_car(e) and not e["fault"]]
     print_report(entry, same[-1] if same else None)
     print_unread()
 
@@ -790,9 +792,9 @@ def cmd_journal(args):
                                        for pod, m in e["metrics"].items()))
 
 
-def constants_values():
-    """讀 Constants.java 的轉向增益、heading kP、驅動 kS → {名稱: (行號, [值])}"""
-    with open(CONSTANTS_PATH, encoding="utf-8") as f:
+def constants_values(robot):
+    """讀 <車名>_Constants.java 的轉向增益、heading kP、驅動 kS → {名稱: (行號, [值])}"""
+    with open(CONSTANTS_PATH.format(robot), encoding="utf-8") as f:
         text = f.read()
     line_of = lambda position: text.count("\n", 0, position) + 1
     found = {}
@@ -809,7 +811,7 @@ def cmd_verify(args):
     machine = {p["name"]: [p[k] for k in GAINS] for p in s["pods"]}
     machine["heading"] = [s["headingKP"]]
     different, lines = [], []
-    for name, (line, values) in constants_values().items():
+    for name, (line, values) in constants_values(s["robot"]).items():
         if name not in machine:
             continue
         same = len(values) == len(machine[name]) and all(abs(a - b) < 1e-4 for a, b in zip(values, machine[name]))
@@ -818,12 +820,12 @@ def cmd_verify(args):
         if not same:
             different.append((line, f"new PidfGains({', '.join(f'{v:g}' for v in machine[name])})" if name in PODS
                               else f"kHeadingHoldP = {machine[name][0]:g};"))
-    print_table(["", "Constants.java", "檔案（P, D, F）", "機器", ""], lines)
+    print_table(["", s["robot"], "檔案（P, D, F）", "機器", ""], lines)
     if not different:
         print("  全部一樣：檔案裡的值就是機器正在用的值")
         return
     if s.get("mock"):
-        print("\n  ! 這是模擬機器調出來的數字，只能當練習，不要填進 Constants.java")
+        print("\n  ! 這是模擬機器調出來的數字，只能當練習，不要填進參數檔")
     print("\n  要改的地方（! 這支程式不會改檔；原本的 TODO: 註解要保留）：")
     for line, code in different:
         print(f"    第 {line} 行 → {code}")
@@ -966,7 +968,7 @@ def build_parser():
             p.add_argument("--then", type=float, default=0.0, help="之後收油到多少功率（0 = 煞車）")
     add("state", cmd_state, "看機器狀態")
     add("stop", cmd_stop, "停止")
-    add("verify", cmd_verify, "比對機器與 Constants.java")
+    add("verify", cmd_verify, "比對機器與那台車的參數檔")
     p = add("journal", cmd_journal, "看紀錄")
     p.add_argument("--last", type=int, default=8, help="列最後幾輪")
     p.add_argument("--show", type=int, help="看某一輪的細節與波形")

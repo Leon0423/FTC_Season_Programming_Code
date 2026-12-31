@@ -33,6 +33,7 @@ final class TurretRig {
     private final SimHardware hardware;
     private final Turret turret;
     private final AimTarget aim;
+    private final boolean ownsAim;   // ! aim.Loop() 一圈只能跑一次：雙砲台時只有第一座跑
     private long lastStepNanos;
 
     // =====================================================================
@@ -49,8 +50,26 @@ final class TurretRig {
         this(aim, TurretConstants.kMain, TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches);
     }
 
+    static TurretRig[] forSingleFilm(AimTarget aim) {
+        return new TurretRig[]{new TurretRig(aim)};
+    }
+
+    /** 自動路徑的動畫用：單砲台一座，雙砲台兩座共用一個 AimTarget */
+    static TurretRig[] forFilm(AimTarget aim, boolean dual, boolean twoPoints, double gapInches) {
+        if (!dual) return forSingleFilm(aim);
+        aim.setPair(twoPoints, gapInches);
+        TurretConfig a = TurretConstants.kPairA, b = TurretConstants.kPairB;
+        return new TurretRig[]{new TurretRig(aim, a, a.offsetXInches, a.offsetYInches),
+                new TurretRig(aim, b, b.offsetXInches, b.offsetYInches, false)};
+    }
+
     private TurretRig(AimTarget aim, TurretConfig config, double xInches, double yInches) {
+        this(aim, config, xInches, yInches, true);
+    }
+
+    private TurretRig(AimTarget aim, TurretConfig config, double xInches, double yInches, boolean ownsAim) {
         this.aim = aim;
+        this.ownsAim = ownsAim;
         turret = new Turret(aim, config);
         this.xInches = xInches;
         this.yInches = yInches;
@@ -63,7 +82,7 @@ final class TurretRig {
 
         OpObject host = new Host();
         host.hardwareMap = hardware;
-        if (aim != null) {
+        if (aim != null && ownsAim) {
             host.RegisterBehavior(aim);   // ! 要比 turret 先掛
             aim.Init();
         }
@@ -102,7 +121,7 @@ final class TurretRig {
         long now = SwerveModule.nanoClock.getAsLong();
         if (now - lastStepNanos > 200_000_000L) turret.resetStall();
         lastStepNanos = now;
-        if (aim != null) aim.Loop();
+        if (aim != null && ownsAim) aim.Loop();
         turret.Loop();
         Debug.setLogCycle(logCycle);
         hardware.advance(loopSec);

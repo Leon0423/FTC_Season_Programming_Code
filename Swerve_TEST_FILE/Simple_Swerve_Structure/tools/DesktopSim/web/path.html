@@ -29,11 +29,15 @@
 /* 顏色跟調參網頁同一套，那邊改了這裡也要改 */
 :root { --bg:#eeebef; --bg-2:#e4e0e6; --panel:#fcfbfc; --raised:#efebf0; --line:rgba(35,32,35,.13); --strong-line:rgba(35,32,35,.34);
   --ink:#232023; --ink-2:#5c5460; --ink-3:#6b6270; --accent:#ffc400; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' fill='none' stroke='%23232023' stroke-opacity='.05'%3E%3Cpath d='M48 .5H.5V48'/%3E%3C/svg%3E"); --button:#232023; --button-ink:#ffc400; --bad:#b3201f; --bad-soft:#fde0da;
-  --shadow:0 1px 2px rgba(35,32,35,.08);
+  --shadow:0 1px 2px rgba(35,32,35,.08); --pop:#ffffff; --shade:rgba(35,32,35,.05);
   --font:"Noto Sans TC","PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei",system-ui,sans-serif; color-scheme:light; }
 :root[data-theme=dark] { --bg:#1a181b; --bg-2:#141215; --panel:#232023; --raised:#2f2b30; --line:rgba(246,242,244,.12); --strong-line:rgba(246,242,244,.3);
   --ink:#f6f2f4; --ink-2:#bdb4bf; --ink-3:#9d939f; --accent:#ffce1f; --mat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' fill='none' stroke='%23ffffff' stroke-opacity='.035'%3E%3Cpath d='M48 .5H.5V48'/%3E%3C/svg%3E"); --button:#ffce1f; --button-ink:#232023; --bad:#ff9b8f; --bad-soft:#452019;
-  --shadow:none; color-scheme:dark; }
+  --shadow:none; --pop:#2d292e; --shade:rgba(0,0,0,.2); color-scheme:dark; }
+/* 浮層的影子：六層，每層 = 0 y 2y -y，y 每次加倍 */
+:root { --shadow-pop:0 1px 2px -1px var(--shade),0 3px 6px -3px var(--shade),0 6px 12px -6px var(--shade),0 12px 24px -12px var(--shade),0 24px 48px -24px var(--shade),0 48px 96px -48px var(--shade); --k:1; }
+/* 圓角：支援 squircle 的瀏覽器用它，半徑要乘 1.6 看起來才一樣大；外圈 = 內圈 + 中間的縫 */
+@supports (corner-shape:squircle) { :root { --k:1.6; } header, .card, .tool, .icon, .seg, .seg::before, .pill, .pick, #help { corner-shape:squircle; } }
 * { box-sizing:border-box; scrollbar-color:var(--strong-line) transparent; }
 [hidden] { display:none !important; }
 body { display:flex; flex-direction:column; height:100vh; margin:0; background:var(--mat),linear-gradient(160deg,var(--bg),var(--bg-2)) fixed; color:var(--ink);
@@ -46,7 +50,7 @@ button { cursor:pointer; } button:disabled { opacity:.45; cursor:not-allowed; }
 svg { flex:none; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
 .row { display:flex; align-items:center; gap:6px; } .grow { flex:1; }
 .muted { color:var(--ink-2); font-size:11px; }
-header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:none; margin:10px 12px 0; padding:6px 8px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:none; margin:10px 12px 0; padding:6px 8px; border:1px solid var(--line); border-radius:calc(8px*var(--k) + 6px); background:var(--panel); }
 [data-embed] header { margin:0; }
 header h1 { padding:0 4px; font-size:14px; } .home { margin-right:6px; color:var(--ink-2); font-size:12px; } .bar { width:1px; height:20px; margin:0 4px; background:var(--line); }
 header .go { width:auto; padding:4px 14px 4px 10px; border-radius:9px; } header .tool { padding:2px 10px 2px 7px; }
@@ -55,7 +59,7 @@ header .go { width:auto; padding:4px 14px 4px 10px; border-radius:9px; } header 
 main { display:grid; grid-template-columns:var(--left,216px) minmax(0,1fr) var(--right,272px); gap:10px; flex:1; min-height:0; padding:10px 12px 12px; }
 main[data-left=off] { --left:44px; } main[data-right=off] { --right:44px; }
 [data-embed] main { padding:8px 0 4px; }
-.card { min-width:0; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+.card { min-width:0; border:1px solid var(--line); border-radius:calc(12px*var(--k)); background:var(--panel); }
 aside { min-height:0; padding:0 12px 12px; overflow-y:auto; scrollbar-width:thin; } [data-embed] aside.right { padding-bottom:76px; }   /* 右下角留給「問 AI」 */
 .head { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:2px; min-height:42px; margin:0 -6px 0 0; background:var(--panel); } .head h2 { flex:1; font-size:13.5px; }
 @media (min-width:861px) {   /* 窄視窗沒有收合按鈕，不能藏 */
@@ -65,29 +69,41 @@ main[data-left=off] .left, main[data-right=off] .right { padding:0 6px; } main[d
 .group { padding:10px 0 12px; border-top:1px solid var(--line); } .group h3 { margin:0 0 6px; font-size:11.5px; font-weight:700; color:var(--ink-2); }
 
 /* 按鈕 */
-.tool { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:30px; padding:2px 8px; border:0; border-radius:8px; background:none; font-weight:600; white-space:nowrap; transition:background .15s; }
+.tool { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:30px; padding:2px 8px; border:0; border-radius:calc(8px*var(--k)); background:none; font-weight:600; white-space:nowrap; transition:background .15s; }
 .tool:not(:disabled):hover { background:var(--line); }
 .tool[aria-pressed=true] { background:var(--accent); color:#232023; font-weight:700; }
-.icon { display:grid; place-items:center; flex:none; width:32px; height:32px; padding:0; border:0; border-radius:8px; background:none; }
+.icon { display:grid; place-items:center; flex:none; width:32px; height:32px; padding:0; border:0; border-radius:calc(8px*var(--k)); background:none; }
 .icon:not(:disabled):hover { background:var(--line); } .icon[aria-pressed=true] { background:var(--accent); color:#232023; }
-.seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px; padding:3px; border-radius:10px; background:var(--raised); } .seg .tool { min-height:27px; padding:0 2px; font-size:12px; }
-#engine { grid-template-columns:repeat(2,68px); }
+.seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px; padding:3px; border-radius:calc(7px*var(--k) + 3px); background:var(--raised); } .seg .tool { min-height:27px; padding:0 2px; border-radius:calc(7px*var(--k)); font-size:12px; }
+/* 選到的底色是同一片，換選項時滑過去（不支援 anchor 的瀏覽器照舊直接換） */
+@supports (anchor-scope:--on) {
+  .seg { position:relative; isolation:isolate; anchor-scope:--on; }
+  .seg:has(> [aria-pressed=true])::before { content:""; position:absolute; z-index:-1; inset:anchor(--on top) anchor(--on right) anchor(--on bottom) anchor(--on left); border-radius:calc(7px*var(--k)); corner-shape:inherit; background:var(--accent); transition:inset .28s cubic-bezier(.2,.8,.2,1); }
+  .seg > [aria-pressed=true] { anchor-name:--on; background:none; }
+  .seg > button { transition:color .28s; }
+}
+#engine, #turretMode { grid-template-columns:repeat(2,68px); }
+
+/* 看起來小，按起來有 44 px；直排的工具靠太近，不加 */
+:is(header .tool, header .icon, header .go, .title .small) { position:relative; } :is(header .tool, header .icon, header .go, .title .small)::after { content:""; position:absolute; inset:min(0px,(100% - 44px)/2); }
 
 /* 場地：左邊一排直的工具，跟 Pedro 一樣 */
 .stage { display:flex; flex-direction:column; gap:8px; min-height:0; padding:8px; }
 .work { display:flex; gap:8px; flex:1; min-height:0; }
-.pill { display:flex; flex-direction:column; gap:2px; align-self:flex-start; padding:4px; border:1px solid var(--line); border-radius:11px; background:var(--raised); } .pill hr { width:20px; margin:4px auto; border:0; border-top:1px solid var(--strong-line); }
+.pill { display:flex; flex-direction:column; gap:2px; align-self:flex-start; padding:4px; border:1px solid var(--line); border-radius:calc(8px*var(--k) + 5px); background:var(--raised); } .pill hr { width:20px; margin:4px auto; border:0; border-top:1px solid var(--strong-line); }
 .fit { position:relative; container-type:size; display:grid; place-items:center; flex:1; min-width:0; min-height:0; }
 #field { display:block; width:min(100cqw,100cqh); aspect-ratio:1; touch-action:none; cursor:crosshair; }
 #hint { position:absolute; padding:10px 16px; border-radius:10px; background:#232023e8; color:#f6f2f4; font-size:14px; font-weight:700; pointer-events:none; }
 #error { position:absolute; top:14px; max-width:min(90%,520px); padding:7px 12px; border-radius:9px; background:var(--bad-soft); color:var(--bad); font-weight:700; white-space:pre-line; pointer-events:none; } #error:empty { display:none; }
 #mouse { position:absolute; top:4px; right:0; padding:2px 8px; border-radius:7px; background:#232023d0; color:#f6f2f4; font-size:11px; pointer-events:none; } #mouse:empty { display:none; }
-#help { max-width:300px; padding:14px 18px; border:1px solid var(--strong-line); border-radius:12px; background:var(--panel); color:var(--ink); } #help p { margin:3px 0; } #help b { display:inline-block; min-width:64px; }
+#help { max-width:300px; padding:14px 18px; border:1px solid var(--line); border-radius:calc(12px*var(--k)); background:var(--pop); color:var(--ink); box-shadow:var(--shadow-pop); }
+@supports (position-area:right) { #help { inset:auto; margin:0 8px; position-area:right span-bottom; position-try-fallbacks:flip-block,flip-inline; } }   /* 貼著「?」開，放不下就翻面 */
+#help #help p { margin:3px 0; } #help b { display:inline-block; min-width:64px; }
 #speedKey { width:60px; height:6px; border-radius:4px; background:linear-gradient(90deg,#6f6236,#ffce1f); }
 
 /* 動畫的播放列 */
 .film { display:flex; align-items:center; gap:8px; } [data-embed] main[data-right=off] .film { padding-right:90px; }
-.film input[type=range] { flex:1; min-width:0; background:linear-gradient(var(--strong-line),var(--strong-line)) center/100% 4px no-repeat; } .film input:disabled { opacity:.45; cursor:not-allowed; }
+.film input[type=range] { flex:1; min-width:0; } .film input:disabled { opacity:.45; cursor:not-allowed; }
 #filmText { min-width:86px; text-align:right; }
 
 /* 車子現在的位置：四格 */
@@ -123,10 +139,18 @@ input[type=number] { appearance:textfield; } input[type=number]::-webkit-inner-s
 .speed { display:flex; align-items:center; gap:7px; } .speed input { flex:1; min-width:0; } .speed b { min-width:36px; text-align:right; font-size:13px; }
 input[type=range] { appearance:none; height:20px; margin:0; background:linear-gradient(90deg,#2fd3f0,#ff8f3d) center/100% 5px no-repeat; cursor:pointer; }
 input[type=range]::-webkit-slider-thumb { appearance:none; width:16px; height:16px; border:2.5px solid #232023; border-radius:50%; background:#ffce1f; }
+/* 滑桿：滑塊走到哪填到哪，位置由瀏覽器給（不支援的瀏覽器 = 沒有填色） */
+@property --fill { syntax:'<number>'; inherits:false; initial-value:0; }
+@keyframes fill { from { --fill:1; } to { --fill:0; } }
+:is(.film,.knob) input[type=range] { background:linear-gradient(90deg,var(--accent) calc(8px + (100% - 16px)*var(--fill)),var(--strong-line) 0) center/100% 4px no-repeat; }
+@supports (animation-timeline:--thumb) {
+  :is(.film,.knob) input[type=range] { overflow:hidden; border-radius:10px; timeline-scope:--thumb; animation:fill linear both; animation-timeline:--thumb; animation-range:contain; }
+  input[type=range]::-webkit-slider-thumb { view-timeline:--thumb inline; }
+}
 input[type=range]::-moz-range-thumb { width:12px; height:12px; border:2.5px solid #232023; border-radius:50%; background:#ffce1f; }
 .check { display:flex; align-items:center; justify-content:space-between; min-height:26px; } .check > span { font-size:12.5px; color:inherit; }
-input[type=checkbox] { position:relative; appearance:none; flex:none; width:34px; height:20px; margin:0; border:2px solid var(--strong-line); border-radius:99px; background:var(--raised); cursor:pointer; }
-input[type=checkbox]::after { content:""; position:absolute; left:2px; top:2px; width:12px; height:12px; border-radius:50%; background:var(--ink-3); transition:transform .15s; }
+input[type=checkbox] { position:relative; appearance:none; flex:none; width:34px; height:20px; margin:0; border:2px solid var(--strong-line); border-radius:99px; background:color-mix(in srgb,var(--ink) 20%,var(--panel)); cursor:pointer; }   /* 關掉時也要比面板亮（淺色時比面板深），才看得到 */
+input[type=checkbox]::after { content:""; position:absolute; left:2px; top:2px; width:12px; height:12px; border-radius:50%; background:light-dark(#fff,var(--ink)); transition:transform .15s; }
 input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); } input[type=checkbox]:checked::after { background:#232023; transform:translateX(14px); }
 
 /* 演算法參數：一格 = 名稱、數字、改回程式裡的值，下面是滑桿 */
@@ -134,7 +158,7 @@ input[type=checkbox]:checked { background:var(--accent); border-color:var(--acce
 #knobs summary { padding:10px 0; border-top:1px solid var(--line); font-weight:700; cursor:pointer; }
 .knob { display:grid; grid-template-columns:minmax(0,1fr) auto 24px; align-items:center; gap:0 6px; padding:8px 0; border-top:1px solid var(--line); }
 .knob > span { font-weight:600; } .knob small { font-size:11px; font-weight:400; color:var(--ink-3); } .knob .muted { grid-column:1/-1; }
-.knob input[type=range] { grid-column:1/-1; width:100%; background:linear-gradient(var(--strong-line),var(--strong-line)) center/100% 4px no-repeat; }
+.knob input[type=range] { grid-column:1/-1; width:100%; }
 .knob input[type=number] { width:62px; min-height:24px; padding:0 5px; border:1.5px solid var(--strong-line); border-radius:7px; background:var(--raised); text-align:right; }
 .knob input[type=checkbox] { justify-self:end; }
 .knob button { width:24px; height:24px; padding:0; border:0; border-radius:50%; background:none; font-size:14px; line-height:1; } .knob button:disabled { visibility:hidden; } .knob button:hover { background:var(--raised); }
@@ -147,13 +171,14 @@ input[type=checkbox]:checked { background:var(--accent); border-color:var(--acce
   body { height:auto; } main { grid-template-columns:minmax(0,1fr); } aside { overflow:visible; } .stage { order:-1; } .fold { display:none; }
   .fit { container-type:inline-size; } #field { width:100cqw; }
 }
-@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+@media (prefers-reduced-motion:reduce) { *, *::before, *::after { transition:none !important; } }
 </style>
 </head>
 <body>
 <header>
   <h1>自動路徑</h1><a class="home" href="/">回模擬器</a>
   <div class="seg" id="engine" role="group" aria-label="用哪一種自動"></div>
+  <div class="seg" id="turretMode" role="group" aria-label="幾座砲台"><button class="tool" data-turrets="1">單砲台</button><button class="tool" data-turrets="2">雙砲台</button></div>
   <span class="grow"></span>
   <button class="icon" id="undo" title="復原（Ctrl + Z）" aria-label="復原"></button>
   <button class="icon" id="clear" title="全部清掉" aria-label="全部清掉"></button>
@@ -544,9 +569,15 @@ function draw() {
     g.restore();
   }
   // 5-2-1 截面積瞄準點預覽：不用等動畫，見 aimSpot()
-  if (info.goals) {
-    const {at: [x, y, deg], row, where} = aimSpot(), goal = row ? row.slice(19, 21) : info.goals[x < 72 ? 0 : 1];
-    const moving = drawAimPreview(g, [kLeft, kTop, size], toPx([x, y]), info.opening, goal, {x, y, deg}, row ? {x: row[12], y: row[13]} : {x: 0, y: 0}, [], `${where} `);
+  if (info.goals && info.turrets) {
+    const {at: [x, y, deg], row, where} = aimSpot(), shot = row ? filmTurretsOf(row) : info.turrets.map(([tx, ty]) => ({x: tx, y: ty}));
+    const goal = info.goals[(shot[0].aim?.[0] ?? x) < 72 ? 0 : 1], two = shot.length > 1;
+    if (two && !row) {
+      const c = Math.cos(rad(deg)), s = Math.sin(rad(deg));
+      pairAims(goal, shot.map(t => [x + c * t.x - s * t.y, y + s * t.x + c * t.y]), info.pairGapIn).forEach((aim, i) => { shot[i].aim = aim; });
+    }
+    const cards = shot.map((t, i) => ({...t, slot: i, name: two ? `${'AB'[i]} 砲 ` : ''}));
+    const moving = drawAimPreview(g, [kLeft, kTop, size], toPx([x, y]), info.opening, goal, {x, y, deg}, cards, two ? '' : `${where} `);
     if (moving && !ticking) previewFrame ||= requestAnimationFrame(() => { previewFrame = 0; draw(); });   // 還在過渡；一次只排一格
   }
   // 5-3 車子會掃過的地方
@@ -910,14 +941,21 @@ function filmAt(sec) {
   const at = clamp(sec / film.stepSec, 0, film.points.length - 1), i = Math.floor(at), next = film.points[i + 1] || film.points[i];
   return film.points[i].map((v, k) => v + (next[k] - v) * (at - i));
 }
+/** 動畫一點裡的砲台：第 12 格起每座 9 個數字，順序見 SwerveDesktopSim.filmRow() */
+function filmTurretsOf(row) {
+  return Array.from({length: (row.length - 12) / 9}, (_, i) => {
+    const [x, y, deg, offDeg, distCm, driftX, driftY, aimX, aimY] = row.slice(12 + 9 * i);
+    return {x, y, deg, targetDeg: deg + offDeg, distCm, drift: [driftX, driftY], aim: aimX == null ? null : [aimX, aimY]};
+  });
+}
 /** 動畫的車子：跟模擬器同一台（含四顆輪子、砲台與瞄準線），車色也跟著它 */
 function drawFilmCar(g, row) {
-  const [x, y, deg, mps] = row, [turretX, turretY, turretDeg, offDeg, distCm, driftX, driftY] = row.slice(12);
+  const [x, y, deg, mps] = row;
   const wheels = [0, 1, 2, 3].map(pos => ({pos, deg: row[4 + 2 * pos], mps: row[5 + 2 * pos]}));
-  const turret = {x: turretX, y: turretY, deg: turretDeg, targetDeg: turretDeg + offDeg, distCm, drift: [driftX, driftY]};
+  const turrets = filmTurretsOf(row);
   const braking = (mps - filmAt(filmSec + 0.05)[3]) / 0.05 > 1.5;   // 跟模擬器同一個標準
-  drawAimLine(g, (...at) => toPx(at), {x, y, deg}, turret);
-  drawCarOnField(g, ...toPx([x, y]), deg, scale(), {wheels, turrets: [turret], paint: kPaints[store('carPaint')] || kPaints.黃, braking});
+  for (const turret of turrets) drawAimLine(g, (...at) => toPx(at), {x, y, deg}, turret);
+  drawCarOnField(g, ...toPx([x, y]), deg, scale(), {wheels, turrets, paint: kPaints[store('carPaint')] || kPaints.黃, braking});
 }
 function showFilm() {
   const label = ticking ? '暫停' : film && filmSec >= filmEnd() ? '再看一次' : film && filmSec > 0 ? '繼續' : '看動畫';
@@ -1070,13 +1108,22 @@ $('save').onclick = async () => {
 /** 參數以伺服器為準：回到這一頁時，別的分頁可能改過，模擬器也可能重開過 */
 async function syncKnobs() {
   if (unsent.size) return;
-  const text = tune => JSON.stringify(tune), before = text(info.tune);
+  const text = () => JSON.stringify([info.tune, info.turrets, info.pairGapIn, info.goals]), before = text();
   try { info = {...info, ...await fetch('/api/info').then(r => r.json())}; } catch (e) { return; /* refresh() 會顯示連不到 */ }
-  if (text(info.tune) === before && preview) return;
+  showTurretMode();
+  if (text() === before && preview) return;
   showKnobs();
   refresh();
 }
 window.onfocus = document.onvisibilitychange = () => { if (!document.hidden) syncKnobs(); };
+/** 單砲台／雙砲台：跟模擬器的砲台框是同一個設定 */
+function showTurretMode() {
+  for (const b of $('turretMode').children) b.setAttribute('aria-pressed', +b.dataset.turrets === info.turrets?.length);
+}
+for (const b of $('turretMode').children) b.onclick = async () => {
+  await fetch(`/api/set?k=turrets&v=${b.dataset.turrets}`, {method: 'POST'}).catch(() => {});
+  syncKnobs();
+};
 for (const [key, {label}] of Object.entries(kEngines)) {
   const button = el('button', {className: 'tool', textContent: label, onclick: () => {
     if (engine === key) return;
@@ -1105,6 +1152,7 @@ window.addEventListener('message', event => { if (kEmbed && event.source === par
   for (const name of ['left', 'right']) fold(name, folded[name] === 'off');
   showShapes();
   try { info = {...info, ...await fetch('/api/info').then(r => r.json())}; } catch (e) { /* refresh() 會顯示連不到 */ }
+  showTurretMode();
   showKnobs();
   $('speedText').textContent = `快（0 ~ ${kMaxPercent}%）`;
   refresh();

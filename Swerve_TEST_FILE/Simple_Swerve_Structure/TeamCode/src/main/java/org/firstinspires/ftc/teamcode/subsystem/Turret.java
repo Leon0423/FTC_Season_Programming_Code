@@ -13,6 +13,10 @@ import org.firstinspires.ftc.teamcode.arch.utils.PIDFController;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 /** 一座砲台：支援位置型伺服（SERVO）與連續旋轉伺服 + 類比絕對編碼器（CR），看設定（TurretConfig）是哪一種 */
 public class Turret extends OpBehavior {
 
@@ -118,6 +122,15 @@ public class Turret extends OpBehavior {
         setServoRange(TurretConstants.kServoRangeDeg);
         setAngleTrim(aim == null ? 0.0 : TurretConstants.kAngleTrimDeg);   // 量零點、調 PID 時不修正
         setRange(config.encoderOffsetDeg, config.minAngleDeg, config.maxAngleDeg);
+    }
+
+    /** 建立這台車的砲台：pair = true 是 A、B 兩座，false 只有一座 */
+    public static List<Turret> createAll(AimTarget aim, boolean pair) {
+        if (!pair) return Collections.singletonList(new Turret(aim, TurretConstants.kMain));
+        Turret a = new Turret(aim, TurretConstants.kPairA), b = new Turret(aim, TurretConstants.kPairB);
+        a.setAngleTrim(TurretConstants.kPairAAngleTrimDeg);
+        b.setAngleTrim(TurretConstants.kSecondAngleTrimDeg);
+        return Arrays.asList(a, b);
     }
 
     // =====================================================================
@@ -372,6 +385,7 @@ public class Turret extends OpBehavior {
         if (aim != null && !aim.isRegistered()) {
             m_object.reportHardwareWarning("Turret", "AimTarget 沒有掛上，要先 RegisterBehavior(aim)");
         }
+        if (TurretConstants.kCount == 0) return;   // 這台沒有砲台：兩個伺服都是 null，什麼都不做
         if (isServo) {
             servo = m_object.hardwareMap.tryGet(Servo.class, config.servoName);
             if (servo == null) warnMissing("位置型伺服", config.servoName);

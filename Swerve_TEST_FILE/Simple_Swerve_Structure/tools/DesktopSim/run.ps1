@@ -7,8 +7,9 @@
 #   .\run.ps1              一次全開（跟點兩下 run.bat 一樣）→ http://localhost:8099，網頁會問要練習還是接機器
 #   .\run.ps1 web 8790     只開遙控模擬器，可以換 port → http://localhost:8780
 #   .\run.ps1 tuner        只開調參練習，沒有「問 AI」→ http://localhost:8099
-#   .\run.ps1 check        不開網頁，跑一遍數值檢查（改完 Swerve 程式後跑這個）
+#   .\run.ps1 check        不開網頁，每台車各跑一遍數值檢查（改完 Swerve 程式後跑這個）
 #                           全部通過 → 結束代碼 0；有不通過 → 1
+#   .\run.ps1 -Robot twoShooter   換一台車（檔名 robot\<車名>_Constants.java）；不寫 = 上次那台，check 不寫 = 每台
 #
 # 不用 Gradle；第一次用之前，要先用 Android Studio 編譯過一次專案（jar 才會在快取裡）
 # =====================================================================
@@ -16,6 +17,7 @@
 param(
     [ValidateSet('all', 'web', 'tuner', 'check')] [string]$Mode = 'all',
     [int]$Port = 8780,
+    [string]$Robot = '',
     [switch]$Quiet,            # all：不要自動打開瀏覽器
     [double]$Speed = 1         # all、tuner：練習模式的時間加快幾倍（檢查程式用）
 )
@@ -26,6 +28,11 @@ $here = $PSScriptRoot
 # 這個資料夾在 <專案>\tools\DesktopSim，機器人的程式在 <專案>\TeamCode
 $main = [IO.Path]::GetFullPath((Join-Path $here '..\..\TeamCode\src\main'))
 if (-not (Test-Path (Join-Path $main 'java'))) { throw "找不到 $main\java：DesktopSim 要放在專案的 tools 資料夾裡面" }
+# 哪一台車：模擬器跟真的機器一樣讀 robot.txt
+$robots = @(Get-ChildItem (Join-Path $main 'java\org\firstinspires\ftc\teamcode\robot') -Filter '*_Constants.java' |
+    ForEach-Object { $_.Name -replace '_Constants\.java$' })
+if (-not $robots) { throw 'robot 資料夾裡沒有 <車名>_Constants.java' }
+if ($Robot -and $robots -cnotcontains $Robot) { throw "沒有這台車：$Robot（有 $($robots -join '、')）" }
 $studio = 'C:\Program Files\Android\Android Studio'
 $jdk = "$studio\jbr\bin"
 $out = Join-Path $here "out\$Mode"                         # 分開放：檢查時不會動到開著的模擬器
@@ -105,7 +112,21 @@ if ($LASTEXITCODE -ne 0 -and $Mode -ne 'check') {
 if ($LASTEXITCODE -ne 0) { throw '編譯失敗，請看上面的錯誤訊息' }
 
 # 3. 執行
-$javaArgs = @('-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', "$out;$classPath", "desktopsim.$($mainClasses[0])")
+# 3-1 選車
+$checkRobots = if ($Robot) { @($Robot) } else { $robots }
+if ($Mode -ne 'check') {
+    $data = Join-Path $here 'data'
+    $savedFile = Join-Path $data 'robot.txt'
+    if (-not $Robot -and (Test-Path $savedFile)) { $Robot = "$(Get-Content $savedFile -TotalCount 1)".Trim() }
+    if ($robots -cnotcontains $Robot) { $Robot = $robots[0] }
+    # ! 兩個資料夾都要寫：調參練習用暫存資料夾，不一樣的話兩邊會是不同台車，數字會寫錯檔
+    foreach ($folder in $data, (Join-Path ([IO.Path]::GetTempPath()) 'desktopsim')) {
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        [IO.File]::WriteAllText((Join-Path $folder 'robot.txt'), $Robot)
+    }
+    Write-Host "這次模擬的車：$Robot（換車：Driver Hub 跑 Swerve_選車 再按一次 ▶，或加 -Robot 車名）"
+}
+$javaArgs = @('--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', "$out;$classPath", "desktopsim.$($mainClasses[0])")
 $assets = Join-Path $main 'assets'
 # 實測記錄存在這裡；檢查時不指定，才不會動到使用者的記錄
 if ($Mode -in 'web', 'all') { $javaArgs = @("-Dsim.data=$(Join-Path $here 'data')") + $javaArgs }
@@ -116,7 +137,24 @@ if ($Mode -eq 'web') {
     $javaArgs = @("-Dsim.speed=$Speed") + $javaArgs + @($assets, (Join-Path $here 'web'))
     if ($Quiet) { $javaArgs += '--quiet' }
 } elseif ($Mode -eq 'check') {
-    $javaArgs += $assets
+    $failed = @()
+    # 每台車各開一個程式一起跑，跑完再照順序印
+    $runs = foreach ($name in $checkRobots) {
+        $log = Join-Path $out "$name.txt"
+        $quoted = @("-Dsim.robot=$name") + $javaArgs + $assets | ForEach-Object { "`"$_`"" }
+        $process = Start-Process "$jdk\java.exe" $quoted -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+        $null = $process.Handle   # ! 不先讀一次，結束後拿不到 ExitCode
+        [pscustomobject]@{ Name = $name; Log = $log; Process = $process }
+    }
+    Write-Host '檢查中，約 1 分鐘…'
+    foreach ($run in $runs) {
+        $run.Process.WaitForExit()
+        Write-Host "`n########## 車 $($run.Name) ##########"
+        Get-Content $run.Log, "$($run.Log).err" -Encoding UTF8 | Write-Host
+        if ($run.Process.ExitCode -ne 0) { $failed += $run.Name }
+    }
+    if ($failed) { Write-Host "有不通過的車：$($failed -join '、')"; exit 1 }
+    exit 0
 } elseif ($Mode -eq 'tuner') {
     Write-Host '編譯完成，啟動調參練習模式'
     $javaArgs = @("-Dsim.assets=$assets", "-Dsim.speed=$Speed") + $javaArgs

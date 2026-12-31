@@ -61,7 +61,7 @@ public final class ShotLog {
     private final AimTarget aim;
     private final Turret turret;
     private final Flywheel flywheel;
-    private final int side;                                // 0 = 單砲台與 A，1 = B
+    private final int side;                                // Flywheel.kSingle、kPairA、kPairB
     private final TurretConfig config;                     // 距離從這座砲台的轉軸量
 
     // 1-3 實測流程
@@ -222,7 +222,7 @@ public final class ShotLog {
         Pose2d pose = swerve.getPose();
         double x = DistanceUnit.METER.toInches(pose.getX()), y = DistanceUnit.METER.toInches(pose.getY());
         return fit.problem.isEmpty() ? Flywheel.rpmForDistance(fit.tableInches, fit.tableRpm,
-                distanceInches(config, aim.getAlliance(), getHalf(), x, y, pose.getHeading()))
+                distanceInches(aim.getAlliance(), getHalf(), x, y, pose.getHeading()))
                 + angleRpm(aim.getAlliance(), getHalf(), x, y, pose.getHeading()) : Double.NaN;
     }
 
@@ -362,7 +362,7 @@ public final class ShotLog {
             Shot shot = shots.get(i);
             baseRpm[i] = shot.rpm - angleRpm(shot.alliance, shot.half, shot.xInches, shot.yInches, Math.toRadians(shot.headingDeg));
             // ! 距離要量到比賽時會瞄的那一點，不是試射時瞄的點，比賽時才會查到一樣的轉速
-            fit.inches[i] = distanceInches(config, shot.alliance, shot.half, shot.xInches, shot.yInches, Math.toRadians(shot.headingDeg));
+            fit.inches[i] = distanceInches(shot.alliance, shot.half, shot.xInches, shot.yInches, Math.toRadians(shot.headingDeg));
         }
         double[][] table = tableOf(fit.inches, baseRpm, -1);
         if (count < kMinShots) {
@@ -404,12 +404,18 @@ public final class ShotLog {
     }
 
     /** 車子在這裡時，砲台轉軸到瞄準點的距離 (in)，算法跟比賽時一樣 */
-    private static double distanceInches(TurretConfig config, Alliance alliance, int half, double xInches, double yInches, double headingRad) {
+    private double distanceInches(Alliance alliance, int half, double xInches, double yInches, double headingRad) {
         AimTarget.RobotState robot = new AimTarget.RobotState();
         robot.xInches = xInches;
         robot.yInches = yInches;
         robot.headingRad = headingRad;
         double[] point = AimTarget.openingInHalf(alliance, half), pivot = robot.pivot(config);
+        // ! 雙點時每座瞄的不是正中央，要跟 AimTarget 用同一點，不然查到的轉速會差幾十 RPM
+        double gap = aim == null || side == Flywheel.kSingle ? 0.0 : aim.getPairGapInches();
+        if (gap > 0.0) {
+            int pairSide = AimTarget.pickSide(point, robot.pivot(TurretConstants.kPairA), robot.pivot(TurretConstants.kPairB), 0, gap);
+            point = AimTarget.splitGoal(point, pairSide, gap)[side == Flywheel.kPairA ? 0 : 1];
+        }
         return Math.hypot(point[0] - pivot[0], point[1] - pivot[1]);
     }
 

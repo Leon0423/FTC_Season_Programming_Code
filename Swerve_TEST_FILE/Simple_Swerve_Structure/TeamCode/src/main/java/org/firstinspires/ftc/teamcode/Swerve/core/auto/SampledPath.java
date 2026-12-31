@@ -200,15 +200,31 @@ public final class SampledPath {
 
     /** 照速度表跑完需要的時間 (s)，段逾時用 */
     double getPlannedSec(double maxAccelMps2) {
+        return plannedSecTable(maxAccelMps2)[count - 1];
+    }
+
+    /** 照速度表，走到 endMeters 之前 sec 秒時在哪裡 (m) */
+    double progressBefore(double endMeters, double sec, double maxAccelMps2) {
+        double[] table = plannedSecTable(maxAccelMps2);
+        double wantedSec = lookUp(table, endMeters) - sec;
+        int i = 0;
+        while (i < count - 1 && table[i] < wantedSec) i++;
+        return i * stepMeters;
+    }
+
+    /** 走到每一點時是第幾秒 */
+    private double[] plannedSecTable(double maxAccelMps2) {
+        double[] table = new double[count];
         double sec = 0.0, speed = 0.0;
         for (int i = 0; i + 1 < count; i++) {
             double accel = limitByTurning(maxAccelMps2, i);
             double next = Math.min(Math.sqrt(speed * speed + 2.0 * accel * stepMeters),
                     Math.max(maxSpeedMps[i + 1], 0.05));
             sec += 2.0 * stepMeters / Math.max(speed + next, 0.02);
+            table[i + 1] = sec;
             speed = next;
         }
-        return sec;
+        return table;
     }
 
     // =====================================================================

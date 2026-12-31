@@ -2,6 +2,13 @@ package desktopsim;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.sun.net.httpserver.HttpServer;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.Swerve.core.tuning.SwerveTuner;
@@ -49,6 +56,7 @@ public final class TunerSim extends SwerveTuner {
     // =====================================================================
 
     public static void main(String[] args) throws Exception {
+        keepTimerPrecise();
         TunerSim opMode = new TunerSim();
         opMode.listenForHand();
 
@@ -61,6 +69,28 @@ public final class TunerSim extends SwerveTuner {
         driverStation.setDaemon(true);
         driverStation.start();
         opMode.runOpMode();
+    }
+
+    /**
+     * ! Windows 11 會對背景程式省電限速：睡 1 ms 實際睡 15 ms，畫面更新率掉到三分之一以下
+     * 功能：叫 Windows 不要限這個程式（ControlMask 1 = 降速、4 = 不理計時精度；StateMask 0 = 都關掉）
+     */
+    static void keepTimerPrecise() {
+        if (!System.getProperty("os.name").startsWith("Windows")) return;
+        try (Arena arena = Arena.ofConfined()) {
+            Linker linker = Linker.nativeLinker();
+            SymbolLookup kernel = SymbolLookup.libraryLookup("kernel32", arena);
+            MethodHandle current = linker.downcallHandle(kernel.find("GetCurrentProcess").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.ADDRESS));
+            MethodHandle set = linker.downcallHandle(kernel.find("SetProcessInformation").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+            MemorySegment state = arena.allocateFrom(ValueLayout.JAVA_INT, 1, 5, 0);
+            int ok = (int) set.invoke((MemorySegment) current.invoke(), 4, state, 12);   // 4 = ProcessPowerThrottling
+            if (ok == 0) System.out.println("! 關不掉 Windows 的省電限速，畫面可能一頓一頓");
+        } catch (Throwable e) {
+            System.out.println("! 關不掉 Windows 的省電限速：" + e);
+        }
     }
 
     /** 每圈開始讀感測器之前：讓物理往前走一圈，再等到真實時間追上 */

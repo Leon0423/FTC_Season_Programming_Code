@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
@@ -52,6 +53,7 @@ public class _1_ServoDirectionVoltageTest extends LinearOpMode {
     @Override
     public void runOpMode() {
         // 3-1 取得硬體、設定伺服方向
+        RobotConfig.requireSelected();
         SwerveSubsystem.enableBulkRead(hardwareMap);
         for (int i = 0; i < 4; i++) {
             podNames[i] = pods[i].podName;

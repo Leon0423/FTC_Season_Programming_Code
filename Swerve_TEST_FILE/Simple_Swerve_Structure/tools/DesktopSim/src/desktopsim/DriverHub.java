@@ -77,7 +77,7 @@ final class DriverHub implements OpModeServices {
     double phaseSec;                                       // 進入這個階段多久
     volatile String text = "";                             // telemetry
     String error = "", notice = "";
-    private OpMode opMode;
+    OpMode opMode;
     private OpModeDriver driver;
     private boolean aligned;                               // true = Init() 跑完
     boolean parked;                                        // true = OpMode 做完一圈

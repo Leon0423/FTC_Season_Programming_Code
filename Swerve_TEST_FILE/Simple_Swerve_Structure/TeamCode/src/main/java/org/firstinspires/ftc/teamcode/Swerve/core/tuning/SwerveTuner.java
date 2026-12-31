@@ -9,6 +9,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
@@ -766,7 +767,7 @@ public class SwerveTuner extends LinearOpMode {
         StringBuilder sb = new StringBuilder(1536);
         // 9-1 狀態
         sb.append(String.format(Locale.US,
-                "{\"ok\":true,\"opmode\":\"%s\",\"session\":\"%s\",\"simulated\":%b,\"mode\":\"%s\",\"started\":%b,"
+                "{\"ok\":true,\"opmode\":\"%s\",\"robot\":\"" + RobotConfig.current.name + "\",\"session\":\"%s\",\"simulated\":%b,\"mode\":\"%s\",\"started\":%b,"
                         + "\"message\":%s,\"stopCount\":%d,\"runningId\":%d,\"progress\":%.3f,"
                         + "\"loopHz\":%.1f,\"loopMs\":%.1f,\"voltage\":%.2f,\"pinpoint\":\"%s\",\"speedMps\":%.3f,"
                         + "\"headingDeg\":%.2f,\"pose\":{\"xIn\":%.3f,\"yIn\":%.3f,\"headingDeg\":%.2f},",

@@ -108,7 +108,9 @@ public final class RobotPhysics {
     private double flywheelPositionTicks, flywheelHubPower, nextHubSec;
     private double nextBallSec;
     private static final double[] kBallGapSec = {0.55, 0.30, 0.80, 0.40, 0.65};
-    private int ballCount = 0;
+    public int ballCount = 0;                               // 射出幾顆
+    public int ballsLeft = Integer.MAX_VALUE;               // 車上還有幾顆
+    public double ballGapSec = Double.NaN;                  // 每顆隔多久，NaN = 用 kBallGapSec
     private double accelFx, accelFy;
     double extraAmps = 0.0;                                 // 第二座飛輪吃的電
 
@@ -324,8 +326,10 @@ public final class RobotPhysics {
         // 4-4 送球：送多久就一直有球
         if (!feeding) {
             nextBallSec = tSec + 0.35;
-        } else if (tSec >= nextBallSec) {
-            nextBallSec = tSec + kBallGapSec[ballCount++ % kBallGapSec.length];
+        } else if (tSec >= nextBallSec && ballsLeft > 0) {
+            nextBallSec = tSec + (Double.isNaN(ballGapSec) ? kBallGapSec[ballCount % kBallGapSec.length] : ballGapSec);
+            ballCount++;
+            ballsLeft--;
             flywheelRpm = rpmAfterShot(flywheelRpm);
         }
         return Math.max(0.0, net * power) * stallAmps;

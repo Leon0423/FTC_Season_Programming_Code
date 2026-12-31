@@ -22,8 +22,9 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 │     │  ├─ Swerve_TeleOp_twoShooter   手動（雙砲台）：按鍵一樣，兩座都準備好才一起送球
 │     │  ├─ Swerve_CustomAuto        自寫自動
 │     │  ├─ Swerve_PedroAuto      Pedro 自動
+│     │  ├─ robot/             每台車一份 `<車名>_Constants`，數字平常只改這裡；`Swerve_選車` 也在這
 │     │  ├─ Swerve/            底盤
-│     │  │  ├─ Constants       平常只改這個檔
+│     │  │  ├─ Constants       各車共用的數字
 │     │  │  ├─ pedro/          Pedro Pathing 的設定
 │     │  │  └─ core/           平常不用打開：輪子與底盤的計算
 │     │  │     ├─ teleop/      手動的零件
@@ -44,12 +45,25 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 
 | 想做的事 | 打開 | 看哪裡 |
 | --- | --- | --- |
-| 改名稱、尺寸、速度、P / D / F | [`Swerve/Constants.java`](Swerve/Constants.java) | 照編號分區，註解有範圍與調整方向 |
+| 改名稱、尺寸、速度、P / D / F | [`robot/oneShooter_Constants.java`](robot/oneShooter_Constants.java)（雙砲台車是 [`twoShooter_Constants.java`](robot/twoShooter_Constants.java)） | 照編號分區，註解有範圍與調整方向 |
+| 換一台車、新增一台車 | 見下面「好幾台車」 | |
 | 改按鍵、掛新機構 | [`Swerve_TeleOp_oneShooter.java`](Swerve_TeleOp_oneShooter.java) | 最上面是按鍵表；`Loop()` 從上往下就是每圈流程 |
 | 改自寫自動的路線 | [`Swerve_CustomAuto.java`](Swerve_CustomAuto.java) | `buildPath()` |
 | 改 Pedro 自動的路線 | [`Swerve_PedroAuto.java`](Swerve_PedroAuto.java) | `buildSteps()` |
-| 改 Pedro 的數字與路線選項 | [`Swerve/pedro/PedroConstants.java`](Swerve/pedro/PedroConstants.java) | 有 `TODO:` 的那幾行；選項在 3-1-1 |
+| 改 Pedro 的數字與路線選項 | 同一台車的 `<車名>_Constants.java` | `pedro.` 開頭的那幾行 |
 | 寫一個新機構 | [`arch/op/OpBehavior.java`](arch/op/OpBehavior.java) | 最上面有範例和注意事項 |
+
+### 好幾台車
+
+同一份程式裝到每一台，Control Hub 記得自己是哪一台。
+
+| 想做的事 | 怎麼做 |
+| --- | --- |
+| 第一次裝到一台車 | 跑一次 `Swerve_選車`，選好按 A，重開 Robot Controller app。沒選過的車，底盤程式不會動 |
+| 模擬換一台車 | Driver Hub 裡跑 `Swerve_選車`，再按一次「DesktopSim」▶；或 `run.ps1 -Robot twoShooter` |
+| 新增一台車 | 複製一份 `<車名>_Constants.java`，類別一起改名、改數字，加進 `RobotConfig.kRobots` |
+| 改車名 | 檔名與類別一起改，每台車重跑一次 `Swerve_選車` |
+| 一座或兩座砲台 | 改 `turret.kCount`；手動與兩支自動都會跟著換 |
 
 ---
 
@@ -102,11 +116,13 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 2. 接線、名稱、馬達方向的錯
 3. 真正的摩擦與伺服反應，所以**練習調出來的數字不要抄進程式**
 
-改完程式，執行選單選「DesktopSim 檢查」按 ▶。最後寫「0 項不通過」再裝到車上。用 Terminal 的話是：
+改完程式，執行選單選「DesktopSim 檢查」按 ▶，每台車會各跑一遍。最後寫「0 項不通過」再裝到車上。用 Terminal 的話是：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\DesktopSim\run.ps1 check
 ```
+
+只查一台：後面加 `-Robot twoShooter`。
 
 ---
 
@@ -136,7 +152,7 @@ powershell -ExecutionPolicy Bypass -File tools\DesktopSim\run.ps1 check
 | 打勾的 | 意思 | 怎麼確認的 |
 | ------ | ---- | ---------- |
 | 1 套用試射 | 車上正在用這組；關機就沒了 | 車上的程式回報現在用的數字 |
-| 2 寫進程式 | 已經在 `SubsystemConstants.java` 裡 | 每次都把檔案讀出來比；按「看要改什麼」看舊的、新的數字 |
+| 2 寫進程式 | 已經在這台車的 `<車名>_Constants.java` 裡 | 每次都把檔案讀出來比；按「看要改什麼」看舊的、新的數字 |
 | 3 裝到車上 | 車上裝的程式就是這組，重開機也還在 | 車上的程式比對自己編譯進去的數字 |
 
 - 「左右最多差 ±幾度」= 從這裡射，砲台角度可以差多少。小於 2° 會出現 ▲：太側面，往正面開一點。
@@ -157,8 +173,8 @@ powershell -ExecutionPolicy Bypass -File tools\DesktopSim\run.ps1 check
    - **Wi-Fi**：電腦連機器人的 Wi-Fi，上網改用網路線。車子會開走的測試用這種，才不會扯到線。
 2. Android Studio 上方選「DesktopSim」按 ▶，按網頁最上面的「真的機器」。「模擬練習」也在旁邊，隨時可以換，會留在同一步。
 3. 按網頁上方的「Driver Hub」（或用真的 Driver Hub），選 `Swerve_Tuner`，按 INIT，車子不要動，再按 START。網頁會自己連上，照順序做。平板直接開 <http://192.168.43.1:8099>，要用真的 Driver Hub 啟動。
-4. 「硬體確認」那幾步按了「寫進程式」，機器馬上換、電腦上的 `Constants.java` 也一起改，先不用重新安裝。
-5. 全部測完，最後一步會列出其他要改的行，也會寫是哪個檔。按「確定，寫進程式」再重新安裝；沒有這顆按鈕才自己抄。大多在 `Constants.java`，Pedro 的在 `PedroConstants.java`，飛輪與砲台的在 `SubsystemConstants.java`。
+4. 「硬體確認」那幾步按了「寫進程式」，機器馬上換、電腦上這台車的 `<車名>_Constants.java` 也一起改，先不用重新安裝。
+5. 全部測完，最後一步會列出其他要改的行，也會寫是哪個檔。按「確定，寫進程式」再重新安裝；沒有這顆按鈕才自己抄。全部在這台車的 `<車名>_Constants.java`。
 
 **什麼時候要重新安裝**：
 
@@ -294,7 +310,7 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 
 ### 已經寫好的機構（`subsystem/`）
 
-**手動已經全部掛上**（`Limelight` 除外），按 START 後飛輪、滾輪就會轉。自動還沒掛，寫法在 [`SubsystemConstants.java`](subsystem/SubsystemConstants.java) 最上面，名稱與數字也在同一個檔。
+**手動已經全部掛上**（`Limelight` 除外），按 START 後飛輪、滾輪就會轉。兩支自動也掛上了，會照 `turret.kCount` 用一座或兩座。名稱與數字在 `robot/<車名>_Constants.java`。
 
 | 機構 | 功能 | 每圈做什麼 | 要接的硬體 | 第一次跑之前 |
 | --- | --- | --- | --- | --- |
@@ -324,7 +340,7 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 | 射的那一下砲台才被推歪 | 伺服撐不住或固定太鬆；SERVO 型沒有編碼器，程式看不到 |
 | 出現「轉不到：車頭往左轉 20°」 | 目標在兩端之外，照著轉車頭 |
 
-**雙砲台**：選 `Swerve_TeleOp_雙炮`。名稱和位置是暫定的，在 `SubsystemConstants.java` 改：
+**雙砲台**：車選 `twoShooter`，哪一支手動都會用兩座。名稱和位置是暫定的，在 `twoShooter_Constants.java` 改：
 
 | | A（前） | B（後） |
 | --- | --- | --- |

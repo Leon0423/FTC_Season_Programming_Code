@@ -99,6 +99,11 @@ public class AimTarget extends OpBehavior {
         this.gapInches = gapInches;
     }
 
+    /** 兩座的瞄準點現在隔多遠 (in)，單點是 0 */
+    public double getPairGapInches() {
+        return twoPoints ? gapInches : 0.0;
+    }
+
     /** 邊跑邊射的補償：離 kBallFlightInches 時，球從出口飛到籃框要幾秒；0 = 不補償 */
     public void setFlightSec(double flightSec) {
         this.flightSec = flightSec;
@@ -232,7 +237,7 @@ public class AimTarget extends OpBehavior {
         // 6-2 兩座砲台：單點 = 都瞄截面積中心，雙點 = 中心左右各一點
         if (turrets.size() == 2 && Double.isNaN(customXInches)) {
             double[] a = robot.pivot(turrets.get(0).config), b = robot.pivot(turrets.get(1).config);
-            double gap = twoPoints ? gapInches : 0.0;
+            double gap = getPairGapInches();
             pairSide = pickSide(point, a, b, pairSide, gap);
             double[][] pair = splitGoal(point, pairSide, gap);
             turrets.get(0).solve(robot, pair[0], flightSec);

@@ -145,7 +145,7 @@ public final class Hub {
     /** 用同一份編譯結果再開一個 Java 程式 */
     private static void startChild(String... args) throws IOException {
         List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-cp", System.getProperty("java.class.path")));
+                "--enable-native-access=ALL-UNNAMED", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-cp", System.getProperty("java.class.path")));
         command.addAll(Arrays.asList(args));
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.INHERIT);
@@ -215,9 +215,10 @@ public final class Hub {
 
     /** POST {"edits":[{"file","where","name","value"}]}：使用者按了「寫進程式」 */
     private static void writeConstants(HttpExchange exchange) throws IOException, JSONException {
-        List<ConstantsWriter.Edit> edits = ConstantsWriter.parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        List<ConstantsWriter.Edit> edits = ConstantsWriter.parse(body);
         try {
-            reply(exchange, 200, new JSONObject(ConstantsWriter.reply(teamcode, edits, "check=1".equals(exchange.getRequestURI().getQuery()))));
+            reply(exchange, 200, new JSONObject(ConstantsWriter.reply(teamcode, edits, "check=1".equals(exchange.getRequestURI().getQuery()), ConstantsWriter.robotOf(body))));
         } catch (IllegalArgumentException e) {
             reply(exchange, 400, error(e.getMessage()));
         } catch (IOException e) {
@@ -285,7 +286,7 @@ public final class Hub {
             connection.setReadTimeout(kReadMillis);
             connection.setUseCaches(false);
             connection.setRequestMethod(exchange.getRequestMethod());
-            connection.setRequestProperty("Connection", "close");
+            // * 沿用 keep-alive 連線：每個 tick 都重新握手會拖慢畫面；機器重開時連線壞掉，下一次會自動重連
             if (exchange.getRequestMethod().equals("POST")) {
                 connection.setDoOutput(true);
                 connection.setFixedLengthStreamingMode(body.length);

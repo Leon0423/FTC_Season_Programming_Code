@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.Swerve.pedro;
 
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import com.pedropathing.algorithm.Algorithm;
 import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.algorithm.ForesightConfig;
@@ -76,25 +77,23 @@ public class PedroConstants {
     // 3. 演算法：Foresight
     // =====================================================================
 
-    // 3-1 要調的數字：現在是起始值，照調參網頁「Pedro」那一章做完後替換
+    // 3-1 要調的數字在 robot/<車名>_Constants.java 的 pedro. 那幾行；照調參網頁「Pedro」那一章做完後替換
     // 3-1-0 車子本身的能力：用量的，量到多少就填多少
-    public static final double kMaxSpeedInPerSec = 52.1;        // TODO: 全速能跑多快，單位 in/s（網頁「最高速與滑行」會量）
-    public static final double kNaturalDecelInPerSec2 = 145.8;   // TODO: 放掉油門後慢下來的減速度，單位 in/s²（網頁「最高速與滑行」會量）
-    public static final double kBrakeDelaySec = 0.101;          // TODO: 前進煞車的延遲，單位 s，不能是 0（網頁「煞車距離」會量）
-    public static final double kBrakeDecelInPerSec2 = 180.0;     // TODO: 前進煞車的減速度，單位 in/s²（網頁「煞車距離」會量）
-    public static final double kTurnBrakeDelaySec = 0.072;      // TODO: 旋轉煞車的延遲，單位 s（網頁「煞車距離」會量）
-    public static final double kTurnBrakeDecelRadPerSec2 = 75.1;   // TODO: 旋轉煞車的減速度，單位 rad/s²（網頁「煞車距離」會量）
-    public static final double kTranslationP = 0.3;             // TODO: 偏 1 in 用多少功率拉回來，單位 power/in（測試「跟到點、停穩」試）
-    // ! kHeadingP 太大輪子會左右抖：伺服轉輪子約慢 0.1 s，車頭修太兇就來回擺
-    // ! 但不能只看模擬就調小：1.5 比較不抖，可是全速過急彎會衝過終點 20 cm 以上，要用實車試
-    public static final double kHeadingP = 3.6;                 // TODO: 歪 1 rad 用多少功率轉回來，單位 power/rad（測試「跟到點、停穩」試）
+    public static final double kMaxSpeedInPerSec = RobotConfig.current.pedro.kMaxSpeedInPerSec;
+    public static final double kNaturalDecelInPerSec2 = RobotConfig.current.pedro.kNaturalDecelInPerSec2;
+    public static final double kBrakeDelaySec = RobotConfig.current.pedro.kBrakeDelaySec;
+    public static final double kBrakeDecelInPerSec2 = RobotConfig.current.pedro.kBrakeDecelInPerSec2;
+    public static final double kTurnBrakeDelaySec = RobotConfig.current.pedro.kTurnBrakeDelaySec;
+    public static final double kTurnBrakeDecelRadPerSec2 = RobotConfig.current.pedro.kTurnBrakeDecelRadPerSec2;
+    public static final double kTranslationP = RobotConfig.current.pedro.kTranslationP;
+    public static final double kHeadingP = RobotConfig.current.pedro.kHeadingP;
 
     // 3-1-1 Foresight 選項：下面都是官方預設值
-    public static final double kHeadingDriveRatio = 0.5;                  // 轉車頭與前進誰優先，範圍 0 ~ 1，越大越先轉車頭
-    public static final boolean kBrakeAtEnd = true;                       // true = 到終點前主動煞車
-    public static final double kTranslationalDeviationToleranceIn = 2.5;  // 偏離超過這個就先修位置
-    public static final double kHeadingDeviationToleranceDeg = 11.25;     // 單位 deg，範圍 0 ~ 180：歪超過這個就先修車頭
-    public static final boolean kCosineScale = false;                     // true = 偏離超過容許值 2 倍時，先停止前進、只做修正
+    public static final double kHeadingDriveRatio = RobotConfig.current.pedro.kHeadingDriveRatio;
+    public static final boolean kBrakeAtEnd = RobotConfig.current.pedro.kBrakeAtEnd;
+    public static final double kTranslationalDeviationToleranceIn = RobotConfig.current.pedro.kTranslationalDeviationToleranceIn;
+    public static final double kHeadingDeviationToleranceDeg = RobotConfig.current.pedro.kHeadingDeviationToleranceDeg;
+    public static final boolean kCosineScale = RobotConfig.current.pedro.kCosineScale;
 
     // 3-2 煞車相信幾成（鎖死，不調）
     private static final double kBrakeTrust = 0.65;

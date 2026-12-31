@@ -23,6 +23,7 @@ import org.firstinspires.ftc.robotcore.internal.opmode.OpModeMeta;
 import org.firstinspires.ftc.robotcore.internal.opmode.RegisteredOpModes;
 import org.firstinspires.ftc.robotcore.internal.opmode.TelemetryImpl;
 import org.firstinspires.ftc.robotcore.internal.ui.GamepadUser;
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -155,7 +156,7 @@ public final class DriverStation implements OpModeManagerNotifier.Notifications 
     private synchronized JSONObject stateJson() throws JSONException {
         String shownError = error.isEmpty() ? RobotLog.getGlobalErrorMsg() : error;
         return new JSONObject().put("ok", true).put("phase", phase.name()).put("ready", phase == Phase.INIT).put("name", name)
-                .put("sec", secondsSince(phaseNanos)).put("text", text).put("notice", notice).put("error", shownError)
+                .put("robot", RobotConfig.current.name).put("sec", secondsSince(phaseNanos)).put("text", text).put("notice", notice).put("error", shownError)
                 .put("warning", RobotLog.getGlobalWarningMessage().message)
                 .put("live", LiveTune.snapshot());   // null = 這個 OpMode 沒有開放即時調整（JSON 裡就沒有這一項）
     }

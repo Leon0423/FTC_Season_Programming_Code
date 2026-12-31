@@ -132,52 +132,61 @@ function drawBasket(g, map, opening, paint, back, show = 1) {   // show = 整體
 }
 /** 從 side（rad）看過去的開口截面積，是正面的幾 %；從背面看是 0 */
 const openingPercent = side => Math.round(Math.max(0, Math.cos(side)) * 100);
-let previewOnLeft = false, previewAt = 0;
-const aimView = {corner: 0, side: null, red: 0, pass: 0, aims: []};   // 正在畫的樣子，慢慢追上真正的值，切換時才不會跳
+let previewOnLeft = false;
+const aimViews = [];   // 每座砲台一份正在畫的樣子，慢慢追上真正的值，切換時才不會跳
 const kPreviewSec = 0.12;
 const mixColor = (a, b, k) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join()})`;
+/** 雙砲台各瞄哪一點：跟車上 AimTarget.pickSide() 一樣，第一座先瞄 y 較大的，兩條瞄準線交叉就對調 */
+function pairAims(goal, pivots, gap) {
+  const left = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0;
+  const aims = [[goal[0], goal[1] + gap / 2], [goal[0], goal[1] - gap / 2]], [a, b] = pivots, [aimA, aimB] = aims;
+  return left(a, aimA, b) !== left(a, aimA, aimB) && left(b, aimB, a) !== left(b, aimB, aimA) ? aims.reverse() : aims;
+}
 /**
- * 場地圖上方的小圖：從砲台看過去的開口、瞄準點、一顆球的大小；車子在畫面左半就放右上，在右半就放左上。外框：截面積 50% 以上綠、不到就紅
+ * 場地圖上方的小圖：一座砲台一張，雙砲台上下排兩張。從那座砲台看過去的開口、瞄準點、一顆球的大小；車子在畫面左半就放右上，在右半就放左上。
+ * 外框：截面積 50% 以上綠、不到就紅。turrets = [{x, y, aim（沒有就是開口中央）, name, slot}]
  * 回傳 true = 還在過渡，要再畫一次
  */
-function drawAimPreview(g, [left, top, size], [carX], opening, goal, r, turret, aims, where = '') {
+function drawAimPreview(g, [left, top, size], [carX], opening, goal, r, turrets, where = '') {
   if (!opening?.length) return false;
-  const w = Math.max(84, Math.min(150, size * 0.24)), h = w * 0.8, high = h + 14, gap = 6, past = (carX - left) / size * 144 - 72;   // 車子過中線多遠（in）
+  const w = Math.max(84, Math.min(150, size * (turrets.length > 1 ? 0.2 : 0.24))), h = w * 0.8, high = h + 14, gap = 6, past = (carX - left) / size * 144 - 72;   // 車子過中線多遠（in）
   if (Math.abs(past) > 3) previewOnLeft = past > 0;   // 停在中線附近時不要來回跳
-  // 1. 追上真正的值；換角落 = 原地淡出、到另一邊淡入
-  const now = performance.now(), gone = (now - previewAt) / 1000, first = aimView.side == null;
-  const side = sideOfGoal(goal, r, turret), percent = openingPercent(side), spots = (aims.length ? aims : [goal]).map(p => fromGoal(goal, p));
-  const k = first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-Math.min(gone, 0.034) / kPreviewSec);
-  previewAt = now;
-  const turn = Math.atan2(Math.sin(side - aimView.side), Math.cos(side - aimView.side));
-  const want = {corner: previewOnLeft ? 1 : 0, red: goal[1] > 72 ? 1 : 0, pass: percent < 50 ? 0 : 1};
-  let moving = Math.abs(turn) > 0.01;
-  aimView.side = first ? side : aimView.side + turn * k;
-  for (const [key, to] of Object.entries(want)) {
-    aimView[key] += (to - aimView[key]) * k;
-    if (Math.abs(to - aimView[key]) < 0.01) aimView[key] = to; else moving = true;
-  }
-  aimView.aims = spots.map((to, i) => { const at = aimView.aims[i] ?? to; return to.map((v, n) => at[n] + (v - at[n]) * k); });
-  // 2. 畫
-  const onLeft = aimView.corner > 0.5, show = Math.abs(aimView.corner * 2 - 1), grow = 0.9 + 0.1 * show;
-  g.save();
-  g.globalAlpha = show;
-  g.translate((onLeft ? left + gap : left + size - w - gap) + w * (1 - grow) / 2, top + (onLeft ? 22 : gap) + high * (1 - grow) / 2);   // 22：讓開左上角的座標軸文字
-  g.scale(grow, grow);
-  g.beginPath(); g.roundRect(0, 0, w, high, 8); g.clip();
-  g.fillStyle = '#232023'; g.fill();
-  const map = goalMap(w, h, aimView.side, 0);
-  drawBasket(g, map, opening, mixColor([110, 176, 235], [238, 90, 85], aimView.red), '#232023', show);
-  g.setLineDash([]);
-  for (const spot of aimView.aims) {
-    const at = map.to(spot);
+  let moving = false;
+  turrets.forEach((turret, row) => {
+    const view = aimViews[turret.slot ?? row] ??= {corner: 0, side: null, red: 0, pass: 0, aim: null, at: 0};
+    // 1. 追上真正的值；換角落 = 原地淡出、到另一邊淡入
+    const now = performance.now(), first = view.side == null;
+    const side = sideOfGoal(goal, r, turret), percent = openingPercent(side), spot = fromGoal(goal, turret.aim ?? goal);
+    const k = first || matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-Math.min((now - view.at) / 1000, 0.034) / kPreviewSec);
+    view.at = now;
+    const turn = Math.atan2(Math.sin(side - view.side), Math.cos(side - view.side));
+    const want = {corner: previewOnLeft ? 1 : 0, red: goal[1] > 72 ? 1 : 0, pass: percent < 50 ? 0 : 1};
+    moving ||= Math.abs(turn) > 0.01;
+    view.side = first ? side : view.side + turn * k;
+    for (const [key, to] of Object.entries(want)) {
+      view[key] += (to - view[key]) * k;
+      if (Math.abs(to - view[key]) < 0.01) view[key] = to; else moving = true;
+    }
+    view.aim = spot.map((v, n) => view.aim && !first ? view.aim[n] + (v - view.aim[n]) * k : v);
+    // 2. 畫
+    const onLeft = view.corner > 0.5, show = Math.abs(view.corner * 2 - 1), grow = 0.9 + 0.1 * show;
+    g.save();
+    g.globalAlpha = show;
+    g.translate((onLeft ? left + gap : left + size - w - gap) + w * (1 - grow) / 2, top + (onLeft ? 22 : gap) + row * (high + gap) + high * (1 - grow) / 2);   // 22：讓開左上角的座標軸文字
+    g.scale(grow, grow);
+    g.beginPath(); g.roundRect(0, 0, w, high, 8); g.clip();
+    g.fillStyle = '#232023'; g.fill();
+    const map = goalMap(w, h, view.side, 0);
+    drawBasket(g, map, opening, mixColor([110, 176, 235], [238, 90, 85], view.red), '#232023', show);
+    g.setLineDash([]);
+    const at = map.to(view.aim);
     g.beginPath(); g.arc(...at, (info.ballIn ?? 3.6) / 2 * map.k, 0, 7); g.fillStyle = '#ffce1f55'; g.fill(); g.strokeStyle = '#fff1bd'; g.lineWidth = 1; g.stroke();
     g.beginPath(); g.arc(...at, 3, 0, 7); g.fillStyle = '#ffce1f'; g.fill(); g.strokeStyle = '#232023'; g.stroke();
-  }
-  const paint = mixColor([238, 90, 85], [56, 181, 82], aimView.pass);
-  g.beginPath(); g.roundRect(1.5, 1.5, w - 3, high - 3, 6.5); g.strokeStyle = paint; g.lineWidth = 3; g.stroke();
-  g.font = '600 11px "Noto Sans TC","Microsoft JhengHei",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = paint; g.fillText(`${where}截面積 ${percent}%`, w / 2, high - 12, w - 12);
-  g.restore();
+    const paint = mixColor([238, 90, 85], [56, 181, 82], view.pass);
+    g.beginPath(); g.roundRect(1.5, 1.5, w - 3, high - 3, 6.5); g.strokeStyle = paint; g.lineWidth = 3; g.stroke();
+    g.font = '600 11px "Noto Sans TC","Microsoft JhengHei",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = paint; g.fillText(`${where}${turret.name ?? ''}截面積 ${percent}%`, w / 2, high - 12, w - 12);
+    g.restore();
+  });
   return moving;
 }

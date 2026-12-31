@@ -3,11 +3,12 @@ package org.firstinspires.ftc.teamcode.subsystem;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.IntakeConstants;
 
-/** 進球：滾輪（吸球）+ 送球輪（把球送進飛輪） */
+/** 進球：滾輪（吸球）+ 送球輪（把球送進飛輪）+ 鏟花 */
 public class Intake extends OpBehavior {
 
     // =====================================================================
@@ -39,6 +40,8 @@ public class Intake extends OpBehavior {
     private DcMotorEx feeder;
     private Mode mode = Mode.OFF;
     private Mode writtenMode;       // 上次寫進馬達的模式
+    private Servo rake;             // 鏟花；還沒量位置或找不到時是 null
+    private boolean rakeDown = false;
 
     // =====================================================================
     // 3. 命令
@@ -60,6 +63,22 @@ public class Intake extends OpBehavior {
         return mode;
     }
 
+    /** 鏟花：true = 放下，false = 收起 */
+    public void setRake(boolean down) {
+        rakeDown = down;
+        if (rake != null) rake.setPosition(down ? IntakeConstants.kRakeDownPosition : IntakeConstants.kRakeUpPosition);
+    }
+
+    /** true = 上次的命令是放下（伺服沒有回授，不代表真的到了） */
+    public boolean isRakeDown() {
+        return rakeDown;
+    }
+
+    /** true = 鏟花會動 */
+    public boolean hasRake() {
+        return rake != null;
+    }
+
     /** true = 找得到送球馬達 */
     public boolean hasFeeder() {
         return feeder != null;
@@ -71,9 +90,18 @@ public class Intake extends OpBehavior {
 
     @Override
     public void Init() {
+        writtenMode = null;
+        rakeDown = false;
+        rake = null;
+        if (!IntakeConstants.kInstalled) {
+            roller = feeder = null;
+            return;
+        }
         roller = findMotor(IntakeConstants.kRollerName, IntakeConstants.kRollerDirection);
         feeder = findMotor(IntakeConstants.kFeederName, IntakeConstants.kFeederDirection);
-        writtenMode = null;
+        if (Double.isNaN(IntakeConstants.kRakeUpPosition) || Double.isNaN(IntakeConstants.kRakeDownPosition)) return;
+        rake = m_object.hardwareMap.tryGet(Servo.class, IntakeConstants.kRakeName);
+        if (rake == null) m_object.reportHardwareWarning("Intake", "找不到伺服 \"" + IntakeConstants.kRakeName + "\"，已略過");
     }
 
     @Override

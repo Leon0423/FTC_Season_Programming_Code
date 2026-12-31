@@ -208,7 +208,7 @@ def row(cells, widths):
     return "  ".join(" " * max(0, w - width(c)) + c for c, w in zip(cells, widths))
 
 
-def print_result(result, constants, series):
+def print_result(result, constants, series, robot):
     print("參數：" + "  ".join(f"{k}={v:g}" for k, v in result["gains"].items()))
     if result["fault"]:
         print(f"! 中途停止：{result['fault']}")
@@ -232,7 +232,7 @@ def print_result(result, constants, series):
 
     changed = [k for k in PARAMS if abs(result["gains"].get(k, constants[k]) - constants[k]) > 1e-6]
     if changed:
-        print("\n跟 Constants 不一樣的參數（決定採用時，手動填進 Constants.java 第 4-2 區再重新安裝）：")
+        print(f"\n跟 Constants 不一樣的參數（決定採用時，手動填進 robot/{robot}_Constants.java 的 auto. 那幾行再重新安裝）：")
         for k in changed:
             print(f"    {PARAMS[k]} = {result['gains'][k]:g};   // 現在是 {constants[k]:g}")
 
@@ -289,7 +289,7 @@ def cmd_run(args):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     if problem:
         raise RobotError(problem)
-    print_result(result, constants, args.series)
+    print_result(result, constants, args.series, state.get("robot", "<車名>"))
 
 
 def cmd_history(args):

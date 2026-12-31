@@ -44,7 +44,7 @@
   --FL: #257de0; --FR: #f0622a; --BL: #00a884; --BR: #c03fb0; --ref: #857d8a;
   --good: #0b8a2a; --ok: #e8890c; --bad: #cf3031;
   --good-soft: #dff2d9; --ok-soft: #ffe6bf; --bad-soft: #fde0da;
-  --shadow: 0 1px 2px rgba(35,32,35,.08);
+  --shadow: 0 1px 2px rgba(35,32,35,.08); --pop: #ffffff; --shade: rgba(35,32,35,.05);
   --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace;
   color-scheme: light;
@@ -57,9 +57,11 @@
   --FL: #3f8fe8; --FR: #e8642a; --BL: #16a583; --BR: #cf5fd0; --ref: #9d939f;
   --good: #38b552; --ok: #f09a2a; --bad: #ee5a55;
   --good-soft: #1f3319; --ok-soft: #3f2c10; --bad-soft: #452019;
-  --shadow: none;
+  --shadow: none; --pop: #2d292e; --shade: rgba(0,0,0,.2);
   color-scheme: dark;
 }
+/* 浮層的影子：六層，每層 = 0 y 2y -y，y 每次加倍 */
+:root { --shadow-pop:0 1px 2px -1px var(--shade),0 3px 6px -3px var(--shade),0 6px 12px -6px var(--shade),0 12px 24px -12px var(--shade),0 24px 48px -24px var(--shade),0 48px 96px -48px var(--shade); }
 * { box-sizing: border-box; scrollbar-color: var(--strong-line) transparent; }
 html { scrollbar-gutter: stable; scroll-padding-top: 90px; background: var(--bg); }
 body { margin: 0; min-height: 100vh; color: var(--ink); font: 16px/1.65 var(--font); font-variant-numeric: tabular-nums; }
@@ -126,6 +128,13 @@ body.testing .top::after { animation: stripes .7s linear infinite; }
 .modes button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 99px; background: none; color: #bdb4bf; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .modes button:hover { color: #fff; }
 .modes button[aria-pressed="true"] { background: #ffce1f; color: #232023; }
+/* 選到的底色是同一片，換選項時滑過去（不支援 anchor 的瀏覽器照舊直接換） */
+@supports (anchor-scope:--on) {
+  .modes { position:relative; isolation:isolate; anchor-scope:--on; }
+  .modes:has(> [aria-pressed=true])::before { content:""; position:absolute; z-index:-1; inset:anchor(--on top) anchor(--on right) anchor(--on bottom) anchor(--on left); border-radius:99px; corner-shape:inherit; background:#ffce1f; transition:inset .28s cubic-bezier(.2,.8,.2,1); }
+  .modes > [aria-pressed=true] { anchor-name:--on; background:none; }
+  .modes > button { transition:color .28s; }
+}
 .top .ghost { border-color: rgba(246,242,244, .4); }
 .top .ghost:not(:disabled):hover { background: #39343a; }
 .top :focus-visible { outline-color: #ffce1f; }
@@ -429,7 +438,7 @@ td .small { min-height: 32px; padding: 2px 12px; }
 
 /* ===== 9-1-1 Driver Hub：浮動視窗，後面的網頁照樣能用 ===== */
 /* 位置由 --x、--y 決定 */
-.driver-hub { position: fixed; left: clamp(0px, var(--x), max(0px, 100vw - 160px)); top: clamp(74px, var(--y), max(74px, 100vh - 60px)); z-index: 29; display: flex; flex-direction: column; resize: both; overflow: hidden; width: min(390px, 100vw - 24px); height: min(660px, 100vh - 170px); min-width: 300px; min-height: 260px; max-width: 100vw; padding-bottom: 14px; border: 2px solid var(--accent); border-radius: 22px; background: var(--panel); box-shadow: 0 20px 50px -12px var(--glow); }
+.driver-hub { position: fixed; left: clamp(0px, var(--x), max(0px, 100vw - 160px)); top: clamp(74px, var(--y), max(74px, 100vh - 60px)); z-index: 29; display: flex; flex-direction: column; resize: both; overflow: hidden; width: min(390px, 100vw - 24px); height: min(660px, 100vh - 170px); min-width: 300px; min-height: 260px; max-width: 100vw; padding-bottom: 14px; border: 2px solid var(--accent); border-radius: 22px; background: var(--panel); box-shadow: var(--shadow-pop); }
 .driver-hub .bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px 18px; cursor: move; touch-action: none; user-select: none; }
 .driver-hub .bar > * { flex: none; white-space: nowrap; } .driver-hub .bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink-2); }
 .driver-hub .bar a { color: inherit; text-decoration: none; display: inline-flex; align-items: center; }
@@ -449,7 +458,7 @@ td .small { min-height: 32px; padding: 2px 12px; }
 
 /* ===== 9-2 搜尋、設定、帶我看一圈 ===== */
 .popup { position: fixed; inset: 70px 0 0; z-index: 30; padding: 5vh 16px 16px; overflow-y: auto; background: rgba(15, 13, 16, .5); }
-.popup-box { width: min(620px, 100%); margin: 0 auto; padding: 18px; border: 1px solid var(--line); border-radius: 24px; background: var(--panel); box-shadow: 0 30px 70px -20px #000; animation: rise .22s cubic-bezier(.2, .8, .2, 1); }
+.popup-box { width: min(620px, 100%); margin: 0 auto; padding: 18px; border: 1px solid var(--line); border-radius: 24px; background: var(--pop); box-shadow: var(--shadow-pop); animation: rise .22s cubic-bezier(.2, .8, .2, 1); }
 .popup-box:focus { outline: none; }
 .popup-box h3 { margin-top: 22px; font-size: 16px; }
 .popup-box .row { margin-top: 8px; }
@@ -490,13 +499,13 @@ td .small { min-height: 32px; padding: 2px 12px; }
 .knob-why { min-height: 1.5em; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
 .tuning + .charts { margin-top: 12px; }
 .ask-open { position: fixed; right: 24px; bottom: 24px; z-index: 30; min-height: 52px; padding: 0 24px; border: 3px solid #ffce1f; border-radius: 99px; background: #232023; color: #ffce1f; font-weight: 800; box-shadow: 0 10px 26px -8px var(--glow); }
-.ask { position: fixed; right: 24px; bottom: 24px; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: min(390px, calc(100vw - 24px)); max-height: min(620px, calc(100vh - 110px)); padding: 16px; border: 2px solid var(--accent); border-radius: 22px; background: var(--panel); box-shadow: 0 20px 50px -12px var(--glow); }
+.ask { position: fixed; right: 24px; bottom: 24px; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: min(390px, calc(100vw - 24px)); max-height: min(620px, calc(100vh - 110px)); padding: 16px; border: 2px solid var(--accent); border-radius: 22px; background: var(--panel); box-shadow: var(--shadow-pop); }
 .ask-head { display: flex; align-items: center; gap: 8px; } .ask-head .row { flex: 1; margin: 0; flex-wrap: nowrap; gap: 6px; }
 .ask-log { flex: 1; min-height: 60px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; font-size: 15px; }
 .ask-log .row { margin: 0; } .ask-log > * { flex: none; }
 .ask .me { align-self: flex-end; max-width: 85%; padding: 8px 14px; border-radius: 16px 16px 4px 16px; background: var(--accent-soft); overflow-wrap: anywhere; }
 .ask .ai { display: grid; gap: 6px; padding: 10px 14px; border-radius: 16px 16px 16px 4px; background: var(--raised); overflow-wrap: anywhere; }
-.ask-pop { position: fixed; right: 24px; bottom: 90px; z-index: 31; display: grid; gap: 8px; width: min(360px, calc(100vw - 48px)); max-height: calc(100vh - 190px); overflow-y: auto; padding: 14px 18px; border: 2px solid var(--accent); border-radius: 20px 20px 6px 20px; background: var(--panel); box-shadow: 0 20px 50px -12px var(--glow); font-size: 15px; overflow-wrap: anywhere; animation: rise .35s cubic-bezier(.2, .8, .2, 1); }
+.ask-pop { position: fixed; right: 24px; bottom: 90px; z-index: 31; display: grid; gap: 8px; width: min(360px, calc(100vw - 48px)); max-height: calc(100vh - 190px); overflow-y: auto; padding: 14px 18px; border: 2px solid var(--accent); border-radius: 20px 20px 6px 20px; background: var(--panel); box-shadow: var(--shadow-pop); font-size: 15px; overflow-wrap: anywhere; animation: rise .35s cubic-bezier(.2, .8, .2, 1); }
 .ask-pop[hidden] { display: none; } .ask-pop .row { margin: 0; } .ask-pop p, .ask .ai p { margin: 0; } .looking { display: flex; align-items: center; gap: 10px; } .looking .wait { flex: none; }
 .ask .item { padding-left: 14px; text-indent: -10px; } .ask .item::before { content: "・"; } .ask .did { font-weight: 700; color: var(--good); }
 .ask [hidden] { display: none; }
@@ -534,7 +543,7 @@ td .small { min-height: 32px; padding: 2px 12px; }
 .reference { stroke: var(--ink-3); stroke-dasharray: 3 4; }
 .tick { font: 12px var(--font); fill: var(--ink-3); }
 .ref-label { font: 600 12px var(--font); fill: var(--ink-2); }
-.tip { position: absolute; z-index: 5; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .1s; }
+.tip { position: absolute; z-index: 5; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--pop); box-shadow: var(--shadow-pop); font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .1s; }
 .tip.on { opacity: 1; }
 .tip-x { color: var(--ink-3); }
 .tip-row { display: flex; align-items: center; gap: 8px; }
@@ -2663,7 +2672,7 @@ const Steps = (() => {
     items: [
       { use: 'computer', look: '程式裝進 Control Hub 了', how: 'Android Studio 選 TeamCode，按綠色的 ▶。', no: '先確認電腦連著 Control Hub：用 USB 線，或連它的 Wi-Fi。' },
       { use: 'hub', look: 'Robot Configuration 的名稱都設好了', how: '站在車尾、臉朝車頭分左右：lf = 左前（FL）、rf = 右前（FR）、lb = 左後（BL）、rb = 右後（BR）。這四個是驅動馬達。後面加 Turn 是轉向伺服（連續旋轉），例如 lfTurn；加 TurnEncoder 是編碼器（類比輸入），例如 lfTurnEncoder。里程計叫 pinpoint。車頭方向要改用 Control Hub IMU 的話，I2C Bus 0 的 imu 也要在。',
-        no: '名稱要跟 Constants 2-6 與 3-1 寫的完全一樣，大小寫也要。' },
+        no: '名稱要跟 robot/<車名>_Constants.java 寫的完全一樣，大小寫也要。' },
       { use: 'hub', look: '在 TeleOp 那一邊選 Swerve_Tuner，車子放著不動按 INIT，沒有出現紅字', no: 'Unable to find a hardware device with name "…" 引號裡的那個名稱沒有設，或打錯了。' },
     ],
   };
@@ -3417,7 +3426,7 @@ const Steps = (() => {
 
   const flywheelForward = {
     id: 'flywheelF', chapter: 'flywheel', kind: 'test', title: '量 F', goal: '功率一階一階加大，看多少功率轉多快，算出射球轉速要給多少力氣。',
-    params: ['flywheelF'], space: null, moves: '飛輪會轉', tips: [...WHEEL_TIPS, '第一次先看方向：飛輪碰到球的那一面，要往球射出去的方向轉。反了就改 SubsystemConstants 的 FlywheelConstants.kDirection（FORWARD、REVERSE 互換），重新安裝', '電池要夠電：電壓低，量出來的 F 會太大'],
+    params: ['flywheelF'], space: null, moves: '飛輪會轉', tips: [...WHEEL_TIPS, '第一次先看方向：飛輪碰到球的那一面，要往球射出去的方向轉。反了就改 robot/<車名>_Constants.java 的 flywheel.kDirection（FORWARD、REVERSE 互換），重新安裝', '電池要夠電：電壓低，量出來的 F 會太大'],
     looks: [['line', '點都排在一條線上', '可以相信'], ['scatter', '點散開', '檢查軸承與皮帶']],
     practice: () => [{ label: 'F 太小', changes: { flywheelF: 8 } }, { label: 'F 太大', changes: { flywheelF: 17 } }],
     plan: ctx => [{ label: '一階一階加大', path: '/api/flywheel/power', body: { targetRpm: topRpm(ctx) } }],
@@ -4090,16 +4099,16 @@ const Learn = (() => {
 
   // 5-1 只列常打開的檔：[檔名, 一句話, [[想做什麼, 怎麼做]]]
   const FILES = [
-    ['Swerve/Constants.java', '所有數字：名稱、尺寸、速度、P / D / F', [
-      ['開場慢一點', '5-3：`kDriveSpeedStartPercent` 改成 60，就是六成速度。旋轉改 `kTurnSpeedStartPercent`。'],
-      ['起步打滑', '5-2-1：`kTeleMaxAccelMps2` 從 7 往下降到 5。'],
-      ['開場就鎖車頭', '5-4：`kHeadingHoldEnabledDefault` 改成 `true`。'],
-      ['硬體名稱', '2-6 與 3-1：要跟 Robot Configuration 一字不差。'],
-      ['車頭方向改用 Control Hub IMU', '3-1-1：到「里程計」那一步選，會直接寫進程式。Pinpoint 還是要接。'],
-      ['換馬達、輪子、輪距', '1-1、2-1、2-2。改完從「直走與車頭」重新調。']]],
-    ['subsystem/SubsystemConstants.java', '進球、飛輪、砲台的數字', [
-      ['射遠一點、近一點', '3-3：`kDistanceInches` 是距離，`kRpm` 是那個距離要的轉速，兩排要一樣多格。'],
-      ['硬體名稱', '每一區的 `...Name`：要跟 Robot Configuration 一字不差。']]],
+    ['robot/<車名>_Constants.java', '這台車的所有數字：名稱、尺寸、速度、P / D / F、進球、飛輪、砲台', [
+      ['開場慢一點', '`oi.kDriveSpeedStartPercent` 改成 60，就是六成速度。旋轉改 `oi.kTurnSpeedStartPercent`。'],
+      ['起步打滑', '`oi.kTeleMaxAccelMps2` 從 7 往下降到 5。'],
+      ['開場就鎖車頭', '`oi.kHeadingHoldEnabledDefault` 改成 `true`。'],
+      ['硬體名稱', '每個 `...Name` 和四個 `drive.k…Pod`：要跟 Robot Configuration 一字不差。'],
+      ['車頭方向改用 Control Hub IMU', '到「里程計」那一步選，會直接寫進程式。Pinpoint 還是要接。'],
+      ['換馬達、輪子、輪距', '`module.` 與 `drive.` 開頭的。改完從「直走與車頭」重新調。'],
+      ['射遠一點、近一點', '`flywheel.kDistanceInches` 是距離，`flywheel.kRpm` 是那個距離要的轉速，兩排要一樣多格。'],
+      ['這台沒裝某個機構', '`intake.kInstalled`、`flywheel.kInstalled` 改 `false`；`turret.kCount` 改 0、1、2。'],
+      ['第二台車', '複製一份 `<車名>_Constants.java`，類別一起改名、改數字，加進 `RobotConfig.kRobots`，再到那台車上跑 Swerve_選車。']]],
     ['Swerve_TeleOp.java', '手動：按鍵、掛新機構', [
       ['換按鍵', '都在 `handleButtons()`。同一顆鍵只能在一個地方讀。'],
       ['掛上手臂、滾輪', '在 `Init()` 加一行 `RegisterBehavior(...)`。底盤用 `gamepad1`，機構用 `gamepad2`。']]],
@@ -4644,7 +4653,8 @@ const Ask = (() => {
   /** 練習模式：請模擬器用手推車、轉砲台 */
   const handPush = query => fetch(`${hub ? '/hub' : 'http://localhost:8098'}/push?${query}`, { mode: 'no-cors' });
   const isSim = () => state ? Boolean(state.simulated) : mode === 'practice';   // 還沒連上時看選了哪個模式
-  const keyOf = simulated => `swerve-tuner-${simulated ? 'sim' : 'robot'}`, saveKey = () => keyOf(isSim());
+  // 每台車的進度與調好的數字分開存，不然 A 車的數字會被「換回」到 B 車；A 車沿用原本的名字
+  const keyOf = simulated => `swerve-tuner-${simulated ? 'sim' : 'robot'}${state?.robot && state.robot !== 'oneShooter' ? `-${state.robot}` : ''}`, saveKey = () => keyOf(isSim());
   /** 還在選要用哪一台：這時不能動任何一邊的進度 */
   const choosing = () => Boolean(hub && !mode);
 
@@ -7352,8 +7362,8 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
       const lines = Steps.copyLines(context(step)).filter(l => ['kDistanceInches', 'kRpm'].includes(l.name));
       if (done) next = h('button.go', { onclick: () => go(1) }, '算好了，下一步');
       result.replaceChildren(h(`div.verdict.${grade}`, mark(grade), h('div', h('h2', title), h('span', text))),
-        !done ? '' : h('div.card', h('h3', '貼回程式'), h('p.where', state.simulated ? '這是練習模式的數字，不要抄進程式。' : '這兩行貼進 subsystem/SubsystemConstants.java 再重新安裝，比賽時就會照距離換轉速。最後一步「寫回 Constants」也找得到。'), h('p.where', '程式裡的距離單位是 in，這裡已經從 cm 換算好了。'), state.simulated ? null : writeButton(lines),
-          ...lines.map(l => h('div.code-line', h('div.code-head', { style: 'margin:0' }, h('span.name', l.name), h('button.ghost.small', { onclick: () => copyText((state.simulated ? '// 練習模式的數字，不要抄進程式\n' : '') + l.code) }, '複製')), h('code', l.code))),
+        !done ? '' : h('div.card', h('h3', '貼回程式'), h('p.where', state.simulated ? '這是練習模式的數字，不要抄進程式。' : `這兩行貼進 ${robotFile()} 再重新安裝，比賽時就會照距離換轉速。最後一步「寫回 Constants」也找得到。`), h('p.where', '程式裡的距離單位是 in，這裡已經從 cm 換算好了。'), state.simulated ? null : writeButton(lines),
+          ...lines.map(l => h('div.code-line', h('div.code-head', { style: 'margin:0' }, h('span.name', l.name), h('button.ghost.small', { onclick: () => copyText((state.simulated ? '// 練習模式的數字，不要抄進程式\n' : '') + inRobot(l)) }, '複製')), h('code', inRobot(l)))),
           h('details.inner', h('summary', h('b', '看公式')), h('div', h('code', `RPM = 1000 × d ÷ √(${fit.a.toFixed(1)} ${number(fit.b, 3)} × d ${number(fit.c, 5)} × d²)`), h('p.where', 'd = 距離（cm）。最後一項是球帶旋轉（undershoot）多掉或少掉的部分。')))),
         next ?? '');
     }
@@ -7646,11 +7656,14 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
   let written = '';
   /** 現在為什麼不能寫進電腦上的檔案 */
   const cannotWrite = () => state?.simulated ? '練習模式不會寫進程式' : !hub ? '網頁是從機器打開的，改不到電腦上的檔案：最後在「寫回 Constants」那一步抄' : !hub.constants ? 'DesktopSim 還是舊的，關掉再開一次才能寫進程式' : '';
+  /** 各車的數字寫在 robot/<車名>_Constants.java，寫法是「群組.名稱 = 值;」 */
+  const robotFile = () => `robot/${state?.robot ?? 'oneShooter'}_Constants.java`;
+  const inRobot = l => l.code.replace(/^public static (?:final )?[\w.[\]]+ (\w+) = (\{)?/, (_, name, array) => `${l.where.replace('Constants', '').toLowerCase()}.${name} = ${array ? 'new double[]{' : ''}`);
   /** 寫進電腦上的 Constants，傳回真的改了幾個 */
   async function writeLines(lines) {
     const edits = lines.map(l => ({ file: l.file, where: l.where, name: l.name.split(' ')[0],
       value: l.value ?? (l.code.startsWith('new ') ? l.code.slice(0, -2) : l.code.slice(l.code.indexOf(' = ') + 3, -1)) }));
-    const reply = await (await fetch('/hub/constants', { method: 'POST', body: JSON.stringify({ edits }) })).json();
+    const reply = await (await fetch('/hub/constants', { method: 'POST', body: JSON.stringify({ robot: state?.robot, edits }) })).json();
     if (!reply.ok) throw new Error(reply.error);
     return reply.changes.length;
   }
@@ -7696,16 +7709,16 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
     if (changed.length && !parked && !state.simulated) out.push(writeButton(changed) ?? '');
     for (const file of [...new Set(changed.map(l => l.file))]) {
       const own = changed.filter(l => l.file === file);
-      out.push(h('div.card', h('div.code-head', h('h2', file), h('button.ghost.small', { onclick: () => copyText(warning + own.map(l => `// ${l.where}　${l.name}\n${l.code}`).join('\n')) }, '全部複製')),
+      out.push(h('div.card', h('div.code-head', h('h2', robotFile()), h('button.ghost.small', { onclick: () => copyText(warning + own.map(l => `// ${l.where}　${l.name}\n${inRobot(l)}`).join('\n')) }, '全部複製')),
         own.map(l => h('div.code-line', h('div.code-head', { style: 'margin:0' }, h('span.name', `${l.where}　${l.name}　原本 ${l.old}`),
-          h('button.ghost.small', { onclick: () => copyText(warning + l.code) }, '複製')), h('code', l.code)))));
+          h('button.ghost.small', { onclick: () => copyText(warning + inRobot(l)) }, '複製')), h('code', inRobot(l))))));
     }
     out.push(h('ul.notes', hub ? null : h('li', '網頁是從機器打開的，要自己改：到 Android Studio 打開卡片上寫的檔，照名稱找到原本的數字，換成這裡的。'), h('li', '寫好後，先檢查有沒有改壞：Android Studio 上方選「DesktopSim 檢查」按 ▶，最後要寫「0 項不通過」。'),
       h('li', '選單換回「TeamCode」，再按綠色 ▶ 安裝，重開 Swerve_Tuner 回到這一步：全部寫對的話，這裡會寫「Constants 已經是最新的，不用改」。')));
     out.push(codeList(lines.filter(l => !l.changed), '沒有改的參數', false));
     return out;
   }
-  const codeList = (lines, title, open) => fold(`code-${open}`, title, `${lines.length} 個`, () => lines.map(l => h('div.code-line', h('span.name', `${l.where}　${l.name}`), h('code', l.code))), { open });
+  const codeList = (lines, title, open) => fold(`code-${open}`, title, `${lines.length} 個`, () => lines.map(l => h('div.code-line', h('span.name', `${l.where}　${l.name}`), h('code', inRobot(l)))), { open });
 
   // =====================================================================
   // 9. 上方列、步驟清單、進度檔與報告、車子狀態
@@ -7723,7 +7736,7 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
     for (const button of $('modes').children) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
     $('link').className = 'pill' + kind.replace('.', ' ');
     if ($('link').textContent !== text) $('link').textContent = text;
-    $('numbers').replaceChildren(...[state && connected ? h('span.extra' + (state.voltage < state.constants.lowBatteryVolts ? '.low' : ''), '電池', h('b', `${state.voltage.toFixed(1)} V`)) : null,
+    $('numbers').replaceChildren(...[state?.robot && connected ? h('span.extra', '車', h('b', state.robot)) : null, state && connected ? h('span.extra' + (state.voltage < state.constants.lowBatteryVolts ? '.low' : ''), '電池', h('b', `${state.voltage.toFixed(1)} V`)) : null,
       state && connected ? h('span.extra' + (state.loopMs > 20 ? '.low' : ''), '迴圈', h('b', `${state.loopMs.toFixed(0)} ms`)) : null].filter(Boolean));
   }
 

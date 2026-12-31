@@ -25,6 +25,7 @@ import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathSegment;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SampledPath;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
 import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
@@ -125,7 +126,7 @@ public final class SwerveDesktopSim {
     private final TurretRig[] dualTurret = {
             new TurretRig(TurretConstants.kMain, TurretConstants.kPairA.offsetXInches, TurretConstants.kPairA.offsetYInches),
             new TurretRig(TurretConstants.kMain, TurretConstants.kPairB.offsetXInches, TurretConstants.kPairB.offsetYInches)};
-    private TurretRig[] turrets = singleTurret;
+    private TurretRig[] turrets = TurretConstants.kCount == 2 ? dualTurret : singleTurret;
     private double pairGapInches = AimConstants.kPairGapInches;   // 雙點時兩點隔多遠
     private boolean twoPoints = AimConstants.kPairTwoPoints;      // 雙砲台：true = 雙點、false = 單點
     private int pairSide = 0;                              // 哪一座瞄哪一點，見 AimTarget.pickSide()
@@ -156,6 +157,7 @@ public final class SwerveDesktopSim {
         if (System.getProperty("sim.assets") == null) {
             System.setProperty("sim.assets", webDir.resolve("../../../TeamCode/src/main/assets").normalize().toString());
         }
+        TunerSim.keepTimerPrecise();
         SwerveDesktopSim sim = new SwerveDesktopSim();
         for (String key : new String[]{"driveReversed", "servoReversed", "offsetDeg", "encoderDead", "jammed", "weak"}) {
             sim.faults.put(key, new double[4]);
@@ -878,7 +880,7 @@ public final class SwerveDesktopSim {
                     String group = query.getOrDefault("group", "");
                     if (group.equals("live")) {
                         List<ConstantsWriter.Edit> edits = ConstantsWriter.parse(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-                        text = ConstantsWriter.reply(teamcode, edits, query.containsKey("check"));
+                        text = ConstantsWriter.reply(teamcode, edits, query.containsKey("check"), RobotConfig.current.name);
                     } else {
                         text = writeConstants(teamcode, group);
                     }
@@ -960,7 +962,7 @@ public final class SwerveDesktopSim {
                         slider.isSwitch() ? String.valueOf(value != 0) : number(value)));
             }
         }
-        List<String> changes = ConstantsWriter.write(teamcode, edits);
+        List<String> changes = ConstantsWriter.write(teamcode, edits, RobotConfig.current.name);
         for (Slider slider : changed) slider.savedValue = slider.getter.getAsDouble();
         return new Json().put("ok", true).put("changes", changes).toString();
     }
@@ -1019,7 +1021,7 @@ public final class SwerveDesktopSim {
         for (Route r : routes) routeList.add(new Json().put("id", r.id).put("label", r.label));
         List<Json> opModes = new ArrayList<>();
         for (DriverHub.Entry e : hub.entries) opModes.add(new Json().put("name", e.name).put("group", e.group).put("auto", e.autonomous));
-        return new Json().put("sliders", sliderList).put("routes", routeList).put("opModes", opModes).put("tune", tune)
+        return new Json().put("robot", RobotConfig.current.name).put("sliders", sliderList).put("routes", routeList).put("opModes", opModes).put("tune", tune)
                 .put("hubUrl", System.getProperty("sim.hubUrl", ""))   // 啟動中心
                 .put("fieldIn", kFieldInches)
                 .put("wheelBaseIn", toInches(DriveConstants.kWheelBaseMeters))
@@ -1028,6 +1030,11 @@ public final class SwerveDesktopSim {
                 .put("robotWidthIn", toInches(DriveConstants.kRobotWidthMeters))
                 .put("turretEndDeg", TurretConstants.kType == TurretConstants.Type.CR ? TurretRig.kEndDeg : Double.NaN)   // null = 沒有轉不到的地方
                 .put("turretReadyDeg", TurretConstants.kReadyToleranceDeg)
+                .put("turrets", turrets == dualTurret
+                        ? Arrays.asList(new double[]{TurretConstants.kPairA.offsetXInches, TurretConstants.kPairA.offsetYInches},
+                                new double[]{TurretConstants.kPairB.offsetXInches, TurretConstants.kPairB.offsetYInches})
+                        : Arrays.asList(new double[][]{{TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches}}))
+                .put("pairGapIn", twoPoints ? pairGapInches : 0.0)
                 .put("aimLineHalfIn", AimConstants.kLineHalfInches).put("ballIn", AimConstants.kBallInches)
                 .put("opening", Arrays.asList(AimConstants.kOpeningInches))
                 .put("goals", Arrays.asList(AimTarget.openingInHalf(alliance, -1), AimTarget.openingInHalf(alliance, 1)))
@@ -1104,14 +1111,14 @@ public final class SwerveDesktopSim {
         double lateralCm = 0, errorCm = 0, errorDeg = 0;   // 都取最差的那一段
         if (isPedro) {
             PedroRoute.Run run = PedroRoute.withParams(pedro, algorithm ->
-                    new PedroRoute(text).drive(algorithm, alliance, kLoopSec, kAnimateLoops, kAnimateMaxSec));
+                    new PedroRoute(text).drive(algorithm, alliance, filmTurrets(), kLoopSec, kAnimateLoops, kAnimateMaxSec));
             points = run.points;
             done = run.finished && run.timeouts == 0;
             lateralCm = run.lateralCm;
             errorCm = run.errorCm;
             errorDeg = run.errorDeg;
         } else {
-            AutoRun run = driveDrawn(text, points, gains, alliance);
+            AutoRun run = driveDrawn(text, points, gains, alliance, filmTurrets());
             done = run.state == AutoRun.State.DONE;
             for (SegmentResult result : run.results) {
                 if (result.command.getFollower().getResult() == PathFollower.Result.SEGMENT_TIMEOUT) done = false;
@@ -1127,6 +1134,18 @@ public final class SwerveDesktopSim {
 
     /** 另外拿一台車把畫的路線跑完，不會動到畫面上那台 */
     static AutoRun driveDrawn(String text, List<double[]> points, AutoGains gains, Alliance alliance) {
+        return driveDrawn(text, points, gains, alliance, TurretRig::forSingleFilm);
+    }
+
+    /** 動畫要幾座砲台：跟畫面上「單砲台／雙砲台」、「單點／雙點」一樣 */
+    private Function<AimTarget, TurretRig[]> filmTurrets() {
+        boolean dual = turrets == dualTurret, two = twoPoints;
+        double gap = pairGapInches;
+        return aim -> TurretRig.forFilm(aim, dual, two, gap);
+    }
+
+    private static AutoRun driveDrawn(String text, List<double[]> points, AutoGains gains, Alliance alliance,
+                                      Function<AimTarget, TurretRig[]> rigs) {
         PathBuilder builder = drawnRoute(text, gains);
         List<PathSegment> segments = builder.build();
         LongSupplier clock = SwerveModule.nanoClock;
@@ -1137,17 +1156,17 @@ public final class SwerveDesktopSim {
             swerve.setVoltageCompensation(DriveConstants.kAutoVoltageCompensation);
             placeRobot(physics, hardware, swerve, builder.getStartPose());
             AutoRun run = new AutoRun(swerve, physics, segments, gains);
-            TurretRig turret = new TurretRig(new AimTarget(swerve, alliance));
-            turret.step(kLoopSec);                       // 先算一次，第一點才有瞄準結果
+            TurretRig[] film = rigs.apply(new AimTarget(swerve, alliance));
+            for (TurretRig turret : film) turret.step(kLoopSec);   // 先算一次，第一點才有瞄準結果
             for (int loop = 0; ; loop++) {
                 boolean last = !run.isRunning() || run.elapsedSec > kAnimateMaxSec;
                 if (last || loop % kAnimateLoops == 0) {
-                    points.add(filmRow(physics, turret));
+                    points.add(filmRow(physics, film));
                 }
                 if (last) return run;
                 swerve.periodic();
                 run.step(kLoopSec);
-                turret.step(kLoopSec);
+                for (TurretRig turret : film) turret.step(kLoopSec);
                 hardware.advance(kLoopSec);
             }
         } finally {
@@ -1155,9 +1174,9 @@ public final class SwerveDesktopSim {
         }
     }
 
-    /** 動畫的一點：x、y (in)、車頭 (deg)、車速 (m/s)，四顆輪子各「方向 (deg)、輪速 (m/s)」（FL、FR、BL、BR），砲台：轉軸 x、y (in)、角度 (deg)、還差幾度、離瞄準點 (cm)、球會被車速帶走多遠 x、y (in)、瞄準點 x、y (in) */
-    static double[] filmRow(RobotPhysics physics, TurretRig turret) {
-        double[] row = new double[21];
+    /** 動畫的一點：x、y (in)、車頭 (deg)、車速 (m/s)，四顆輪子各「方向 (deg)、輪速 (m/s)」（FL、FR、BL、BR），砲台：轉軸 x、y (in)、角度 (deg)、還差幾度、離瞄準點 (cm)、球會被車速帶走多遠 x、y (in)、瞄準點 x、y (in)；雙砲台時第二座再接同樣 9 個 */
+    static double[] filmRow(RobotPhysics physics, TurretRig... turrets) {
+        double[] row = new double[12 + 9 * turrets.length];
         row[0] = toInches(physics.x);
         row[1] = toInches(physics.y);
         row[2] = Math.toDegrees(physics.headingRad);
@@ -1166,7 +1185,7 @@ public final class SwerveDesktopSim {
             row[4 + 2 * i] = Math.toDegrees(physics.wheelAngleRad[i]);
             row[5 + 2 * i] = physics.wheelMps[i];
         }
-        System.arraycopy(turret.filmValues(), 0, row, 12, 9);
+        for (int i = 0; i < turrets.length; i++) System.arraycopy(turrets[i].filmValues(), 0, row, 12 + 9 * i, 9);
         return row;
     }
 

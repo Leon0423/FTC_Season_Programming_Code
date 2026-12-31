@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
@@ -80,8 +81,8 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
     // 1-3 機構：turret、flywheel = 第一座（A）；清單 = 全部，雙砲台有兩座
     protected boolean twoShooters = false;      // true = 雙砲台
-    private final List<Turret> turrets = new ArrayList<>();
-    private final List<Flywheel> flywheels = new ArrayList<>();
+    private List<Turret> turrets;
+    private List<Flywheel> flywheels;
     private AimTarget aim;
     private Turret turret;
     private Flywheel flywheel;
@@ -139,22 +140,13 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
         // 2-2 機構：掛上之後每圈自動執行，找不到硬體只會警告、不會當掉
         aim = new AimTarget(swerve, alliance);
-        turret = new Turret(aim, twoShooters ? TurretConstants.kPairA : TurretConstants.kMain);
-        flywheel = twoShooters ? new Flywheel(turret, FlywheelConstants.kMotorName, FlywheelConstants.kDirection, Flywheel.kPairA)
-                : new Flywheel(turret);
+        twoShooters |= TurretConstants.kCount == 2;
+        turrets = Turret.createAll(aim, twoShooters);
+        flywheels = Flywheel.createAll(turrets);
+        turret = turrets.get(0);
+        flywheel = flywheels.get(0);
         if (twoShooters) turretTrimDeg = TurretConstants.kPairAAngleTrimDeg;
-        turret.setAngleTrim(turretTrimDeg);
         intake = new Intake();
-        turrets.clear();
-        flywheels.clear();
-        turrets.add(turret);
-        flywheels.add(flywheel);
-        if (twoShooters) {
-            Turret second = new Turret(aim, TurretConstants.kPairB);
-            second.setAngleTrim(secondTrimDeg);
-            turrets.add(second);
-            flywheels.add(new Flywheel(second, FlywheelConstants.kSecondMotorName, FlywheelConstants.kSecondDirection, Flywheel.kPairB));
-        }
         RegisterBehavior(aim);        // ! 要第一個掛，砲台和飛輪才會用到這一圈的瞄準結果
         turrets.forEach(this::RegisterBehavior);
         flywheels.forEach(this::RegisterBehavior);
@@ -191,6 +183,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
         } else if (!swerve.isPoseLost()) {
             telemetry.addLine("準備完成，按 START 開車");
         }
+        telemetry.addData("車", RobotConfig.current.name);
         telemetry.addData("聯盟", alliance == Alliance.BLUE ? "藍（按 B 改紅）" : "紅（按 X 改藍）");
         telemetry.addData("起始位置", swerve.wasStartPoseFromAuto()
                 ? "接續自動結束的位置" : "藍方籃框正前方、車尾靠牆，現在的車頭 = 前方");

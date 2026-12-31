@@ -277,7 +277,7 @@ def read_range(data, key, low, high, fallback=None):
 
 class Robot:
     def __init__(self, jam):
-        constants = constants_values()
+        constants = constants_values("oneShooter")
         self.pods = [Pod(name, dict(zip(GAINS, constants[name][1])), name == jam) for name in PODS]
         self.chassis = Chassis(self.pods)
         self.headingKP = constants["heading"][1][0]
@@ -532,7 +532,7 @@ class Robot:
     def state(self):
         test = self.test
         mode = test["kind"].upper() if test else "HOLD" if time.perf_counter() < self.holdUntil else "IDLE"
-        return {"ok": True, "mock": True, "opmode": OPMODE, "session": self.session, "mode": mode, "started": True,
+        return {"ok": True, "mock": True, "robot": "oneShooter", "opmode": OPMODE, "session": self.session, "mode": mode, "started": True,
                 "message": self.message, "runningId": test["id"] if test else 0,
                 "progress": test["progress"] if test else 0.0, "loopHz": 1 / LOOP_SEC,
                 "voltage": round(self.chassis.volts, 2), "pinpoint": "READY",

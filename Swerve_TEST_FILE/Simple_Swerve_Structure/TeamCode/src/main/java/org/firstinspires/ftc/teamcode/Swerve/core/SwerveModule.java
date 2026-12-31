@@ -9,6 +9,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
@@ -99,6 +100,7 @@ public class SwerveModule {
 
     public SwerveModule(HardwareMap hardwareMap, PodConfig config) {
         // 3-1 設定
+        RobotConfig.requireSelected();   // ! 不知道是哪一台車就不動硬體
         this.config = config;
         turnPidf = config.turnPidf;
         analogMinVolts = config.analogMinVolts;

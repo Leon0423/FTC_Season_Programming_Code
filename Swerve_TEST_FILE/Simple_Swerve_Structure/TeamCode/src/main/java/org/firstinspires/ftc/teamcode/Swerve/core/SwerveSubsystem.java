@@ -290,7 +290,11 @@ public class SwerveSubsystem {
             }
             if ((System.nanoTime() - startNanos) / 1e9 < GyroConstants.kImuCalibrateMinSec) continue;
             pinpoint.update();
-            if (pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY) return true;
+            if (pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY) {
+                // ! 要重新計時：校正比 kPoseLostSec 久，不然接著的 resetOdometry() 會誤判成斷線過
+                lastGoodPoseNanos = SwerveModule.nanoClock.getAsLong();
+                return true;
+            }
         }
         return false;
     }

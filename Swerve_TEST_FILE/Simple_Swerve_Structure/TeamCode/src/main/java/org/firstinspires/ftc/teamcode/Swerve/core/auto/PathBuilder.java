@@ -33,6 +33,7 @@ public final class PathBuilder {
     private final Pose2d startPose;                        // 單位 m / rad
     private final List<Piece> pieces = new ArrayList<>();
     private double[] lastPoint;
+    private int selected = -1;                             // 後面接的設定要給第幾段（從 0 開始）
 
     // =====================================================================
     // 2. 建構子
@@ -139,8 +140,22 @@ public final class PathBuilder {
     }
 
     // =====================================================================
-    // 5. 速度、串接、動作（設定最後一段）
+    // 5. 速度、串接、動作（設定最後一段，或 segment() 選的那一段）
     // =====================================================================
+
+    /** 回頭設定第 number 段（從 1 開始），後面接的設定都給它 */
+    public PathBuilder segment(int number) {
+        if (number < 1 || number > pieces.size()) {
+            throw new IllegalArgumentException("沒有第 " + number + " 段，路線只有 " + pieces.size() + " 段：改過路線的話，動作也要跟著改");
+        }
+        selected = number - 1;
+        return this;
+    }
+
+    /** 路線共有幾段 */
+    public int size() {
+        return pieces.size();
+    }
 
     /** 這段最快多快 (m/s) */
     public PathBuilder speed(double speedMps) {
@@ -164,7 +179,7 @@ public final class PathBuilder {
     public PathBuilder then(PathSegment.Action action) {
         // ! 後面的會蓋掉前面的，而且不會有任何提示，所以直接報錯
         if (lastPiece().action != null) {
-            throw new IllegalStateException("第 " + pieces.size() + " 段寫了兩個 then()，一段只能有一個動作，請合成一個");
+            throw new IllegalStateException("第 " + (selected + 1) + " 段寫了兩個 then()，一段只能有一個動作，請合成一個");
         }
         lastPiece().action = action;
         return this;
@@ -173,6 +188,19 @@ public final class PathBuilder {
     /** 簡單寫法：沒有名稱、不等待的動作 */
     public PathBuilder then(Runnable body) {
         return then(new PathSegment.Action("動作", 0.0, body));
+    }
+
+    /** 這段一開始走就做，車子不會停 */
+    public PathBuilder atStart(Runnable body) {
+        lastPiece().startAction = new PathSegment.Action("動作", 0.0, body);
+        return this;
+    }
+
+    /** 照計畫的速度，走完這段的前 sec 秒做，車子不會停；整段不到 sec 秒就一開始做 */
+    public PathBuilder beforeEnd(double sec, Runnable body) {
+        lastPiece().beforeEndSec = Math.max(0.0, requireFinite(sec));
+        lastPiece().beforeEndAction = new PathSegment.Action("動作", 0.0, body);
+        return this;
     }
 
     // =====================================================================
@@ -247,9 +275,16 @@ public final class PathBuilder {
 
         // 6-5 路點動作、終點
         List<PathSegment.Waypoint> waypoints = new ArrayList<>();
-        for (int i = 0; i < group.size() - 1; i++) {
-            if (group.get(i).action != null) {
-                waypoints.add(new PathSegment.Waypoint(endMeters[i], group.get(i).action));
+        for (int i = 0; i < group.size(); i++) {
+            Piece piece = group.get(i);
+            double startMeters = i == 0 ? 0.0 : endMeters[i - 1];
+            if (piece.startAction != null) waypoints.add(new PathSegment.Waypoint(startMeters, piece.startAction));
+            if (piece.beforeEndAction != null) {
+                waypoints.add(new PathSegment.Waypoint(Math.max(startMeters,
+                        path.progressBefore(endMeters[i], piece.beforeEndSec, gains.maxAccelMps2)), piece.beforeEndAction));
+            }
+            if (piece.action != null && i < group.size() - 1) {
+                waypoints.add(new PathSegment.Waypoint(endMeters[i], piece.action));
             }
         }
         Piece last = group.get(group.size() - 1);
@@ -301,6 +336,7 @@ public final class PathBuilder {
         piece.name = name;
         piece.points = points;
         pieces.add(piece);
+        selected = pieces.size() - 1;
         lastPoint = points[points.length - 1];
         return this;
     }
@@ -315,7 +351,7 @@ public final class PathBuilder {
         if (pieces.isEmpty()) {
             throw new IllegalStateException("要先寫形狀（line、curve、spline、arc、turn），後面才能接設定");
         }
-        return pieces.get(pieces.size() - 1);
+        return pieces.get(selected);
     }
 
     /** 起點 + 中間點 + 終點，全部換成 m */
@@ -398,6 +434,8 @@ public final class PathBuilder {
         boolean passThrough = false;
         double passSpeedMps = Double.POSITIVE_INFINITY;
         PathSegment.Action action;                       // 可為 null
+        PathSegment.Action startAction, beforeEndAction; // 可為 null
+        double beforeEndSec;
 
         /** 走到這一段的 fraction（0 ~ 1）時，車頭要朝哪裡 (rad) */
         double headingAtRad(double fraction, double startRad, double x, double y, double tangentRad) {

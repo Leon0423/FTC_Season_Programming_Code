@@ -13,6 +13,8 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 /** 飛輪：依目標距離查表決定轉速，也可以指定固定轉速 */
 public class Flywheel extends OpBehavior {
@@ -52,6 +54,9 @@ public class Flywheel extends OpBehavior {
     private final int side;                       // 用哪一張表
     private double openLoopPower = 0.0;   // 範圍 0 ~ 1：OPEN_LOOP 模式的功率
     private boolean openLoop = false;     // true = 馬達現在是 RUN_WITHOUT_ENCODER
+    private int shotCount = 0;            // 掉速過幾次
+    private boolean shotDipping = false;  // true = 正在掉速，還沒回升
+    private double shotEdgeRpm = 0.0;     // 掉速中是最低轉速，其他時候是最高轉速
 
     // =====================================================================
     // 2. 建構子
@@ -69,6 +74,13 @@ public class Flywheel extends OpBehavior {
         if (target != null) target.table = side;
         this.motorName = motorName;
         this.direction = direction;
+    }
+
+    /** 每座砲台配一個飛輪，順序跟 Turret.createAll() 一樣 */
+    public static List<Flywheel> createAll(List<Turret> turrets) {
+        if (turrets.size() == 1) return Collections.singletonList(new Flywheel(turrets.get(0)));
+        return Arrays.asList(new Flywheel(turrets.get(0), FlywheelConstants.kMotorName, FlywheelConstants.kDirection, kPairA),
+                new Flywheel(turrets.get(1), FlywheelConstants.kSecondMotorName, FlywheelConstants.kSecondDirection, kPairB));
     }
 
     // =====================================================================
@@ -153,6 +165,21 @@ public class Flywheel extends OpBehavior {
         return targetRpm > 0.0 && Math.abs(getCurrentRpm() - targetRpm) <= FlywheelConstants.kReadyToleranceRpm;
     }
 
+    /** 從 0 開始數射了幾顆（開始送球時呼叫） */
+    public void resetShotCount() {
+        shotCount = 0;
+        shotDipping = false;
+        shotEdgeRpm = 0.0;
+    }
+
+    /**
+     * 數到幾顆
+     * ! 兩顆球貼著出去只會算一顆，等待時一定要加逾時
+     */
+    public int getShotCount() {
+        return shotCount;
+    }
+
     // =====================================================================
     // 4. 生命週期
     // =====================================================================
@@ -161,6 +188,8 @@ public class Flywheel extends OpBehavior {
     public void Init() {
         targetRpm = writtenRpm = 0.0;
         openLoop = false;
+        motor = null;
+        if (!FlywheelConstants.kInstalled) return;
         motor = m_object.hardwareMap.tryGet(DcMotorEx.class, motorName);
         if (motor == null) {
             m_object.reportHardwareWarning("Flywheel", "找不到馬達 \"" + motorName + "\"，已略過");
@@ -183,6 +212,7 @@ public class Flywheel extends OpBehavior {
         targetRpm = resolveTargetRpm();
         double leadRpm = targetRpm + leadRpm();
         if (motor == null) return;
+        countShots();
         if (mode == Mode.OPEN_LOOP) {
             if (!openLoop) motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             openLoop = true;
@@ -214,6 +244,24 @@ public class Flywheel extends OpBehavior {
     // =====================================================================
     // 5. 內部計算
     // =====================================================================
+
+    /** 轉速掉一次算一顆，回升後才數下一顆 */
+    private void countShots() {
+        double rpm = getCurrentRpm();
+        if (shotDipping) {
+            shotEdgeRpm = Math.min(shotEdgeRpm, rpm);
+            if (rpm - shotEdgeRpm < FlywheelConstants.kShotRecoverRpm) return;
+            shotDipping = false;
+            shotEdgeRpm = rpm;
+            return;
+        }
+        // ! 最高只算到目標轉速：加速衝過頭再降回來不是射球
+        shotEdgeRpm = Math.min(Math.max(shotEdgeRpm, rpm), targetRpm);
+        if (shotEdgeRpm - rpm < FlywheelConstants.kShotDropRpm) return;
+        shotCount++;
+        shotDipping = true;
+        shotEdgeRpm = rpm;
+    }
 
     private double resolveTargetRpm() {
         switch (mode) {
