@@ -61,8 +61,8 @@ public class SwerveSubsystem {
     private GoBildaPinpointDriver.EncoderDirection yPodDirection = GyroConstants.kPinpointYPodDirection;
     private double xPodOffsetMm = GyroConstants.kPinpointXPodOffsetMm;
     private double yPodOffsetMm = GyroConstants.kPinpointYPodOffsetMm;
-    private static final double kRebootedMeters = 0.05;
-    private static final double kRebootedRad = Math.toRadians(6.0);  // 同上
+    private static final double kRebootedMeters = 0.05;              // 離 (0, 0, 0) 這麼近 = Pinpoint 重開機了
+    private static final double kRebootedRad = Math.toRadians(6.0);
 
     // 1-4 設定與狀態
     private boolean voltageCompensation = DriveConstants.kAutoVoltageCompensation;

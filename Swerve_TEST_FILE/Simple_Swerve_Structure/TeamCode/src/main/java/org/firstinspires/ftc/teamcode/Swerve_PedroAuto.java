@@ -214,60 +214,81 @@ public class Swerve_PedroAuto extends OpObject {
 
     /** 每圈檢查一次：要不要換到下一個狀態 */
     private void updateSteps() {
-        // 4-1 位置不能相信就停車
-        // ! 不會自己恢復：Pinpoint 斷電重開後位置會從 (0, 0, 0) 重新算，繼續走會走錯地方
-        if (state != State.LOST && pinpoint.isLost()) {
-            stopDriving();
-            flywheels.forEach(Flywheel::stopWheel);
-            intake.setMode(Intake.Mode.OFF);
-            setState(State.LOST);
-        }
+        if (state != State.LOST && pinpoint.isLost()) giveUp();
+        // ! 前三個不能寫成 else if：到點、停留 0 秒、開始對準要在同一圈做完，車子才不會多停一下
+        if (state == State.DRIVING) updateDriving();
+        if (state == State.PAUSING) updatePausing();
+        if (state == State.AIMING) updateAiming();
+        else if (state == State.SPINNING) updateSpinning();
+        else if (state == State.FEEDING) updateFeeding();
+    }
 
-        // 4-2 走路徑中：先做邊走邊做的動作
-        if (state == State.DRIVING) {
-            Step step = steps.get(stepIndex);
-            boolean arrived = !follower.isBusy();
-            step.runDrivingActions(follower.completion());
-            if (arrived || stateSec() > step.timeoutSec) {
-                if (!arrived) {
-                    timeoutCount++;
-                    stopDriving();   // 被擋住時不要一直推
-                }
-                step.runDrivingActions(1.0);
-                if (arrived || !step.onlyWhenArrived) step.onArrive.run();
-                setState(State.PAUSING);
-            }
-        }
+    /**
+     * 4-1 位置不能相信就停車
+     * ! 不會自己恢復：Pinpoint 斷電重開後位置會從 (0, 0, 0) 重新算，繼續走會走錯地方
+     */
+    private void giveUp() {
+        stopDriving();
+        flywheels.forEach(Flywheel::stopWheel);
+        intake.setMode(Intake.Mode.OFF);
+        setState(State.LOST);
+    }
 
-        // 4-3 停留時間到 → 要射球就先射，不然直接下一段
-        if (state == State.PAUSING && stateSec() >= steps.get(stepIndex).pauseSec) {
-            if (steps.get(stepIndex).shoot) {
-                setState(State.AIMING);
-            } else {
-                intake.setMode(Intake.Mode.IDLE);
-                startStep(stepIndex + 1);
-            }
-        }
+    /** 4-2 走路徑中：做邊走邊做的動作；到點或逾時就換停留 */
+    private void updateDriving() {
+        Step step = steps.get(stepIndex);
+        boolean arrived = !follower.isBusy();
+        step.runDrivingActions(follower.completion());
+        if (!arrived && stateSec() <= step.timeoutSec) return;
 
-        // 4-4 射球：對準砲台 → 飛輪加速 → 送球
-        if (state == State.AIMING) {
+        if (!arrived) {
+            timeoutCount++;
+            stopDriving();   // 被擋住時不要一直推
+        }
+        step.runDrivingActions(1.0);
+        if (arrived || !step.onlyWhenArrived) step.onArrive.run();
+        setState(State.PAUSING);
+    }
+
+    /** 4-3 停留時間到：要射球就先射，不然直接下一段 */
+    private void updatePausing() {
+        Step step = steps.get(stepIndex);
+        if (stateSec() < step.pauseSec) return;
+        if (step.shoot) {
+            setState(State.AIMING);
+        } else {
             intake.setMode(Intake.Mode.IDLE);
-            double sec = stateSec();
-            if (sec >= (stepIndex < 0 ? kStartAimSettleSec : kAimSettleSec) && turrets.stream().allMatch(t -> t.isAtTarget(TurretConstants.kReadyToleranceDeg)) || sec >= kAimTimeoutSec) {
-                for (Flywheel wheel : flywheels) {
-                    if (aim.hasDistance()) wheel.spinByDistance();
-                    else wheel.spinAt(FlywheelConstants.kNoTargetRpm);
-                }
-                setState(State.SPINNING);
-            }
-        } else if (state == State.SPINNING && (flywheels.stream().allMatch(Flywheel::isAtSpeed) || stateSec() >= kSpinTimeoutSec)) {
-            intake.setMode(Intake.Mode.SHOOT);
-            setState(State.FEEDING);
-        } else if (state == State.FEEDING && stateSec() >= kFeedSec) {
-            intake.setMode(Intake.Mode.IDLE);
-            flywheels.forEach(Flywheel::stopWheel);
             startStep(stepIndex + 1);
         }
+    }
+
+    /** 4-4 射球一：等砲台對準，再讓飛輪加速 */
+    private void updateAiming() {
+        intake.setMode(Intake.Mode.IDLE);
+        double settleSec = stepIndex < 0 ? kStartAimSettleSec : kAimSettleSec;
+        boolean aimed = stateSec() >= settleSec
+                && turrets.stream().allMatch(t -> t.isAtTarget(TurretConstants.kReadyToleranceDeg));
+        if (!aimed && stateSec() < kAimTimeoutSec) return;
+        for (Flywheel wheel : flywheels) {
+            if (aim.hasDistance()) wheel.spinByDistance();
+            else wheel.spinAt(FlywheelConstants.kNoTargetRpm);
+        }
+        setState(State.SPINNING);
+    }
+
+    /** 4-5 射球二：轉速到了就送球 */
+    private void updateSpinning() {
+        if (!flywheels.stream().allMatch(Flywheel::isAtSpeed) && stateSec() < kSpinTimeoutSec) return;
+        intake.setMode(Intake.Mode.SHOOT);
+        setState(State.FEEDING);
+    }
+
+    /** 4-6 射球三：送完就走下一段 */
+    private void updateFeeding() {
+        if (stateSec() < kFeedSec) return;
+        intake.setMode(Intake.Mode.IDLE);
+        flywheels.forEach(Flywheel::stopWheel);
+        startStep(stepIndex + 1);
     }
 
     /** 開始第 index 段 */

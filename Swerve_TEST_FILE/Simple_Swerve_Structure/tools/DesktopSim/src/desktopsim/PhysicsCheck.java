@@ -1823,6 +1823,11 @@ public final class PhysicsCheck {
         check("正面 60 in，左右容許", AimTarget.openingToleranceDeg(left, -4.5, 59), "°", 7, 9);
         check("正側面 60 in，左右容許", AimTarget.openingToleranceDeg(left, 55.5, -1), "°", 0.5, 2);
         count("車子在開口裡面不會當掉", AimTarget.openingToleranceDeg(left, 55.5, 59) == 0);
+        AimTarget oneTurret = new AimTarget((SwerveSubsystem) null, Alliance.BLUE);
+        oneTurret.addTurret(TurretConstants.kMain);
+        AimTarget.RobotState side = new AimTarget.RobotState(20, 20, Math.toRadians(90));
+        double[] sidePivot = side.pivot(TurretConstants.kMain);
+        count("容許角度從砲台轉軸算，不是車子中心", oneTurret.getOpeningToleranceDeg(side) == AimTarget.openingToleranceDeg(left, sidePivot[0], sidePivot[1]));
     }
 
     /** 車上真正的 AimTarget：轉軸偏移從車子中心算起，車頭轉到哪個方向都要瞄得中 */

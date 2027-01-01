@@ -152,7 +152,7 @@ final class oneShooter_Constants extends RobotConfig {
         // ! 起步時電壓掉太多（13 V 掉到 10 V）、螢幕閃或 Hub 重開 → 降；覺得起步太慢 → 升。範圍 0.3 ~ 1
         // TODO: 換機器（重量、電池）要重新確認
         oi.kTeleMaxPushPower = 0.7;
-        // 5-3 dpad 調速：速度 = 搖桿 × (百分比 / 100) × 物理最高速度（2-1、2-2-2）
+        // 5-3 dpad 調速：速度 = 搖桿 × (百分比 / 100) × 12 V 全功率可達速度（kMaxAchievableSpeedMps）
         oi.kDriveSpeedStartPercent = 100.0;  // 平移開場百分比
         oi.kTurnSpeedStartPercent = 100.0;   // 旋轉開場百分比
         oi.kSpeedStepPercent = 10.0;         // 每按一下加減幾 %
@@ -238,7 +238,7 @@ final class oneShooter_Constants extends RobotConfig {
         flywheel.kPairARpm = new double[]{2800, 3400, 4000};
         flywheel.kSecondDistanceInches = new double[]{22.4, 48.8, 72.6};
         flywheel.kSecondRpm = new double[]{2800, 3400, 4000};
-        // 角度修正：查完距離表再加多少 RPM。角度 = 從開口看車子在哪（正前方 0、往左為正），兩格中間直線補
+        // 角度修正：查完距離表再加多少 RPM。角度 = 站在車子面向籃框，車子偏哪一邊（正前方 0、偏左為正），兩格中間直線補
         // TODO: 實車量：同一距離換角度射，跟正前方差多少就填多少；換籃框或射手要重量
         flywheel.kAngleDeg = new double[]{-60.0, -30.0, 0.0, 30.0, 60.0};   // 單位 deg，由小到大
         flywheel.kAngleRpm = new double[]{0.0, 0.0, 0.0, 0.0, 0.0};         // 單砲台；範圍 -500 ~ 500

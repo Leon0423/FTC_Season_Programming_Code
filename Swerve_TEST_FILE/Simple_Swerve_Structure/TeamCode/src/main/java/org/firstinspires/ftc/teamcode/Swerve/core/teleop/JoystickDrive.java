@@ -37,7 +37,7 @@ public final class JoystickDrive {
     private boolean driving = false;                    // true = 平移搖桿正在推
 
     // 1-3-2 搖桿全推的輪速（單位 m/s）
-    // ! 用量到的 kS、kV 反推，全推才真的是功率 1.0；用馬達規格的空轉轉速算，只會給到 0.96
+    // 用量到的 kS、kV 反推，全推剛好是功率 1.0
     private static final double kFullStickMps = DriveConstants.kMaxAchievableSpeedMps;
 
     // 1-4 速度百分比（全速 = 100%）
@@ -105,6 +105,7 @@ public final class JoystickDrive {
         deadbandTurn = applyDeadband(turnIn);
 
         // 2-3 搖桿 → 目標速度：× 最高速度 × 速度百分比
+        double dt = SwerveMath.clampDtSec(dtSec);
         double maxMps = kFullStickMps * (driveSpeedPercent / 100.0)
                 / Math.max(1.0, Math.hypot(deadbandX, deadbandY));
         double stickX = deadbandX * maxMps;
@@ -116,27 +117,26 @@ public final class JoystickDrive {
             // 2-4-1 Field-centric：搖桿向量轉 +駕駛視角，變成場地座標
             limitTranslation(stickX * driverForwardCos - stickY * driverForwardSin,
                     stickX * driverForwardSin + stickY * driverForwardCos,
-                    velXMps, velYMps, SwerveMath.clampDtSec(dtSec));
+                    velXMps, velYMps, dt);
         } else {
             // 2-4-2 Robot-centric：搖桿就是車身座標，實測速度轉成車身座標
             double cos = Math.cos(headingRad), sin = Math.sin(headingRad);
             limitTranslation(stickX, stickY,
-                    velXMps * cos + velYMps * sin, -velXMps * sin + velYMps * cos,
-                    SwerveMath.clampDtSec(dtSec));
+                    velXMps * cos + velYMps * sin, -velXMps * sin + velYMps * cos, dt);
         }
+        double stickMps = Math.hypot(stickX, stickY), velMps = Math.hypot(velXMps, velYMps);
+        limitDecel(lastVxMps, lastVyMps, velMps, dt);
 
-        limitDecel(lastVxMps, lastVyMps, Math.hypot(velXMps, velYMps), SwerveMath.clampDtSec(dtSec));
-
-        // 2-5 旋轉：heading hold→ 反打保護
+        // 2-5 旋轉：鎖車頭 → 反打保護
         double omega = deadbandTurn * kFullStickMps / DriveConstants.kDriveBaseRadiusMeters
                 * (turnSpeedPercent / 100.0);
         // 2-5-1 邊走邊轉：先替平移留一部分輪速（kTurnReserve），剩下的才給旋轉
-        double spareMps = kFullStickMps - kTurnReserve * Math.hypot(stickX, stickY);
+        double spareMps = kFullStickMps - kTurnReserve * stickMps;
         double maxOmega = spareMps / DriveConstants.kDriveBaseRadiusMeters;
         omega = SwerveMath.clamp(omega, -maxOmega, maxOmega);
         omega = applyHeadingHold(omega, deadbandTurn == 0.0, headingRad, velOmegaRadPerSec, dtSec);
         // ! holdScale 每圈都要呼叫（會記住停穩了沒），不能只在鎖車頭時才呼叫
-        double holdScale = holdScale(Math.hypot(stickX, stickY), Math.hypot(velXMps, velYMps));
+        double holdScale = holdScale(stickMps, velMps);
         if (holdingHeading) omega *= holdScale;
         omegaRadPerSec = limitTurnReversal(omega, velOmegaRadPerSec);
     }
@@ -344,7 +344,7 @@ public final class JoystickDrive {
         // ! 出死區後慢慢加到全力（容許誤差的 2 倍時）：一出死區就全力的話，低速時輪子會來回抖
         errorRad *= Math.min(1.0, Math.abs(errorRad) / OIConstants.kHeadingHoldToleranceRad - 1.0);
         double maxOmega = OIConstants.kHeadingHoldMaxAngularSpeedRadiansPerSecond;
-        return Math.max(-maxOmega, Math.min(maxOmega, headingHoldKp * errorRad));
+        return SwerveMath.clamp(headingHoldKp * errorRad, -maxOmega, maxOmega);
     }
 
     /**
@@ -370,7 +370,7 @@ public final class JoystickDrive {
 
     /** 速度百分比限制在最低 ~ 最高之間 */
     private static double clampSpeedPercent(double percent) {
-        return Math.max(OIConstants.kSpeedMinPercent, Math.min(OIConstants.kSpeedMaxPercent, percent));
+        return SwerveMath.clamp(percent, OIConstants.kSpeedMinPercent, OIConstants.kSpeedMaxPercent);
     }
 
     // =====================================================================
