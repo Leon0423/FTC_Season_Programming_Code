@@ -13,3 +13,5 @@ max_concurrency = 1
 [adapters.backlog.scripts]
 sync = "sh .agents/adapters/backlog-sync"
 done = "sh .agents/adapters/backlog-done"
+add = "sh .agents/adapters/backlog-unsupported"
+edit = "sh .agents/adapters/backlog-unsupported"
