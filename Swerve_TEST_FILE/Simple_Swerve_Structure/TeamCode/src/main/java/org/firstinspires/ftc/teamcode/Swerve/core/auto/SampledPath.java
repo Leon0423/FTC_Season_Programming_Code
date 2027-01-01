@@ -349,10 +349,9 @@ public final class SampledPath {
     /** 圓角：從 before 的終點平滑接到 after 的起點 */
     static double[][] roundCorner(double[][] before, double[][] after) {
         double inRad = endDirectionRad(before), outRad = startDirectionRad(after);
-        double turnRad = cornerRad(before, after);
+        double halfCos = Math.cos(cornerRad(before, after) / 4.0);
         double[] from = before[before.length - 1], to = after[0];
-        double handle = distance(from, to) * (4.0 / 3.0) * Math.tan(turnRad / 4.0)
-                / (2.0 * Math.sin(turnRad / 2.0));
+        double handle = distance(from, to) / (3.0 * halfCos * halfCos);   // 最接近圓弧的控制點距離
         return bezier(new double[][]{
                 from,
                 {from[0] + handle * Math.cos(inRad), from[1] + handle * Math.sin(inRad)},

@@ -92,7 +92,8 @@ public final class ShotLog {
         this(folder, null, null, null, null, side, config);
     }
 
-    private ShotLog(File folder, SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel, int side, TurretConfig config) {
+    private ShotLog(File folder, SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel,
+                    int side, TurretConfig config) {
         this.folder = folder;
         this.side = side;
         this.config = config;
@@ -162,7 +163,8 @@ public final class ShotLog {
         } else {
             AimTarget.RobotState robot = aim.getRobot();
             double[] point = turret.getTarget().getPoint();
-            Shot shot = add(aim.getAlliance(), aim.getHalf(), robot.xInches, robot.yInches, Math.toDegrees(robot.headingRad),
+            Shot shot = add(aim.getAlliance(), aim.getHalf(),
+                    robot.xInches, robot.yInches, Math.toDegrees(robot.headingRad),
                     point[0], point[1], testRpm, flywheel.getCurrentRpm());
             show(String.format("記下第 %d 號：%.0f cm，%.0f RPM", shot.id, shot.getDistanceCm(), testRpm));
         }
@@ -175,7 +177,8 @@ public final class ShotLog {
 
     /** ! 只跑手動時程式以為車子在 TeleOpStartConstants，沒有真的擺在那裡的話，記下來的位置全部是錯的 */
     private boolean isPlaceKnown() {
-        return placed || swerve.wasStartPoseFromAuto() || TeleOpStartConstants.kStartXInches != 0.0 || TeleOpStartConstants.kStartYInches != 0.0;
+        return placed || swerve.wasStartPoseFromAuto()
+                || TeleOpStartConstants.kStartXInches != 0.0 || TeleOpStartConstants.kStartYInches != 0.0;
     }
 
     /** 2-4 把算出來的換上去，離開實測，馬上試射（還沒有寫進程式） */
@@ -193,7 +196,8 @@ public final class ShotLog {
 
     /** true = 現在用的就是算出來的這一組 */
     public boolean isApplied() {
-        return !testing && fit.problem.isEmpty() && Flywheel.getRpmOffset() == 0.0 && Flywheel.isTable(side, fit.tableInches, fit.tableRpm);
+        return !testing && fit.problem.isEmpty() && Flywheel.getRpmOffset() == 0.0
+                && Flywheel.isTable(side, fit.tableInches, fit.tableRpm);
     }
 
     /** true = 裝在車上的程式（常數檔編譯進來的值）就是這一組，不用再重新安裝 */
@@ -204,7 +208,9 @@ public final class ShotLog {
 
     /** 2-5 沒有滑桿的轉速表放回常數檔的值 */
     public static void resetToConstants() {
-        for (int side = Flywheel.kSingle; side <= Flywheel.kPairB; side++) Flywheel.setTable(side, constantInches(side), constantRpm(side));
+        for (int side = Flywheel.kSingle; side <= Flywheel.kPairB; side++) {
+            Flywheel.setTable(side, constantInches(side), constantRpm(side));
+        }
     }
 
     private static double[] constantInches(int side) {
@@ -219,15 +225,13 @@ public final class ShotLog {
 
     /** 2-6 車子在這裡，算出來要幾 RPM；還不能算時是 NaN */
     public double fitHere() {
+        if (!fit.problem.isEmpty()) return Double.NaN;
         Pose2d pose = swerve.getPose();
-        double x = DistanceUnit.METER.toInches(pose.getX()), y = DistanceUnit.METER.toInches(pose.getY());
-        return fit.problem.isEmpty() ? Flywheel.rpmForDistance(fit.tableInches, fit.tableRpm,
-                distanceInches(aim.getAlliance(), getHalf(), x, y, pose.getHeading()))
-                + angleRpm(aim.getAlliance(), getHalf(), x, y, pose.getHeading()) : Double.NaN;
-    }
-
-    private int getHalf() {
-        return AimTarget.pickHalf(DistanceUnit.METER.toInches(swerve.getPose().getX()), aim.getHalf());
+        AimTarget.RobotState robot = new AimTarget.RobotState(DistanceUnit.METER.toInches(pose.getX()),
+                DistanceUnit.METER.toInches(pose.getY()), pose.getHeading());
+        int half = AimTarget.pickHalf(robot.xInches, aim.getHalf());
+        double inches = distanceInches(aim.getAlliance(), half, robot);
+        return Flywheel.rpmForDistance(fit.tableInches, fit.tableRpm, inches) + angleRpm(aim.getAlliance(), half, robot);
     }
 
     /** 記錄或說明有變時呼叫一次：重新算，交給網頁 */
@@ -247,7 +251,8 @@ public final class ShotLog {
         int id = 1;
         for (Shot shot : shots) id = Math.max(id, shot.id + 1);
         for (Shot shot : removed) id = Math.max(id, shot.id + 1);
-        Shot shot = new Shot(config, id, System.currentTimeMillis(), alliance, half, xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm);
+        Shot shot = new Shot(config, id, System.currentTimeMillis(), alliance, half, xInches, yInches, headingDeg,
+                aimXInches, aimYInches, rpm, actualRpm);
         shots.add(shot);
         save();
         return shot;
@@ -302,7 +307,8 @@ public final class ShotLog {
         if (!file.exists() && half.exists()) file = half;
         if (!file.exists()) return;
         int bad = 0;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             reader.readLine();   // 標題
             for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                 if (line.trim().isEmpty()) continue;
@@ -327,7 +333,8 @@ public final class ShotLog {
     /** 現在的檔案改名（加上時間） */
     private boolean keepOldFile() {
         File file = file("");
-        if (!file.exists() || file.renameTo(new File(folder, kFileNames[side] + "_" + System.currentTimeMillis() + ".csv"))) return true;
+        File old = new File(folder, kFileNames[side] + "_" + System.currentTimeMillis() + ".csv");
+        if (!file.exists() || file.renameTo(old)) return true;
         problem = "舊的記錄檔改不了名，沒有清掉";
         return false;
     }
@@ -360,9 +367,9 @@ public final class ShotLog {
         double[] baseRpm = new double[count];   // 扣掉角度修正後的轉速，距離表用這個算
         for (int i = 0; i < count; i++) {
             Shot shot = shots.get(i);
-            baseRpm[i] = shot.rpm - angleRpm(shot.alliance, shot.half, shot.xInches, shot.yInches, Math.toRadians(shot.headingDeg));
+            baseRpm[i] = shot.rpm - angleRpm(shot.alliance, shot.half, shot.robot);
             // ! 距離要量到比賽時會瞄的那一點，不是試射時瞄的點，比賽時才會查到一樣的轉速
-            fit.inches[i] = distanceInches(shot.alliance, shot.half, shot.xInches, shot.yInches, Math.toRadians(shot.headingDeg));
+            fit.inches[i] = distanceInches(shot.alliance, shot.half, shot.robot);
         }
         double[][] table = tableOf(fit.inches, baseRpm, -1);
         if (count < kMinShots) {
@@ -392,10 +399,12 @@ public final class ShotLog {
         double[] dist = new double[order.size()], rpm = new double[order.size()];
         int size = 0;
         for (int from = 0, to; from < order.size(); from = to) {
-            double sumInches = 0.0, sumRpm = 0.0;
-            for (to = from; to < order.size() && toCm(inches[order.get(to)] - inches[order.get(from)]) <= kSameSpotCm; to++) {
-                sumInches += inches[order.get(to)];
-                sumRpm += baseRpm[order.get(to)];
+            double sumInches = 0.0, sumRpm = 0.0, nearest = inches[order.get(from)];
+            for (to = from; to < order.size(); to++) {
+                int shot = order.get(to);
+                if (toCm(inches[shot] - nearest) > kSameSpotCm) break;
+                sumInches += inches[shot];
+                sumRpm += baseRpm[shot];
             }
             dist[size] = Math.round(sumInches / (to - from) * 10.0) / 10.0;
             rpm[size++] = Math.round(sumRpm / (to - from));
@@ -404,27 +413,20 @@ public final class ShotLog {
     }
 
     /** 車子在這裡時，砲台轉軸到瞄準點的距離 (in)，算法跟比賽時一樣 */
-    private double distanceInches(Alliance alliance, int half, double xInches, double yInches, double headingRad) {
-        AimTarget.RobotState robot = new AimTarget.RobotState();
-        robot.xInches = xInches;
-        robot.yInches = yInches;
-        robot.headingRad = headingRad;
+    private double distanceInches(Alliance alliance, int half, AimTarget.RobotState robot) {
         double[] point = AimTarget.openingInHalf(alliance, half), pivot = robot.pivot(config);
         // ! 雙點時每座瞄的不是正中央，要跟 AimTarget 用同一點，不然查到的轉速會差幾十 RPM
         double gap = aim == null || side == Flywheel.kSingle ? 0.0 : aim.getPairGapInches();
         if (gap > 0.0) {
-            int pairSide = AimTarget.pickSide(point, robot.pivot(TurretConstants.kPairA), robot.pivot(TurretConstants.kPairB), 0, gap);
+            int pairSide = AimTarget.pickSide(point, robot.pivot(TurretConstants.kPairA),
+                    robot.pivot(TurretConstants.kPairB), 0, gap);
             point = AimTarget.splitGoal(point, pairSide, gap)[side == Flywheel.kPairA ? 0 : 1];
         }
         return Math.hypot(point[0] - pivot[0], point[1] - pivot[1]);
     }
 
     /** 車子在這裡時的角度修正 (RPM) */
-    private double angleRpm(Alliance alliance, int half, double xInches, double yInches, double headingRad) {
-        AimTarget.RobotState robot = new AimTarget.RobotState();
-        robot.xInches = xInches;
-        robot.yInches = yInches;
-        robot.headingRad = headingRad;
+    private double angleRpm(Alliance alliance, int half, AimTarget.RobotState robot) {
         return Flywheel.angleRpm(side, AimTarget.seenDeg(alliance, half, robot.pivot(config)));
     }
 
@@ -436,44 +438,70 @@ public final class ShotLog {
     public JSONObject toJson(String note, Fit fit) {
         try {
             JSONArray list = new JSONArray(), opening = new JSONArray();
-            for (int i = 0; i < shots.size(); i++) {
-                Shot shot = shots.get(i);
-                JSONObject one = new JSONObject().put("id", shot.id).put("time", shot.timeMs).put("red", shot.alliance == Alliance.RED)
-                        .put("x", shot.xInches).put("y", shot.yInches).put("deg", shot.headingDeg).put("aimX", shot.aimXInches).put("aimY", shot.aimYInches)
-                        .put("seen", numbers(shot.seenAim)).put("rpm", shot.rpm).put("actual", shot.actualRpm).put("testCm", shot.getDistanceCm())
-                        .put("cm", toCm(fit.inches[i])).put("angle", AimTarget.seenFromOpening(AimTarget.toOpening(shot.alliance, shot.half, shot.xInches, shot.yInches))[0])
-                        .put("doubt", Math.abs(fit.offRpm[i]) > kDoubtRpm);
-                if (!Double.isNaN(fit.offRpm[i])) one.put("off", fit.offRpm[i]);
-                list.put(one);
-            }
+            for (int i = 0; i < shots.size(); i++) list.put(shotJson(shots.get(i), fit.inches[i], fit.offRpm[i]));
             for (double[] corner : AimConstants.kOpeningInches) opening.put(numbers(corner));
-            JSONObject json = new JSONObject().put("list", list).put("opening", opening).put("canUndo", !removed.isEmpty())
+            JSONObject json = new JSONObject()
+                    .put("list", list)
+                    .put("opening", opening)
+                    .put("canUndo", !removed.isEmpty())
                     .put("side", side == Flywheel.kPairB ? 1 : 0)
-                    .put("prefix", side == Flywheel.kSingle ? "" : side == Flywheel.kPairA ? "PairA" : "Second").put("note", problem.isEmpty() ? note : "! " + problem).put("problem", fit.problem);
+                    .put("prefix", side == Flywheel.kSingle ? "" : side == Flywheel.kPairA ? "PairA" : "Second")
+                    .put("note", problem.isEmpty() ? note : "! " + problem)
+                    .put("problem", fit.problem);
             if (!fit.problem.isEmpty()) return json;
-            JSONArray curve = new JSONArray();
-            double near = fit.tableInches[0], far = fit.tableInches[fit.tableInches.length - 1];
-            for (int i = 0; i <= 40; i++) {
-                double at = near + (far - near) * i / 40;
-                curve.put(new JSONArray().put(toCm(at)).put(Flywheel.rpmForDistance(fit.tableInches, fit.tableRpm, at)));
-            }
-            return json.put("curve", curve).put("tableIn", numbers(fit.tableInches)).put("tableRpm", numbers(fit.tableRpm));
+            return json.put("curve", curveJson(fit))
+                    .put("tableIn", numbers(fit.tableInches))
+                    .put("tableRpm", numbers(fit.tableRpm));
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
     }
 
+    /** offRpm = 跟其他筆猜的差多少，NaN = 沒得猜 */
+    private static JSONObject shotJson(Shot shot, double inches, double offRpm) throws JSONException {
+        JSONObject json = new JSONObject()
+                .put("id", shot.id)
+                .put("time", shot.timeMs)
+                .put("red", shot.alliance == Alliance.RED)
+                .put("x", shot.robot.xInches)
+                .put("y", shot.robot.yInches)
+                .put("deg", shot.headingDeg)
+                .put("aimX", shot.aimXInches)
+                .put("aimY", shot.aimYInches)
+                .put("seen", numbers(shot.seenAim))
+                .put("rpm", shot.rpm)
+                .put("actual", shot.actualRpm)
+                .put("testCm", shot.getDistanceCm())
+                .put("cm", toCm(inches))
+                .put("angle", AimTarget.seenDeg(shot.alliance, shot.half, shot.pivot))   // 跟角度修正查表用的同一個角度
+                .put("doubt", Math.abs(offRpm) > kDoubtRpm);
+        return Double.isNaN(offRpm) ? json : json.put("off", offRpm);
+    }
+
+    /** 畫曲線用的 41 個點 {距離 cm, RPM} */
+    private static JSONArray curveJson(Fit fit) throws JSONException {
+        JSONArray curve = new JSONArray();
+        double near = fit.tableInches[0], far = fit.tableInches[fit.tableInches.length - 1];
+        for (int i = 0; i <= 40; i++) {
+            double at = near + (far - near) * i / 40;
+            curve.put(new JSONArray().put(toCm(at)).put(Flywheel.rpmForDistance(fit.tableInches, fit.tableRpm, at)));
+        }
+        return curve;
+    }
+
     /** Driver Hub 上的實測畫面；label = 哪一座（單砲台是空字串） */
     public void addTelemetry(Telemetry telemetry, String label) {
         if (!testing) {
-            telemetry.addLine("電腦網頁「調整 → 實測」可以量最近、最遠的轉速，" + label + "已記 " + shots.size() + " 筆");
+            telemetry.addLine("電腦網頁「調整 → 實測」可以量最近、最遠的轉速，"
+                    + label + "已記 " + shots.size() + " 筆");
             if (!note.isEmpty()) telemetry.addLine(note);
             return;
         }
         AimTarget.RobotState robot = aim.getRobot();
         telemetry.addLine("【實測中" + label + "】在電腦網頁記錄、結束");
         telemetry.addData("轉速（十字鍵 上下 100、左右 50）", "%.0f RPM，實際 %.0f", testRpm, flywheel.getCurrentRpm());
-        telemetry.addData("車子", "x %.1f  y %.1f cm，車頭 %.0f°，離瞄準點 %.0f cm", toCm(robot.xInches), toCm(robot.yInches),
+        telemetry.addData("車子", "x %.1f  y %.1f cm，車頭 %.0f°，離瞄準點 %.0f cm",
+                toCm(robot.xInches), toCm(robot.yInches),
                 Math.toDegrees(robot.headingRad), toCm(turret.getTarget().getDistanceInches()));
         telemetry.addData("這裡左右容許", "±%.1f°", aim.getOpeningToleranceDeg());
         telemetry.addData("已記", "%d 筆%s", shots.size(), fit.problem.isEmpty() ? "，可以套用了" : "，" + fit.problem);
@@ -487,16 +515,12 @@ public final class ShotLog {
         return list;
     }
 
-    // =====================================================================
-    // 7. 內部計算
-    // =====================================================================
-
     private static double toCm(double inches) {
         return DistanceUnit.INCH.toCm(inches);
     }
 
     // =====================================================================
-    // 8. 內部類別：Shot、Fit
+    // 7. 內部類別：Shot、Fit
     // =====================================================================
 
     /** 一筆記錄 */
@@ -505,12 +529,13 @@ public final class ShotLog {
         final long timeMs;
         final Alliance alliance;
         final int half;
-        final double xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm;
-        final double[] pivot;
+        final AimTarget.RobotState robot;      // 車子在哪裡
+        final double headingDeg, aimXInches, aimYInches, rpm, actualRpm;
+        final double[] pivot;                  // 砲台轉軸在哪裡（in）
         final double[] seenAim;
 
-        Shot(TurretConfig config, int id, long timeMs, Alliance alliance, int half, double xInches, double yInches, double headingDeg,
-             double aimXInches, double aimYInches, double rpm, double actualRpm) {
+        Shot(TurretConfig config, int id, long timeMs, Alliance alliance, int half,
+             double xInches, double yInches, double headingDeg, double aimXInches, double aimYInches, double rpm, double actualRpm) {
             for (double value : new double[]{xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm}) {
                 if (Double.isNaN(value) || Double.isInfinite(value)) throw new IllegalArgumentException("不是數字");
             }
@@ -519,18 +544,13 @@ public final class ShotLog {
             this.timeMs = timeMs;
             this.alliance = alliance;
             this.half = half;
-            this.xInches = xInches;
-            this.yInches = yInches;
             this.headingDeg = headingDeg;
             this.aimXInches = aimXInches;
             this.aimYInches = aimYInches;
             this.rpm = rpm;
             this.actualRpm = actualRpm;
             seenAim = AimTarget.toOpening(alliance, half, aimXInches, aimYInches);
-            AimTarget.RobotState robot = new AimTarget.RobotState();
-            robot.xInches = xInches;
-            robot.yInches = yInches;
-            robot.headingRad = Math.toRadians(headingDeg);
+            robot = new AimTarget.RobotState(xInches, yInches, Math.toRadians(headingDeg));
             pivot = robot.pivot(config);
         }
 
@@ -541,7 +561,7 @@ public final class ShotLog {
 
         String toCsv() {
             return String.format(Locale.US, "%d,%d,%s,%d,%.3f,%.3f,%.2f,%.3f,%.3f,%.0f,%.0f", id, timeMs, alliance, half,
-                    xInches, yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm);
+                    robot.xInches, robot.yInches, headingDeg, aimXInches, aimYInches, rpm, actualRpm);
         }
 
         static Shot parse(TurretConfig config, String line) {

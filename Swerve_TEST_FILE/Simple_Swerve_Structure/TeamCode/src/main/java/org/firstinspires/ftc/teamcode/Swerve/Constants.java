@@ -215,7 +215,7 @@ public class Constants {
         // 5-2-3 旋轉反打（鎖死，不調）：車子還在往另一邊快轉時先煞車，慢於此角速度才開始反推
         public static final double kTeleMaxReverseLeadRadPerSec = 8.0;
 
-        // 5-3 dpad 調速：速度 = 搖桿 × (百分比 / 100) × 物理最高速度（2-1、2-2-2）
+        // 5-3 dpad 調速：速度 = 搖桿 × (百分比 / 100) × 12 V 全功率可達速度（kMaxAchievableSpeedMps）
         public static final double kDriveSpeedStartPercent = RobotConfig.current.oi.kDriveSpeedStartPercent;
         public static final double kTurnSpeedStartPercent = RobotConfig.current.oi.kTurnSpeedStartPercent;
         public static final double kSpeedStepPercent = RobotConfig.current.oi.kSpeedStepPercent;

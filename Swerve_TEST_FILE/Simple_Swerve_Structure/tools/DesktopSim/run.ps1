@@ -5,7 +5,7 @@
 # （兩個選項的設定檔在專案最外層的 .run 資料夾）
 #
 #   .\run.ps1              一次全開（跟點兩下 run.bat 一樣）→ http://localhost:8099，網頁會問要練習還是接機器
-#   .\run.ps1 web 8790     只開遙控模擬器，可以換 port → http://localhost:8780
+#   .\run.ps1 web 8790     只開遙控模擬器，8790 = port，不寫是 8780 → http://localhost:8790
 #   .\run.ps1 tuner        只開調參練習，沒有「問 AI」→ http://localhost:8099
 #   .\run.ps1 check        不開網頁，每台車各跑一遍數值檢查（改完 Swerve 程式後跑這個）
 #                           全部通過 → 結束代碼 0；有不通過 → 1
