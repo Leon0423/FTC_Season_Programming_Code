@@ -9,10 +9,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import org.firstinspires.ftc.teamcode.robot.RobotConfig;
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
-import org.firstinspires.ftc.teamcode.Swerve.Constants.ModuleConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;

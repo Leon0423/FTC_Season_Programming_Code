@@ -25,7 +25,7 @@ import org.firstinspires.ftc.teamcode.Swerve.core.auto.PathSegment;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SampledPath;
 import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
 import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
-import org.firstinspires.ftc.teamcode.robot.RobotConfig;
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;

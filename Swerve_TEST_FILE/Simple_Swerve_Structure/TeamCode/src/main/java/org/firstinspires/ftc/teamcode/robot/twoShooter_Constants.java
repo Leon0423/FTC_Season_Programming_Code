@@ -4,6 +4,7 @@ import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
@@ -13,9 +14,9 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstan
  * 分區：1. 輪子與轉向伺服　2. 尺寸、速度、pod　3. 里程計與 IMU　4. 自寫自動　5. 手動手感　6. Pedro　7. 進球　8. 飛輪　9. 瞄準　10. 砲台　11. 相機　12. 自動射球
  * ! 標了「鎖死，不調」的值各車共用，在 Constants、SubsystemConstants、PedroConstants 裡
  */
-final class twoShooter_Constants extends RobotConfig {
+public final class twoShooter_Constants extends RobotConfig {
 
-    twoShooter_Constants() {
+    public twoShooter_Constants() {
         // =====================================================================
         // 1. 底盤：輪子與轉向伺服
         // =====================================================================

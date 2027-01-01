@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.Swerve.pedro;
 
-import org.firstinspires.ftc.teamcode.robot.RobotConfig;
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import com.pedropathing.algorithm.Algorithm;
 import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.algorithm.ForesightConfig;

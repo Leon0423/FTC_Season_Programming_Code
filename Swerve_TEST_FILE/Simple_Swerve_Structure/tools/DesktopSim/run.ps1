@@ -92,6 +92,15 @@ if ($Mode -eq 'all') {
 # 2. 編譯：-sourcepath 只會編譯用到的 TeamCode 類別；stub = 電腦上沒有的 Android 類別的替身
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
+# 車的清單：跟 TeamCode/build.gradle 一樣，照 robot 資料夾裡的檔案寫出 robot/config/RobotList.java
+$news = ($robots | ForEach-Object { "new org.firstinspires.ftc.teamcode.robot.${_}_Constants()" }) -join ', '
+$robotList = Join-Path $main 'java\org\firstinspires\ftc\teamcode\robot\config\RobotList.java'
+$robotCode = @(
+    'package org.firstinspires.ftc.teamcode.robot.config;', '',
+    '// ! 自動產生，不要手改：照 robot/ 裡的 <車名>_Constants.java 寫出來',
+    'final class RobotList {', '    static RobotConfig[] create() {',
+    "        return new RobotConfig[]{$news};", '    }', '}', '') -join "`n"
+if (-not (Test-Path $robotList) -or [IO.File]::ReadAllText($robotList).Replace("`r", '') -cne $robotCode) { [IO.File]::WriteAllText($robotList, $robotCode) }
 $sources = (Join-Path $here 'src'), (Join-Path $here 'stub'), (Join-Path $main 'java')
 # 替身要全部明白列出來：有些只有 SDK 的 jar 會用到，javac 自己找不到
 $programs = @(Get-ChildItem -Path (Join-Path $here 'stub') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName }) +

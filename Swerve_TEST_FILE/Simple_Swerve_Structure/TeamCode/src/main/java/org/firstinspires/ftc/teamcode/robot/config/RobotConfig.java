@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.robot;
+package org.firstinspires.ftc.teamcode.robot.config;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
@@ -16,9 +16,9 @@ import java.io.IOException;
 import java.io.Writer;
 
 /**
- * 每台車要填哪些參數，以及現在是哪一台；數值填在 <車名>_Constants.java
+ * 每台車要填哪些參數，以及現在是哪一台；數值填在 robot/<車名>_Constants.java
  * 分區：1. 選車　2. 參數欄位
- * ! 新增一台：複製一份 <車名>_Constants.java、類別一起改名、改數字，再加進 kRobots
+ * * 新增一台：在 robot/ 複製一份 <車名>_Constants.java、類別一起改名、改數字就好，清單建置時自動產生
  */
 public class RobotConfig {
 
@@ -28,7 +28,7 @@ public class RobotConfig {
 
     // * Control Hub 上是 /sdcard/FIRST/robot.txt，重新安裝程式不會不見
     private static final File kFile = new File(AppUtil.FIRST_FOLDER, "robot.txt");
-    public static final RobotConfig[] kRobots = {new oneShooter_Constants(), new twoShooter_Constants()};
+    public static final RobotConfig[] kRobots = RobotList.create();
     // ! 常數在 app 開著的期間只讀一次：換選之後要重開 Robot Controller app
     public static final RobotConfig current = find(readSelection());
 
@@ -193,8 +193,9 @@ public class RobotConfig {
         public Boolean kInstalled;
         public String kMotorName;
         public DcMotorSimple.Direction kDirection;
-        public String kSecondMotorName;
-        public DcMotorSimple.Direction kSecondDirection;
+        // * kSecond*、kPair* 只有雙砲台用：單砲台車的檔案不用寫
+        public String kSecondMotorName = "shooter2";
+        public DcMotorSimple.Direction kSecondDirection = DcMotorSimple.Direction.REVERSE;
         public Double kTicksPerRev;
         public Double kP;
         public Double kI;
@@ -203,14 +204,14 @@ public class RobotConfig {
         public Double kReadyToleranceRpm;
         public double[] kDistanceInches;
         public double[] kRpm;
-        public double[] kPairADistanceInches;
-        public double[] kPairARpm;
-        public double[] kSecondDistanceInches;
-        public double[] kSecondRpm;
+        public double[] kPairADistanceInches = {22.4, 48.8, 72.6};
+        public double[] kPairARpm = {2800, 3400, 4000};
+        public double[] kSecondDistanceInches = {22.4, 48.8, 72.6};
+        public double[] kSecondRpm = {2800, 3400, 4000};
         public double[] kAngleDeg;
         public double[] kAngleRpm;
-        public double[] kPairAAngleRpm;
-        public double[] kSecondAngleRpm;
+        public double[] kPairAAngleRpm = {0.0, 0.0, 0.0, 0.0, 0.0};
+        public double[] kSecondAngleRpm = {0.0, 0.0, 0.0, 0.0, 0.0};
         public Double kRpmOffset;
         public Double kShotDropRpm;
         public Double kShotRecoverRpm;
@@ -220,14 +221,14 @@ public class RobotConfig {
     public static final class Aim {
         public Double kBallFlightSec;
         public Double kBallFlightInches;
-        public Boolean kPairTwoPoints;
-        public Double kPairGapInches;
+        public Boolean kPairTwoPoints = true;
+        public Double kPairGapInches = 5.4;
     }
 
     // 砲台
     public static final class Turret {
         public Integer kCount;
-        public Double kPairAOffsetXInches, kSecondOffsetXInches;
+        public Double kPairAOffsetXInches = 3.5, kSecondOffsetXInches = -3.5;
         public TurretConstants.Type kType;
         public String kServoName;
         public Double kDirection;
@@ -256,14 +257,14 @@ public class RobotConfig {
         public Double kV;
         public Double kMaxPower;
         public Double kDeadbandDeg;
-        public Double kPairAAngleTrimDeg;
-        public Double kSecondAngleTrimDeg;
-        public Double kSecondCenterPosition;
-        public String kSecondServoName;
-        public Double kSecondDirection;
-        public String kSecondEncoderName;
-        public Double kSecondEncoderDirection;
-        public Double kSecondEncoderOffsetDeg;
+        public Double kPairAAngleTrimDeg = 0.0;
+        public Double kSecondAngleTrimDeg = 0.0;
+        public Double kSecondCenterPosition = 0.27;
+        public String kSecondServoName = "turn2";
+        public Double kSecondDirection = 1.0;
+        public String kSecondEncoderName = "turnEncoder2";
+        public Double kSecondEncoderDirection = 1.0;
+        public Double kSecondEncoderOffsetDeg = 0.0;
     }
 
     // 相機

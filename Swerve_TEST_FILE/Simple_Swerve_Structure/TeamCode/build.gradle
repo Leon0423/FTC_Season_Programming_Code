@@ -24,6 +24,23 @@ android {
     }
 }
 
+// robot/ 裡的 <車名>_Constants.java 就是車的清單：新增一台只要加檔案，robot/config/RobotList.java 會自動重寫
+// ! tools/DesktopSim/run.ps1 有一份一樣的產生方式，格式要改兩邊一起改
+def robotDir = file('src/main/java/org/firstinspires/ftc/teamcode/robot')
+def robots = robotDir.list().findAll { it.endsWith('_Constants.java') }.sort()
+        .collect { "new org.firstinspires.ftc.teamcode.robot.${it - '.java'}()" }.join(', ')
+def robotList = new File(robotDir, 'config/RobotList.java')
+def robotCode = """package org.firstinspires.ftc.teamcode.robot.config;
+
+// ! 自動產生，不要手改：照 robot/ 裡的 <車名>_Constants.java 寫出來
+final class RobotList {
+    static RobotConfig[] create() {
+        return new RobotConfig[]{$robots};
+    }
+}
+"""
+if (!robotList.exists() || robotList.getText('UTF-8').replace('\r', '') != robotCode) robotList.write(robotCode, 'UTF-8')
+
 dependencies {
     implementation project(':FtcRobotController')
 }

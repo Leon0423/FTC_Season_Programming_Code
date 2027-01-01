@@ -22,7 +22,7 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 │     │  ├─ Swerve_TeleOp_twoShooter   手動（雙砲台）：按鍵一樣，兩座都準備好才一起送球
 │     │  ├─ Swerve_CustomAuto        自寫自動
 │     │  ├─ Swerve_PedroAuto      Pedro 自動
-│     │  ├─ robot/             每台車一份 `<車名>_Constants`，數字平常只改這裡；`Swerve_選車` 也在這
+│     │  ├─ robot/             每台車一份 `<車名>_Constants`，數字平常只改這裡（`RobotConfig`、`Swerve_選車` 在 robot/config/）
 │     │  ├─ Swerve/            底盤
 │     │  │  ├─ Constants       各車共用的數字
 │     │  │  ├─ pedro/          Pedro Pathing 的設定
@@ -61,7 +61,7 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 | --- | --- |
 | 第一次裝到一台車 | 跑一次 `Swerve_選車`，選好按 A，重開 Robot Controller app。沒選過的車，底盤程式不會動 |
 | 模擬換一台車 | Driver Hub 裡跑 `Swerve_選車`，再按一次「DesktopSim」▶；或 `run.ps1 -Robot twoShooter` |
-| 新增一台車 | 複製一份 `<車名>_Constants.java`，類別一起改名、改數字，加進 `RobotConfig.kRobots` |
+| 新增一台車 | 複製一份 `<車名>_Constants.java`，類別一起改名、改數字，其他檔都不用動 |
 | 改車名 | 檔名與類別一起改，每台車重跑一次 `Swerve_選車` |
 | 一座或兩座砲台 | 改 `turret.kCount`；手動與兩支自動都會跟著換 |
 

@@ -4108,7 +4108,7 @@ const Learn = (() => {
       ['換馬達、輪子、輪距', '`module.` 與 `drive.` 開頭的。改完從「直走與車頭」重新調。'],
       ['射遠一點、近一點', '`flywheel.kDistanceInches` 是距離，`flywheel.kRpm` 是那個距離要的轉速，兩排要一樣多格。'],
       ['這台沒裝某個機構', '`intake.kInstalled`、`flywheel.kInstalled` 改 `false`；`turret.kCount` 改 0、1、2。'],
-      ['第二台車', '複製一份 `<車名>_Constants.java`，類別一起改名、改數字，加進 `RobotConfig.kRobots`，再到那台車上跑 Swerve_選車。']]],
+      ['第二台車', '複製一份 `<車名>_Constants.java`，類別一起改名、改數字（清單會自動更新），重新安裝，再到那台車上跑 Swerve_選車。']]],
     ['Swerve_TeleOp.java', '手動：按鍵、掛新機構', [
       ['換按鍵', '都在 `handleButtons()`。同一顆鍵只能在一個地方讀。'],
       ['掛上手臂、滾輪', '在 `Init()` 加一行 `RegisterBehavior(...)`。底盤用 `gamepad1`，機構用 `gamepad2`。']]],

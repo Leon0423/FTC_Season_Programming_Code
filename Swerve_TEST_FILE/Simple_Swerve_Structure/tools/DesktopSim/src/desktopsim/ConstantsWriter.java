@@ -160,6 +160,7 @@ final class ConstantsWriter {
 
         // 3-2 數字一樣就不動
         String old = found.group(1), value = edit.value.matches("-?\\d+") ? edit.value + ".0" : edit.value;
+        if (old.startsWith("RobotConfig.current")) throw new IllegalArgumentException("這台車的參數檔沒有這一項：" + edit.name + "（只有雙砲台車才填）");
         // 車的檔案裡陣列寫成 new double[]{…}
         if (value.startsWith("{") && old.startsWith("new ")) value = old.substring(0, old.indexOf('{')) + value;
         if (normalize(old).equals(normalize(value))) return text;

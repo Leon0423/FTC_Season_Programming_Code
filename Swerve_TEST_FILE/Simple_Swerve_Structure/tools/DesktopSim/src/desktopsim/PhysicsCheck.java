@@ -4,7 +4,7 @@ import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.Gamepad;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import org.firstinspires.ftc.teamcode.robot.RobotConfig;
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve_PedroAuto;
 import org.firstinspires.ftc.teamcode.Swerve_CustomAuto;
 import org.firstinspires.ftc.teamcode.Swerve_TeleOp_oneShooter;
@@ -1989,7 +1989,7 @@ public final class PhysicsCheck {
         String own = "robot/" + RobotConfig.current.name + "_Constants.java";   // 各車的值實際寫在這裡
         try (java.util.stream.Stream<Path> files = Files.list(teamcode.resolve("robot"))) {
             for (RobotConfig robot : RobotConfig.kRobots) ConstantsWriter.robotFile(teamcode, robot.name);
-            count("robot/ 裡每個 _Constants.java 都有加進 kRobots",
+            count("robot/ 裡每個 _Constants.java 都在車的清單裡",
                     files.filter(file -> file.toString().endsWith("_Constants.java")).count() == RobotConfig.kRobots.length);
             count("不認識的車名就不寫", refusesRobot(teamcode, "../Swerve/x") && refusesRobot(teamcode, "noSuchRobot"));
         } catch (IOException | IllegalArgumentException e) {
@@ -2034,8 +2034,10 @@ public final class PhysicsCheck {
         edits.add(new ConstantsWriter.Edit(mech, "FlywheelConstants", "kDistanceInches", "{7.0, 8.0}"));
         edits.add(new ConstantsWriter.Edit(mech, "FlywheelConstants", "kRpm", "{7.0, 9.0}"));
         edits.add(new ConstantsWriter.Edit(mech, "TurretConstants", "kAngleTrimDeg", "-2.5"));
-        edits.add(new ConstantsWriter.Edit(mech, "AimConstants", "kPairGapInches", "7.25"));
-        edits.add(new ConstantsWriter.Edit(mech, "TurretConstants", "kSecondCenterPosition", "0.123"));
+        if (RobotConfig.current.turret.kCount == 2) {   // 單砲台車的檔案沒有雙砲台的行
+            edits.add(new ConstantsWriter.Edit(mech, "AimConstants", "kPairGapInches", "7.25"));
+            edits.add(new ConstantsWriter.Edit(mech, "TurretConstants", "kSecondCenterPosition", "0.123"));
+        }
         for (String name : new String[]{"kIdleRollerPower", "kIntakeRollerPower", "kShootFeederPower"}) {
             edits.add(new ConstantsWriter.Edit(mech, "IntakeConstants", name, "0.123"));
         }

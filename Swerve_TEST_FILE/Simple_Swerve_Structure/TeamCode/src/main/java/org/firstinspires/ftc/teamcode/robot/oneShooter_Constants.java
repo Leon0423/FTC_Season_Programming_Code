@@ -4,6 +4,7 @@ import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
@@ -13,9 +14,9 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstan
  * 分區：1. 輪子與轉向伺服　2. 尺寸、速度、pod　3. 里程計與 IMU　4. 自寫自動　5. 手動手感　6. Pedro　7. 進球　8. 飛輪　9. 瞄準　10. 砲台　11. 相機　12. 自動射球
  * ! 標了「鎖死，不調」的值各車共用，在 Constants、SubsystemConstants、PedroConstants 裡
  */
-final class oneShooter_Constants extends RobotConfig {
+public final class oneShooter_Constants extends RobotConfig {
 
-    oneShooter_Constants() {
+    public oneShooter_Constants() {
         // =====================================================================
         // 1. 底盤：輪子與轉向伺服
         // =====================================================================
@@ -215,9 +216,6 @@ final class oneShooter_Constants extends RobotConfig {
         // TODO: 換機器要重新確認名稱、方向與編碼器格數
         flywheel.kMotorName = "shooter";
         flywheel.kDirection = DcMotorSimple.Direction.REVERSE;
-        // TODO: 雙砲台第二座的名稱與方向是暫定的，接好後確認
-        flywheel.kSecondMotorName = "shooter2";
-        flywheel.kSecondDirection = DcMotorSimple.Direction.REVERSE;
         flywheel.kTicksPerRev = 28.0;             // 馬達編碼器一圈的格數
         // 3-1 馬達內建的轉速 PIDF（SDK 自己的單位：32767 = 全功率，誤差與目標用 格/s 計）
         // TODO: 換飛輪或馬達要重調
@@ -232,18 +230,10 @@ final class oneShooter_Constants extends RobotConfig {
         // ! 超出表格範圍時固定用頭尾的轉速，不會往外推算
         flywheel.kDistanceInches = new double[]{22.4, 48.8, 72.6};
         flywheel.kRpm = new double[]{2800, 3400, 4000};
-        // 單砲台、雙砲台 A、雙砲台 B 各一份，互不影響（上面那兩行是單砲台的）
-        // TODO: 雙砲台 A、B 自己的表，雙砲台模式用「實測」選哪一座量
-        flywheel.kPairADistanceInches = new double[]{22.4, 48.8, 72.6};
-        flywheel.kPairARpm = new double[]{2800, 3400, 4000};
-        flywheel.kSecondDistanceInches = new double[]{22.4, 48.8, 72.6};
-        flywheel.kSecondRpm = new double[]{2800, 3400, 4000};
         // 角度修正：查完距離表再加多少 RPM。角度 = 站在車子面向籃框，車子偏哪一邊（正前方 0、偏左為正），兩格中間直線補
         // TODO: 實車量：同一距離換角度射，跟正前方差多少就填多少；換籃框或射手要重量
         flywheel.kAngleDeg = new double[]{-60.0, -30.0, 0.0, 30.0, 60.0};   // 單位 deg，由小到大
-        flywheel.kAngleRpm = new double[]{0.0, 0.0, 0.0, 0.0, 0.0};         // 單砲台；範圍 -500 ~ 500
-        flywheel.kPairAAngleRpm = new double[]{0.0, 0.0, 0.0, 0.0, 0.0};    // 雙砲台 A；範圍 -500 ~ 500
-        flywheel.kSecondAngleRpm = new double[]{0.0, 0.0, 0.0, 0.0, 0.0};   // 雙砲台 B；範圍 -500 ~ 500
+        flywheel.kAngleRpm = new double[]{0.0, 0.0, 0.0, 0.0, 0.0};         // 範圍 -500 ~ 500
         // 全部都射太短 → 加；太遠 → 減；只有某個距離不準才改上面的表
         flywheel.kRpmOffset = 0.0;                // 範圍 -500 ~ 500
         // 3-5 用掉速數射了幾顆
@@ -260,10 +250,6 @@ final class oneShooter_Constants extends RobotConfig {
         // * 只填這一個距離的，其他距離照「距離 ÷ 轉速」換算（固定仰角時飛行時間就跟它成正比）：近的短、遠的長
         aim.kBallFlightSec = 0.6;            // 估計值，範圍 0 ~ 1.5
         aim.kBallFlightInches = 48.8;        // 上面那個時間是離多遠時量的
-        // 4-5 雙砲台瞄哪裡：true = 雙點（截面積中心左右各一點），false = 單點（都瞄截面積中心）
-        // ! 兩座共用一顆送球輪，球會一起出去：單點時兩顆球可能在籃框前相撞
-        aim.kPairTwoPoints = true;
-        aim.kPairGapInches = 5.4;            // 單位 in，範圍 0 ~ 10（5.4 = 1.5 顆大球）：雙點時兩點隔多遠（離中心各一半）；越大越靠近開口邊緣
 
         // =====================================================================
         // 10. 砲台
@@ -313,20 +299,6 @@ final class oneShooter_Constants extends RobotConfig {
         turret.kV = 0.0;                        // power / (rad/s)
         turret.kMaxPower = 1.0;                 // 範圍 0.1 ~ 1：衝過頭會拉到線就調小
         turret.kDeadbandDeg = 1.5;              // 單位 deg，範圍 0.5 ~ 2.5：停著會抖就調大，停不準就調小
-        // 6-6 雙砲台車：A 在前、B 在後，種類跟 kType 一樣；兩端、全程、提前量、增益兩座共用
-        // TODO: B 的伺服名稱、方向、正前方，和兩座的前後位置都是暫定的，要實車量
-        // TODO: 實車試射後填；A、B 各修各的，單砲台用 6-1 的 kAngleTrimDeg
-        turret.kPairAAngleTrimDeg = 0.0;         // 單位 deg，範圍 -15 ~ 15：A 的球偏右 → 加；偏左 → 減
-        turret.kSecondAngleTrimDeg = 0.0;       // 單位 deg，範圍 -15 ~ 15：B 的球偏右 → 加；偏左 → 減
-        turret.kSecondCenterPosition = 0.27;    // B 朝正前方時的 position，範圍 0 ~ 1
-        turret.kPairAOffsetXInches = 3.5;                // 雙砲台 A 轉軸前後位置（前為正）
-        turret.kSecondOffsetXInches = -3.5;              // 雙砲台 B 轉軸前後位置
-        turret.kSecondServoName = "turn2";
-        turret.kSecondDirection = 1.0;          // B 的伺服正方向：逆時針 +1，順時針 -1
-        // TODO: B 改用 CR 型時，編碼器的名稱、方向、零點要實車量
-        turret.kSecondEncoderName = "turnEncoder2";
-        turret.kSecondEncoderDirection = 1.0;
-        turret.kSecondEncoderOffsetDeg = 0.0;   // 單位 deg，範圍 0 ~ 360：B 朝正前方時的原始角度
 
         // =====================================================================
         // 11. 相機
