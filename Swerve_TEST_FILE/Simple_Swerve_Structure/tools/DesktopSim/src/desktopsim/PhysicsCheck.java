@@ -2454,7 +2454,7 @@ public final class PhysicsCheck {
             double still = TurretConstants.kType == TurretConstants.Type.CR ? TurretConstants.kDeadbandDeg : 0.5;   // CR 型在死區內就不動
             LiveTune.set("secondTrim", "4");
             for (int i = 0; i < 60; i++) live(hub, hardware);
-            check("只修 B 4°：A 的實際轉向跟目標差", SwerveMath.angleWrapRad(physics.turretAngleRad - Math.toRadians(view("turret")[3])) * 180 / Math.PI, "°", -still, still);
+            check("只修 B 4°：A 的實際轉向跟目標差", SwerveMath.angleWrapRad(physics.turretAngleRad - Math.toRadians(view("turret")[3] + kShooters.get(0).turretAngleTrimDeg)) * 180 / Math.PI, "°", -still, still);
             check("只修 B 4°：B 的實際轉向多轉", SwerveMath.angleWrapRad(hardware.second.turretAngleRad - Math.toRadians(view("turret2")[3])) * 180 / Math.PI, "°", 4 - still, 4 + still);
             LiveTune.set("secondTrim", "0");
             if (TurretConstants.kType == TurretConstants.Type.CR) {
@@ -2521,7 +2521,7 @@ public final class PhysicsCheck {
             double[] middle = AimTarget.openingInHalf(Alliance.RED, 1);
             boolean blue = Math.abs(view("goals")[3] - 59) < 1;
             if (blue) middle = AimTarget.openingInHalf(Alliance.BLUE, 1);
-            double wantDeg = Math.toDegrees(Math.atan2(middle[1] - 40 - view("turret")[0], middle[0] - 100)) - 90;
+            double wantDeg = Math.toDegrees(Math.atan2(middle[1] - 40 - view("turret")[0], middle[0] - 100 + view("turret")[1])) - 90;   // 車頭 90° 時，轉軸偏左 = 場地 x 變小
             double near = TurretConstants.kType == TurretConstants.Type.CR ? TurretConstants.kDeadbandDeg : 1;   // CR 型在死區內就不動
             check("拖過車子、往左修 4° 之後，砲台角度差", Math.abs(SwerveMath.angleWrapRad(Math.toRadians(wantDeg - view("turret")[2]))) * 180 / Math.PI, "°", 0, near);
             check("往左修 4° 時，畫面上砲台離目標", Math.abs(Math.IEEEremainder(hub.getTurretDeg(physics.turretAngleRad) - hub.getTurretTargetDeg(), 360.0)), "°", 0, near);
