@@ -463,9 +463,11 @@ public final class PathFollower {
             resting = isPlanDone() && Math.abs(goalRadPerSec) < kSteadyRadPerSec && Math.abs(errorRad) < restRad;
             if (resting) return 0.0;
 
-            // 9-8 規劃角速度 + 加速提前量 + 朝向修正 + 角速度修正（轉得更快時才有提前量）
+            // 9-8 規劃角速度 + 提前量 + 朝向修正 + 角速度修正
+            // ! 目標不動時煞車也要提前量，不然會晚煞車、轉過頭再轉回來（原地 180° 多花約 0.2 s）
+            // ! 邊走邊轉時目標一直在動，煞車提前量會讓車頭落後路線，所以只補加速
             boolean speedingUp = Math.abs(plannedRadPerSec) > Math.abs(lastPlannedRadPerSec);
-            double leadRadPerSec = speedingUp && dtSec > 0.0
+            double leadRadPerSec = (speedingUp || goalRadPerSec == 0.0) && dtSec > 0.0
                     ? (plannedRadPerSec - lastPlannedRadPerSec) / dtSec * kTurnLagSec : 0.0;
             return plannedRadPerSec + leadRadPerSec
                     + gains.kPTheta * (plannedRad - continuousRad)
