@@ -3320,6 +3320,10 @@ public final class PhysicsCheck {
             physics.hubCoasts = conditions.hubCoasts;
             hardware = new SimHardware(physics, seed);
             swerve = new SwerveSubsystem(hardware);
+            // ! 半速功率是「量這顆伺服」得到的，Constants 的是實車的；模擬伺服不一樣，要用模擬伺服自己的（250°/s = 全速的一半）
+            // * 固定用預設伺服算：伺服變弱的情境不會跟著改，一樣要扛得住
+            Conditions nominal = new Conditions();
+            for (int i = 0; i < 4; i++) swerve.getModule(i).setTurnHalfSpeedPower((nominal.servoBreakaway + nominal.servoFullPower) / 2);
             swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
             drive = new JoystickDrive();
             place(0, 0, 0);
