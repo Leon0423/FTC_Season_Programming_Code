@@ -25,6 +25,9 @@
 ## 驗證
 
 - 改完 Swerve 要跑模擬器檢查（非重大更改檔案結構無須檢查）。
+- 檢查指令：Windows 用 `tools/DesktopSim/run.ps1 check`；雲端、Linux 用 `tools/DesktopSim/run.sh`（缺 JDK 時會印出安裝指令）。兩支的做法要一致，改一支就兩支一起改。
+- 改之前先跑一次當基準，改完再跑一次；回報「新增」與「修好」的不通過項目，附數值。不可放寬標準來通過。
+- `run.sh` 不含 Android 打包；雲端回報時寫明「模擬通過，未經 Gradle build 與實車驗證」。
 - 模擬器只有 `tools/DesktopSim` 這一份，不要複製到 TeamCode。
 - 當最初的目的接近完成時，可以開始做重構，並提醒我該換session
 
