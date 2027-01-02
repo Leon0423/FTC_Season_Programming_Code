@@ -2370,7 +2370,7 @@ public final class PhysicsCheck {
             LiveTune.set("secondTrim", "4");
             for (int i = 0; i < 60; i++) live(hub, hardware);
             check("只修 B 4°：A 的實際轉向跟目標差", SwerveMath.angleWrapRad(physics.turretAngleRad - Math.toRadians(view("turret")[3])) * 180 / Math.PI, "°", -still, still);
-            check("只修 B 4°：B 的實際轉向多轉", SwerveMath.angleWrapRad(hardware.second.turretAngleRad - Math.toRadians(view("turret2")[3])) * 180 / Math.PI, "°", 3.5, 4.5);
+            check("只修 B 4°：B 的實際轉向多轉", SwerveMath.angleWrapRad(hardware.second.turretAngleRad - Math.toRadians(view("turret2")[3])) * 180 / Math.PI, "°", 4 - still, 4 + still);
             LiveTune.set("secondTrim", "0");
             if (TurretConstants.kType == TurretConstants.Type.CR) {
                 for (int i = 0; i < 60; i++) live(hub, hardware);
