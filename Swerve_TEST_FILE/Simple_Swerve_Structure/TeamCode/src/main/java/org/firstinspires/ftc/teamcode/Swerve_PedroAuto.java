@@ -21,6 +21,7 @@ import org.firstinspires.ftc.teamcode.arch.utils.Debug;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.Flywheel;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
@@ -264,6 +265,11 @@ public class Swerve_PedroAuto extends OpObject {
     /** 4-4 射球一：等砲台對準，再讓飛輪加速 */
     private void updateAiming() {
         intake.setMode(Intake.Mode.IDLE);
+        // * 沒有砲台的車不用停下來等，直接走下一段
+        if (!SubsystemConstants.kHasShooter) {
+            startStep(stepIndex + 1);
+            return;
+        }
         double settleSec = stepIndex < 0 ? kStartAimSettleSec : kAimSettleSec;
         boolean aimed = stateSec() >= settleSec
                 && turrets.stream().allMatch(t -> t.isAtTarget(aim.getReadyToleranceDeg()));

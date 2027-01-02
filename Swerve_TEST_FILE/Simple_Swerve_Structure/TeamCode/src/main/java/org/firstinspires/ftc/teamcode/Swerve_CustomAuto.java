@@ -18,6 +18,7 @@ import org.firstinspires.ftc.teamcode.arch.utils.Debug;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.Flywheel;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AutoShotConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
@@ -301,6 +302,13 @@ public class Swerve_CustomAuto extends OpObject {
     }
 
     private void startShooting() {
+        // * 沒有砲台的車不用停下來等，直接走下一段
+        if (!SubsystemConstants.kHasShooter) {
+            if (lowerRakeOnFeed) intake.setRake(true);
+            shootNext = lowerRakeOnFeed = false;
+            nextStep();
+            return;
+        }
         state = AutoState.SHOOT;
         shootNext = feeding = false;
         shootNanos = now();
