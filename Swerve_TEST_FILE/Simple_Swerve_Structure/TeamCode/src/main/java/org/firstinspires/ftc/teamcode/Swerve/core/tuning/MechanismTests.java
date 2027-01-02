@@ -22,12 +22,12 @@ import java.util.Locale;
 
 /**
  * 飛輪與砲台的測試
- * ! 砲台要先量「正中間」與「兩端」（Rig.mark）才能測：角度都從正中間算，而且只在兩端之間轉，才不會把線扯斷
+ * ! 砲台要先「記正中間」（Rig.markCenter）才能測：角度與線繞了幾圈都從那裡算，才不會把線扯斷
  */
 final class MechanismTests {
 
     // ! 網頁看到「相反」兩個字，就會出現「改好它」的按鈕，改字要一起改
-    private static final String kBackwards = "砲台轉的方向跟角度相反：到「量正中間與兩端」按「往左 3°」，再按「改好它」";
+    private static final String kBackwards = "砲台轉的方向跟角度相反：到「記正中間」按「往左 3°」，再按「改好它」";
 
     private MechanismTests() {
     }
@@ -73,23 +73,16 @@ final class MechanismTests {
         double turretMinDeg = TurretConstants.kMinAngleDeg, turretMaxDeg = TurretConstants.kMaxAngleDeg;
         private double turretStartPower = 0.15;                   // 推得動的功率
 
-        // 1-4 量正中間與兩端：[0] = 正中間，[1]、[2] = 兩端（哪個先量都可以）
-        private static final double kMinSideDeg = 30.0;           // 兩端離正中間至少要這麼遠
-        private static final double kMaxSpanDeg = 355.0;          // 再大就快要轉一整圈
+        // 1-4 記正中間
+        private static final double kTestEndDeg = 170.0;          // 可以轉好幾圈時，測試最多轉到這裡，才不會太久
         private static final double kJumpRad = Math.toRadians(60.0);
-        private final double[] markDeg = {Double.NaN, Double.NaN, Double.NaN};
-        private final double[] markRawDeg = new double[3], markVolts = new double[3];
-        private String markProblem = "";                          // 兩端都記了但不能用的原因
+        private double centerRawDeg = Double.NaN, centerVolts;    // NaN = 這次還沒記
         private double lastRawRad = Double.NaN, sweepRad = 0.0;
         private double steadySweepRad = 0.0;
         private double minSweepRad = 0.0, maxSweepRad = 0.0;      // 單位 rad：OpMode 開始後轉過的範圍
         private boolean jumped = false;
 
-        Rig(HardwareMap hardwareMap, boolean simulated) {
-            if (simulated) {
-                turretMinDeg = -180.0;
-                turretMaxDeg = 180.0;
-            }
+        Rig(HardwareMap hardwareMap) {
             Host host = new Host();
             host.hardwareMap = hardwareMap;
             Flywheel wheel = null;
@@ -120,11 +113,12 @@ final class MechanismTests {
             turret.setRange(turretOffsetDeg, turretMinDeg, turretMaxDeg);
         }
 
-        // ── 量正中間與兩端 ──────────────────────────────────────────────
+        // ── 記正中間 ──────────────────────────────────────────────
 
         /** 每圈都要呼叫（測試中也要）：連續累計砲台轉了多少 */
         void trackTurret() {
             if (turret == null) return;
+            turret.getAngleDeg();   // 砲台自己也要一直累計轉了幾圈
             double rawRad = Math.toRadians(turret.getRawDeg());
             if (Double.isNaN(lastRawRad)) lastRawRad = rawRad;
             double movedRad = SwerveMath.angleWrapRad(rawRad - lastRawRad);
@@ -137,45 +131,19 @@ final class MechanismTests {
             maxSweepRad = Math.max(maxSweepRad, sweepRad);
         }
 
-        /** 記下現在的位置 */
-        void mark(int point) {
+        /** 現在的位置 = 正中間，而且線沒有繞 */
+        void markCenter() {
             double rawRad = lastRawRad + (steadySweepRad - sweepRad) * TurretConstants.kEncoderDirection * TurretConstants.kEncoderGearRatio;
-            if (point == 0) {
-                markDeg[1] = markDeg[2] = Double.NaN;
-                maxSweepRad -= steadySweepRad;
-                minSweepRad -= steadySweepRad;
-                sweepRad -= steadySweepRad;
-                steadySweepRad = 0.0;
-            }
-            markDeg[point] = Math.toDegrees(steadySweepRad);
-            markRawDeg[point] = (Math.toDegrees(rawRad) + 360.0) % 360.0;
-            markVolts[point] = turret.getEncoderVolts();
-            markProblem = "";
-            if (Double.isNaN(markDeg[1]) || Double.isNaN(markDeg[2])) return;
-            double min = round1(Math.min(markDeg[1], markDeg[2])), max = round1(Math.max(markDeg[1], markDeg[2]));
-            markProblem = rangeProblem(min, max);
-            if (!markProblem.isEmpty()) return;
-            turretOffsetDeg = round1(markRawDeg[0]) % 360.0;
-            turretMinDeg = min;
-            turretMaxDeg = max;
+            centerRawDeg = (Math.toDegrees(rawRad) + 360.0) % 360.0;
+            centerVolts = turret.getEncoderVolts();
+            turretOffsetDeg = round1(centerRawDeg);
+            if (turretOffsetDeg == 0.0) turretOffsetDeg = 360.0;   // 0 = 還沒記
+            turret.resetTurns();
             applyGains();
         }
 
-        boolean hasCenterMark() {
-            return !Double.isNaN(markDeg[0]);
-        }
-
-        boolean hasTurretRange() {
-            return turretMaxDeg - turretMinDeg < 360.0;
-        }
-
-        /** 這組極限不能用的原因 */
-        static String rangeProblem(double minDeg, double maxDeg) {
-            if (minDeg > -kMinSideDeg || maxDeg < kMinSideDeg) {
-                return String.format(Locale.US, "兩端要在正中間的不同邊，而且都離正中間 %.0f° 以上", kMinSideDeg);
-            }
-            return maxDeg - minDeg <= kMaxSpanDeg ? ""
-                    : String.format(Locale.US, "兩端相差 %.0f°，最多 %.0f°：從正中間重新量一次", maxDeg - minDeg, kMaxSpanDeg);
+        boolean hasTurretCenter() {
+            return turretOffsetDeg != 0.0;
         }
 
         private static double round1(double value) {
@@ -188,22 +156,17 @@ final class MechanismTests {
         }
 
         double turretLowDeg() {
-            return turretMinDeg + marginDeg(turretMinDeg);
+            return Math.max(-kTestEndDeg, turretMinDeg + marginDeg(turretMinDeg));
         }
 
         double turretHighDeg() {
-            return turretMaxDeg - marginDeg(turretMaxDeg);
+            return Math.min(kTestEndDeg, turretMaxDeg - marginDeg(turretMaxDeg));
         }
 
-        /** 給網頁的 JSON 欄位：量正中間與兩端的進度 */
-        String marksText() {
-            StringBuilder sb = new StringBuilder(String.format(Locale.US, "\"turretLowDeg\":%.1f,\"turretHighDeg\":%.1f,"
-                    + "\"turretMarkProblem\":%s,\"turretMarks\":[", turretLowDeg(), turretHighDeg(), TunerHttpServer.quote(markProblem)));
-            for (int i = 0; i < 3; i++) {
-                sb.append(i == 0 ? "" : ",").append(Double.isNaN(markDeg[i]) ? "null" : String.format(Locale.US,
-                        "{\"deg\":%.1f,\"rawDeg\":%.1f,\"volts\":%.3f}", markDeg[i], markRawDeg[i], markVolts[i]));
-            }
-            return sb.append(']').toString();
+        /** 給網頁的 JSON 欄位：這次記的正中間，還沒記是 null */
+        String centerText() {
+            return String.format(Locale.US, "\"turretLowDeg\":%.1f,\"turretHighDeg\":%.1f,\"turretCenter\":", turretLowDeg(), turretHighDeg())
+                    + (Double.isNaN(centerRawDeg) ? "null" : String.format(Locale.US, "{\"rawDeg\":%.1f,\"volts\":%.3f}", centerRawDeg, centerVolts));
         }
 
         /** 全部停下來 */
@@ -512,11 +475,11 @@ final class MechanismTests {
         private boolean homing = false;                           // true = 還在轉到起點
         private double homeSec = 0.0;
 
-        TurretTest(SwerveTuner host, String kind, JSONObject params, boolean needsRange) {
+        TurretTest(SwerveTuner host, String kind, JSONObject params, boolean needsCenter) {
             super(host, kind, host.rig.turret != null,
                     TurretConstants.kType == TurretConstants.Type.CR ? "砲台的伺服或編碼器" : "可以調的砲台（SERVO 型沒有 PID）",
                     params, "tSec,targetDeg,angleDeg,power");
-            if (needsRange && !rig.hasTurretRange()) throw new IllegalArgumentException("先做「量正中間與兩端」，才知道砲台可以轉到哪裡");
+            if (needsCenter && !rig.hasTurretCenter()) throw new IllegalArgumentException("先做「記正中間」，才知道砲台朝哪裡");
             minRad = Math.toRadians(rig.turretMinDeg);
             maxRad = Math.toRadians(rig.turretMaxDeg);
         }
@@ -564,14 +527,14 @@ final class MechanismTests {
             lostCount = rig.turret.isEncoderLost() ? lostCount + 1 : 0;
             if (lostCount >= 3) return "角度突然跳掉，已停止：檢查編碼器線有沒有鬆，或被砲台扯到";
             farCount = travelRad > maxRad + kOutsideRad || travelRad < minRad - kOutsideRad ? farCount + 1 : 0;
-            return farCount >= 3 ? "砲台超出兩端，已停止：重新量兩端；剛量過的話，是方向反了，到「量正中間與兩端」按「往左 3°」檢查" : null;
+            return farCount >= 3 ? "砲台轉太遠，線會被扯到，已停止：把線轉鬆，重新記正中間" : null;
         }
 
         /** 用比賽的控制程式轉到離正中間 targetRad 的地方 */
         String turnTo(double tSec, double targetRad, double rateRadPerSec, boolean record) {
             String fault = readTravel();
             if (fault != null) return fault;
-            rig.turret.turnToRobotAngle(Math.toDegrees(targetRad), Math.toDegrees(rateRadPerSec));
+            rig.turret.turnToTotalAngle(Math.toDegrees(targetRad), Math.toDegrees(rateRadPerSec));
             rig.turret.Loop();
             if (record) addRow(tSec, Math.toDegrees(targetRad), Math.toDegrees(travelRad), rig.turret.getPower());
             return rig.turret.isBlocked() || isBlind(kMaxBlindPowerSec) ? "給了功率，角度卻沒有變：檢查編碼器線、伺服線、有沒有卡住" : null;
@@ -592,7 +555,7 @@ final class MechanismTests {
     }
 
     // =====================================================================
-    // 5. TurretJog：往一邊慢慢轉一點點就停，這時還不知道兩端在哪裡
+    // 5. TurretJog：往一邊慢慢轉一點點就停，用來檢查方向
     // =====================================================================
 
     static final class TurretJog extends TurretTest {
@@ -616,7 +579,7 @@ final class MechanismTests {
             if (rig.maxSweepRad - rig.minSweepRad < kSeenTravelRad) {
                 throw new IllegalArgumentException("先用手轉一下砲台，看到角度跟著變，才能用按鈕轉");
             }
-            minRad = Double.NEGATIVE_INFINITY;                    // 正在量兩端，舊的極限不能用
+            minRad = Double.NEGATIVE_INFINITY;                    // 還沒記正中間，極限不能用
             maxRad = Double.POSITIVE_INFINITY;
             power = rig.turretStartPower * 0.6;
             totalSec = 4.0;
@@ -891,6 +854,7 @@ final class MechanismTests {
         private static final double kArriveRad = Math.toRadians(5.0);
         private static final double kMaxSwingSec = 3.0;           // 太慢轉不到就換下一段
         private static final double kStaySec = 0.5;               // 到了之後等多久，看衝過頭
+        private static final double kMaxSpareRad = Math.toRadians(20.0);   // 衝過頭最多容許這麼多
         private static final double kGrowth = 2.2;                // 下一階最多會多衝幾倍
 
         private final StringBuilder levels = new StringBuilder();
@@ -905,7 +869,7 @@ final class MechanismTests {
             super(host, "turret-speed", json, true);
             lowRad = Math.toRadians(rig.turretLowDeg());
             highRad = Math.toRadians(rig.turretHighDeg());
-            spareRad = Math.min(lowRad - minRad, maxRad - highRad);
+            spareRad = Math.min(kMaxSpareRad, Math.min(lowRad - minRad, maxRad - highRad));
             totalSec = kLevels.length * 2 * (kMaxSwingSec + kStaySec);
         }
 

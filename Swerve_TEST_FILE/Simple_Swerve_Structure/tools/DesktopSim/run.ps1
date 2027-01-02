@@ -133,7 +133,7 @@ if ($Mode -ne 'check') {
         New-Item -ItemType Directory -Force $folder | Out-Null
         [IO.File]::WriteAllText((Join-Path $folder 'robot.txt'), $Robot)
     }
-    Write-Host "這次模擬的車：$Robot（換車：Driver Hub 跑 Swerve_選車 再按一次 ▶，或加 -Robot 車名）"
+    Write-Host "這次模擬的車：$Robot（換車：網頁上方直接選，或加 -Robot 車名）"
 }
 $javaArgs = @('--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', "$out;$classPath", "desktopsim.$($mainClasses[0])")
 $assets = Join-Path $main 'assets'
@@ -168,5 +168,6 @@ if ($Mode -eq 'web') {
     Write-Host '編譯完成，啟動調參練習模式'
     $javaArgs = @("-Dsim.assets=$assets", "-Dsim.speed=$Speed") + $javaArgs
 }
-& "$jdk\java.exe" @javaArgs
+# 75 = 網頁或 Swerve_選車 換了車（AppUtil.kRestartExitCode），再開一次
+do { & "$jdk\java.exe" @javaArgs } while ($LASTEXITCODE -eq 75)
 exit $LASTEXITCODE

@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.AutoConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.GyroConstants;
@@ -29,6 +30,7 @@ import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -52,6 +54,7 @@ import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 
 /** 電腦版 Swerve 模擬器：不接機器人，在瀏覽器裡開車、跑自動路線 */
 public final class SwerveDesktopSim {
@@ -70,6 +73,7 @@ public final class SwerveDesktopSim {
     static final double kPushSec = 0.14;
     private static final double kBlockSec = 1.5;           // 「擋住」多久
     private static final int kSampleCapacity = 2500;
+    private static final String kBootId = RobotConfig.current.name + System.currentTimeMillis();   // 每次打開都不同：網頁看到變了就重新整理
     static final Pose2d kTeleStart = pose(TeleOpStartConstants.kStartXInches, TeleOpStartConstants.kStartYInches, TeleOpStartConstants.kStartHeadingDeg);
     private static final int kAnimateLoops = 2;            // 畫路線的動畫：每幾圈記一點
     private static final double kAnimateMaxSec = 60.0;     // 動畫最長跑多久
@@ -120,13 +124,15 @@ public final class SwerveDesktopSim {
     private double blockUntilSec, blockX, blockY;          // 擋：把車子按在這個位置
     private final Map<String, double[]> faults = new TreeMap<>();
 
-    // 1-6-1 砲台示意：單砲台一座、雙砲台兩座，各自的轉軸位置在網頁上拉
-    // ! 要在 hardware 之後建立；Driver Hub 的程式自己有在轉砲台時，畫面改顯示它的那一座
+    // 1-6-1 砲台示意：這台車幾座就幾座（turret.kCount），各自的轉軸位置在網頁上拉
+    // ! 要在 hardware 之後建立；只給手動、自動分頁用，Driver Hub 分頁顯示 OpMode 真的在轉的那幾座
     private final TurretRig[] singleTurret = {new TurretRig(TurretConstants.kMain, TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches)};
     private final TurretRig[] dualTurret = {
             new TurretRig(TurretConstants.kMain, TurretConstants.kPairA.offsetXInches, TurretConstants.kPairA.offsetYInches),
             new TurretRig(TurretConstants.kMain, TurretConstants.kPairB.offsetXInches, TurretConstants.kPairB.offsetYInches)};
-    private TurretRig[] turrets = TurretConstants.kCount == 2 ? dualTurret : singleTurret;
+    private final TurretRig[] turrets = TurretConstants.kCount == 2 ? dualTurret : singleTurret;
+    private final TurretConfig[] turretConfigs = TurretConstants.kCount == 2
+            ? new TurretConfig[]{TurretConstants.kPairA, TurretConstants.kPairB} : new TurretConfig[]{TurretConstants.kMain};
     private double pairGapInches = AimConstants.kPairGapInches;   // 雙點時兩點隔多遠
     private boolean twoPoints = AimConstants.kPairTwoPoints;      // 雙砲台：true = 雙點、false = 單點
     private int pairSide = 0;                              // 哪一座瞄哪一點，見 AimTarget.pickSide()
@@ -254,10 +260,9 @@ public final class SwerveDesktopSim {
 
     /** 砲台示意：車子開著就一直瞄準目標 */
     private void stepTurrets() {
-        boolean lost = hubMode ? !hardware.getPinpointStatus().equals("READY") : swerve.isPoseLost();
-        boolean active = !lost && !isPoseBroken() && (!hubMode || hub.phase == DriverHub.Phase.RUNNING);   // INIT 時機器不能動
-        if (hubMode && hub.isActive() && !hub.parked) return;   // ! OpMode 還在跑這一圈，見 TurretRig.step()
-        Pose2d seen = hubMode ? hub.getSeenPose() : swerve.getPose();
+        if (hubMode) return;   // Driver Hub 的砲台由 OpMode 自己轉
+        boolean active = !swerve.isPoseLost() && !isPoseBroken();
+        Pose2d seen = swerve.getPose();
         half = AimTarget.pickHalf(toInches(seen.getX()), half);
         robot.xInches = toInches(seen.getX());
         robot.yInches = toInches(seen.getY());
@@ -288,11 +293,6 @@ public final class SwerveDesktopSim {
     private boolean isPoseBroken() {
         SwerveSubsystem base = hubMode ? hub.swerve : swerve;
         return base != null && base.isPoseBroken();
-    }
-
-    /** true = Driver Hub 的程式自己有在轉砲台，畫面要顯示真的那一座 */
-    private boolean isRealTurret() {
-        return hubMode && hub.isActive() && (hardware.turretUsed || LiveTune.isOn());
     }
 
     private boolean isInputLost() {
@@ -337,10 +337,10 @@ public final class SwerveDesktopSim {
             row[4 + 2 * i] = wheelDeg(i);
         }
         Arrays.fill(row, 11, 15, Double.NaN);
-        if (isRealTurret()) {
+        if (hubMode) {
             row[11] = hub.getTurretTargetDeg();
             row[12] = hub.getTurretDeg(physics.turretAngleRad);
-            if (hub.hasSecondTurret()) {
+            if (turrets.length == 2) {
                 row[13] = hub.getSecondTurretTargetDeg();
                 row[14] = hub.getSecondTurretDeg(hardware.second.turretAngleRad);
             }
@@ -412,8 +412,7 @@ public final class SwerveDesktopSim {
             // 4-4 干擾：1 = 往車子左邊推、-1 = 往右邊推
             case "push": push(value); break;
             case "block": block(); break;
-            // 4-5 砲台示意：1 = 單砲台、2 = 雙砲台
-            case "turrets": turrets = value == 2 ? dualTurret : singleTurret; break;
+            // 4-5 砲台示意
             case "aimPoints": twoPoints = value == 2; break;
             case "alliance": alliance = value == 1 ? Alliance.RED : Alliance.BLUE; break;
             // 4-6 故障、滑桿
@@ -897,6 +896,12 @@ public final class SwerveDesktopSim {
             if (mine) startHub(webDir);
             send(ex, mine ? 200 : 403, "application/json; charset=utf-8", ("{\"ok\":" + mine + "}").getBytes(StandardCharsets.UTF_8));
         });
+        // 7-8-1 換一台車：跟車上的 Swerve_選車 一樣，存檔後整個模擬器重開
+        server.createContext("/api/robot", ex -> {
+            String problem = isFromThisPage(ex, port) ? chooseRobot(parseQuery(ex.getRequestURI().getRawQuery()).get("name")) : "只能從模擬器的網頁使用";
+            send(ex, problem == null ? 200 : 400, "application/json; charset=utf-8",
+                    new Json().put("ok", problem == null).put("error", problem == null ? "" : problem).toString().getBytes(StandardCharsets.UTF_8));
+        });
         // 7-9 問 AI：要想十幾秒，另外開執行緒，不能擋住 7-3
         server.createContext("/api/ask", ex -> {
             if (!isFromThisPage(ex, port)) {
@@ -914,6 +919,19 @@ public final class SwerveDesktopSim {
             asking.start();
         });
         server.start();
+    }
+
+    /** null = 換好了，馬上重開 */
+    private synchronized String chooseRobot(String name) {
+        if (hubMode && hub.isActive()) return "OpMode 還在跑，先按 STOP 再換車";
+        if (Arrays.stream(RobotConfig.kRobots).noneMatch(robot -> robot.name.equals(name))) return "沒有這台車：" + name;
+        try {
+            RobotConfig.saveSelection(name);
+        } catch (IOException e) {
+            return "存不進去：" + e.getMessage();
+        }
+        AppUtil.getInstance().restartApp(0);
+        return null;
     }
 
     /** true = 模擬器自己的網頁送的 POST；別的網站也能對 localhost 送要求 */
@@ -1021,19 +1039,18 @@ public final class SwerveDesktopSim {
         for (Route r : routes) routeList.add(new Json().put("id", r.id).put("label", r.label));
         List<Json> opModes = new ArrayList<>();
         for (DriverHub.Entry e : hub.entries) opModes.add(new Json().put("name", e.name).put("group", e.group).put("auto", e.autonomous));
-        return new Json().put("robot", RobotConfig.current.name).put("sliders", sliderList).put("routes", routeList).put("opModes", opModes).put("tune", tune)
+        List<String> robots = new ArrayList<>();
+        for (RobotConfig robot : RobotConfig.kRobots) robots.add(robot.name);
+        return new Json().put("robot", RobotConfig.current.name).put("robots", robots).put("boot", kBootId).put("sliders", sliderList).put("routes", routeList).put("opModes", opModes).put("tune", tune)
                 .put("hubUrl", System.getProperty("sim.hubUrl", ""))   // 啟動中心
                 .put("fieldIn", kFieldInches)
                 .put("wheelBaseIn", toInches(DriveConstants.kWheelBaseMeters))
                 .put("trackIn", toInches(DriveConstants.kTrackWidthMeters))
                 .put("robotLengthIn", toInches(DriveConstants.kRobotLengthMeters))
                 .put("robotWidthIn", toInches(DriveConstants.kRobotWidthMeters))
-                .put("turretEndDeg", TurretConstants.kType == TurretConstants.Type.CR ? TurretRig.kEndDeg : Double.NaN)   // null = 沒有轉不到的地方
+                .put("turretEndDeg", TurretConstants.kType == TurretConstants.Type.CR ? TurretRig.endDeg(TurretConstants.kMain) : Double.NaN)   // null = 沒有轉不到的地方
                 .put("turretReadyDeg", TurretConstants.kReadyToleranceDeg)
-                .put("turrets", turrets == dualTurret
-                        ? Arrays.asList(new double[]{TurretConstants.kPairA.offsetXInches, TurretConstants.kPairA.offsetYInches},
-                                new double[]{TurretConstants.kPairB.offsetXInches, TurretConstants.kPairB.offsetYInches})
-                        : Arrays.asList(new double[][]{{TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches}}))
+                .put("turrets", Arrays.stream(turretConfigs).map(config -> new double[]{config.offsetXInches, config.offsetYInches}).collect(Collectors.toList()))
                 .put("pairGapIn", twoPoints ? pairGapInches : 0.0)
                 .put("aimLineHalfIn", AimConstants.kLineHalfInches).put("ballIn", AimConstants.kBallInches)
                 .put("opening", Arrays.asList(AimConstants.kOpeningInches))
@@ -1137,9 +1154,9 @@ public final class SwerveDesktopSim {
         return driveDrawn(text, points, gains, alliance, TurretRig::forSingleFilm);
     }
 
-    /** 動畫要幾座砲台：跟畫面上「單砲台／雙砲台」、「單點／雙點」一樣 */
+    /** 動畫的砲台：幾座跟著車，單點／雙點跟畫面上一樣 */
     private Function<AimTarget, TurretRig[]> filmTurrets() {
-        boolean dual = turrets == dualTurret, two = twoPoints;
+        boolean dual = turrets.length == 2, two = twoPoints;
         double gap = pairGapInches;
         return aim -> TurretRig.forFilm(aim, dual, two, gap);
     }
@@ -1287,7 +1304,7 @@ public final class SwerveDesktopSim {
                 .put("robot", robot).put("wheels", wheels).put("tele", teleJson()).put("auto", autoJson())
                 .put("hub", hubJson()).put("turret", turretJson())
                 .put("values", values).put("faults", faultValues).put("pathVersion", shownPathVersion())
-                .put("live", liveJson())
+                .put("live", liveJson()).put("boot", kBootId)
                 .put("samples", samplesSince(sinceSec)).toString();
     }
 
@@ -1319,22 +1336,22 @@ public final class SwerveDesktopSim {
         }
     }
 
-    /** real = 顯示的是 OpMode 自己的砲台 */
+    /** real = Driver Hub 分頁：顯示的是 OpMode 在轉的砲台，OpMode 沒在轉就停在原地 */
     private Json turretJson() {
         List<Json> list = new ArrayList<>();
         Alliance alliance = this.alliance;
         int half = this.half;
-        if (isRealTurret()) {
+        if (hubMode) {
             // OpMode 自己有在瞄準時，籃框要跟它的一樣
             AimTarget aim = hub.getSolvedAim();
             if (aim != null) {
                 alliance = aim.getAlliance();
                 half = aim.getHalf();
             }
-            list.add(new Json().put("x", hub.getTurretConfig().offsetXInches).put("y", hub.getTurretConfig().offsetYInches)
+            list.add(new Json().put("x", turretConfigs[0].offsetXInches).put("y", turretConfigs[0].offsetYInches)
                     .put("deg", hub.getTurretDeg(physics.turretAngleRad)).put("targetDeg", hub.getTurretTargetDeg())
                     .put("aim", hub.getTurretAimInches()).put("distCm", Double.NaN));
-            if (hub.hasSecondTurret()) {
+            if (turrets.length == 2) {
                 list.add(new Json().put("x", TurretConstants.kPairB.offsetXInches).put("y", TurretConstants.kPairB.offsetYInches)
                         .put("deg", hub.getSecondTurretDeg(hardware.second.turretAngleRad)).put("targetDeg", hub.getSecondTurretTargetDeg())
                         .put("aim", hub.getSecondTurretAimInches()).put("distCm", Double.NaN));
@@ -1347,7 +1364,7 @@ public final class SwerveDesktopSim {
                         .put("distCm", DistanceUnit.INCH.toCm(turret.distanceInches)));
             }
         }
-        return new Json().put("real", isRealTurret()).put("list", list)
+        return new Json().put("real", hubMode).put("list", list)
                 .put("red", alliance == Alliance.RED).put("half", half).put("twoPoints", twoPoints)
                 .put("goalLeft", AimTarget.openingInHalf(alliance, -1)).put("goalRight", AimTarget.openingInHalf(alliance, 1));
     }

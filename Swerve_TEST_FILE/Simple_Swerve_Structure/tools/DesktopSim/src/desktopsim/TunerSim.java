@@ -44,8 +44,6 @@ public final class TunerSim extends SwerveTuner {
         hardware.trueXPodOffsetMm += 6.0;
         hardware.trueYPodOffsetMm -= 9.0;
         hardware.turretMountErrorDeg = 300.0;
-        physics.turretMinRad = Math.toRadians(-175.0);
-        physics.turretMaxRad = Math.toRadians(175.0);
         physics.turretAngleRad = Math.toRadians(25.0);
         hardwareMap = hardware;
         telemetry = silentTelemetry();

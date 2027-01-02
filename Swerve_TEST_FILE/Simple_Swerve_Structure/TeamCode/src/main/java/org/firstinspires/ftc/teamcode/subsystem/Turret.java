@@ -15,7 +15,9 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstan
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** 一座砲台：支援位置型伺服（SERVO）與連續旋轉伺服 + 類比絕對編碼器（CR），看設定（TurretConfig）是哪一種 */
 public class Turret extends OpBehavior {
@@ -97,6 +99,11 @@ public class Turret extends OpBehavior {
     private double offsetRad;                   // 朝正前方時編碼器的原始角度
     private double minRad, maxRad;              // 兩端極限
     private boolean measured;                   // false = 還沒量兩端
+    private boolean multiTurn;                  // true = 兩端相差超過一圈，同一個方向有好幾個角度可以選
+    private double goalRad = Double.NaN;        // 這次要轉到哪裡（累計角度），NaN = 從現在的位置重新選
+    private boolean exactTurn = false;          // true = 目標就是累計角度，不換成最近的那一圈
+    // ! 編碼器只知道一圈內的角度：換程式（自動 → 手動）時要記得線已經繞了幾圈；Control Hub 重開就會忘記
+    private static final Map<String, Double> savedAngleRad = new HashMap<>();   // 伺服名稱 → 累計角度
     private double angleRad = Double.NaN;       // 連續累計的角度，轉過 180° 不會跳成 -180°
     private long angleNanos;
     private boolean encoderLost = false;        // true = 角度突然跳掉
@@ -150,8 +157,15 @@ public class Turret extends OpBehavior {
     /** 同上，但目標自己一直在動（deg/s，逆時針為正）：用速度前饋跟上 */
     public void turnToRobotAngle(double angleDeg, double rateDegPerSec) {
         mode = Mode.ROBOT_ANGLE;
+        exactTurn = false;
         manualRad = Math.toRadians(angleDeg);
         manualRateRadPerSec = Math.toRadians(rateDegPerSec);
+    }
+
+    /** 調參用：CR 型轉到累計角度 (deg)，360 和 0 是不同的位置 */
+    public void turnToTotalAngle(double angleDeg, double rateDegPerSec) {
+        turnToRobotAngle(angleDeg, rateDegPerSec);
+        exactTurn = !isServo;
     }
 
     /** 一直指向場地的某個方向 (deg)，車子轉時會自動抵銷 */
@@ -221,13 +235,29 @@ public class Turret extends OpBehavior {
         pid.setOutputRange(-maxPower, maxPower);
     }
 
-    /** 換 CR 型的零點與兩端極限（相差 360 = 還沒量） */
+    /** 換 CR 型的零點與兩端極限（剛好相差 360 = 還沒量；超過 360 = 可以轉好幾圈） */
     public void setRange(double offsetDeg, double minDeg, double maxDeg) {
+        double movedRad = SwerveMath.angleWrapRad(Math.toRadians(offsetDeg) - offsetRad);
         offsetRad = Math.toRadians(offsetDeg);
         minRad = Math.toRadians(minDeg);
         maxRad = Math.toRadians(maxDeg);
-        measured = maxDeg - minDeg < 360.0;
-        angleRad = Double.NaN;
+        measured = maxDeg - minDeg != 360.0;
+        multiTurn = maxDeg - minDeg > 360.0;
+        goalRad = Double.NaN;
+        // ! 可以轉好幾圈時不能重新讀：會忘記已經轉了幾圈
+        if (multiTurn) angleRad -= movedRad * config.encoderDirection / TurretConstants.kEncoderGearRatio;
+        else angleRad = Double.NaN;
+    }
+
+    /** 現在的位置就是線沒有繞的那一圈 */
+    public void resetTurns() {
+        savedAngleRad.remove(config.servoName);
+        angleRad = goalRad = Double.NaN;
+    }
+
+    /** 忘記每座砲台轉了幾圈：下次 INIT 當作在正前方那一圈 */
+    public static void forgetTurns() {
+        savedAngleRad.clear();
     }
 
     /** 忘記之前卡住幾次，重新開始算 */
@@ -321,7 +351,10 @@ public class Turret extends OpBehavior {
         if (!updateTarget()) return false;
         double currentRad = isServo ? estimateAngleRad() : readAngleRad();
         if (crServo != null && Double.isNaN(currentRad)) return true;
-        return Math.abs(SwerveMath.angleWrapRad(targetRad + trimRad - currentRad)) <= Math.toRadians(Math.max(0.5, Math.abs(toleranceDeg)));
+        double toleranceRad = Math.toRadians(Math.max(0.5, Math.abs(toleranceDeg)));
+        if (Math.abs(SwerveMath.angleWrapRad(targetRad + trimRad - currentRad)) > toleranceRad) return false;
+        // * 要退一圈時方向一開始就是對的，但馬上要轉走，不算到了
+        return isServo || Math.abs(resolveGoal(targetRad + trimRad, currentRad) - currentRad) <= toleranceRad;
     }
 
     /** SERVO 型：估計真的轉到哪裡 (rad)，還沒送過命令是 NaN */
@@ -348,13 +381,18 @@ public class Turret extends OpBehavior {
                 maxRad = encoderRad / ratio + kUnmeasuredEndRad;
             }
             encoderLost = false;
-            double middleRad = (minRad + maxRad) / 2.0 * ratio;
-            angleRad = (middleRad + SwerveMath.angleWrapRad(encoderRad - middleRad)) / ratio;
+            double nearRad = (minRad + maxRad) / 2.0 * ratio;
+            if (multiTurn) {
+                Double saved = savedAngleRad.get(config.servoName);
+                nearRad = saved == null ? 0.0 : saved * ratio;
+            }
+            angleRad = (nearRad + SwerveMath.angleWrapRad(encoderRad - nearRad)) / ratio;
             return angleRad;
         }
         double movedRad = SwerveMath.angleWrapRad(encoderRad - angleRad * ratio) / ratio;
         encoderLost = Math.abs(movedRad) > kJumpRad + kMaxRateRadPerSec * dtSeconds;
         if (!encoderLost) angleRad += movedRad;
+        if (multiTurn && !encoderLost && lostSec < kLostSec) savedAngleRad.put(config.servoName, angleRad);
         return angleRad;
     }
 
@@ -379,7 +417,7 @@ public class Turret extends OpBehavior {
         writtenPower = 0.0;
         writtenPosition = estimatedPosition = Double.NaN;
         missRad = 0.0;
-        angleRad = Double.NaN;
+        angleRad = goalRad = Double.NaN;
         lostSec = 0.0;
         resetStall();
         if (aim != null && !aim.isRegistered()) {
@@ -453,7 +491,7 @@ public class Turret extends OpBehavior {
         targetRateRadPerSec = 0.0;
         switch (mode) {
             case ROBOT_ANGLE:
-                targetRad = SwerveMath.angleWrapRad(manualRad);
+                targetRad = exactTurn ? manualRad : SwerveMath.angleWrapRad(manualRad);
                 targetRateRadPerSec = manualRateRadPerSec;
                 return true;
             case FIELD_ANGLE:
@@ -479,6 +517,7 @@ public class Turret extends OpBehavior {
         long now = SwerveModule.nanoClock.getAsLong();
         double dtSeconds = SwerveMath.clamp((now - loopNanos) / 1e9, 0.0, 0.1);
         loopNanos = now;
+        if (mode == Mode.OFF || mode == Mode.OPEN_LOOP) goalRad = Double.NaN;
         if (mode == Mode.OPEN_LOOP) {
             writePower(SwerveMath.clamp(openLoopPower, -1.0, 1.0) * config.direction);
             return;
@@ -486,9 +525,11 @@ public class Turret extends OpBehavior {
 
         // 7-1 沒目標、讀不到角度、線快被扯到、卡住休息中 → 不出力
         double currentRad = readAngleRad();
-        double wantedRad = toRange(targetRad + trimRad);
-        double goalRad = keepInside(wantedRad, currentRad);
-        if (hasTarget && !Double.isNaN(currentRad)) missRad = SwerveMath.angleWrapRad(wantedRad - goalRad);
+        if (hasTarget && !Double.isNaN(currentRad)) {
+            goalRad = resolveGoal(targetRad + trimRad, currentRad);
+            missRad = SwerveMath.angleWrapRad(targetRad + trimRad - goalRad);
+            if (Math.abs(missRad) < 1e-6) missRad = 0.0;
+        }
         double errorRad = goalRad - currentRad;
         if (!hasTarget || Double.isNaN(currentRad) || isUnsafe(currentRad, dtSeconds)
                 || isStalled(currentRad, errorRad, now, dtSeconds)) {
@@ -498,7 +539,7 @@ public class Turret extends OpBehavior {
         }
 
         // 7-2 前饋：目標在動時直接給跟得上的功率，不必等誤差累積
-        boolean tracking = goalRad == wantedRad && Math.abs(targetRateRadPerSec) > kMinRateRadPerSec;
+        boolean tracking = missRad == 0.0 && Math.abs(targetRateRadPerSec) > kMinRateRadPerSec;
         double power = tracking ? kV * targetRateRadPerSec : 0.0;
 
         // 7-3 回授：死區內不出力
@@ -507,10 +548,18 @@ public class Turret extends OpBehavior {
         writePower(SwerveMath.clamp(power * config.direction, -maxPower, maxPower));
     }
 
-    /** 目標超出兩端就停在比較近的那一端 */
-    private double keepInside(double wantedRad, double currentRad) {
-        double lowRad = minRad + kLimitMarginRad, highRad = maxRad - kLimitMarginRad;
-        if (wantedRad >= lowRad && wantedRad <= highRad) return wantedRad;
+    /** 走離上一個目標最近的那一圈；超過兩端就退回一整圈（540° → 180°，方向一樣）；怎樣都轉不到才停在比較近的那一端 */
+    private double resolveGoal(double angleRad, double currentRad) {
+        double marginRad = multiTurn ? 0.0 : kLimitMarginRad;
+        double lowRad = minRad + marginRad, highRad = maxRad - marginRad;
+        if (exactTurn && mode == Mode.ROBOT_ANGLE) return SwerveMath.clamp(angleRad, lowRad, highRad);
+        // ! 要從上一個目標算，不能從現在的角度算：退到一半時會覺得另一邊比較近，又轉回去
+        double fromRad = Double.isNaN(goalRad) ? currentRad : goalRad;
+        double turnedRad = fromRad + SwerveMath.angleWrapRad(angleRad - fromRad);
+        if (turnedRad > highRad) turnedRad -= 2.0 * Math.PI;
+        else if (turnedRad < lowRad) turnedRad += 2.0 * Math.PI;
+        if (turnedRad >= lowRad && turnedRad <= highRad) return turnedRad;
+        double wantedRad = toRange(angleRad);
         double toLow = Math.abs(SwerveMath.angleWrapRad(wantedRad - lowRad));
         double toHigh = Math.abs(SwerveMath.angleWrapRad(wantedRad - highRad));
         if (Math.abs(toLow - toHigh) < kSwitchEndRad) {
@@ -526,7 +575,8 @@ public class Turret extends OpBehavior {
         double before = lostSec;
         lostSec = unsafe ? lostSec + dtSeconds : 0.0;
         if (before < kLostSec && lostSec >= kLostSec) {
-            m_object.reportHardwareWarning("Turret", encoderLost ? "角度突然跳掉，已停止：檢查 \"" + config.encoderName + "\" 接線"
+            savedAngleRad.remove(config.servoName);
+            m_object.reportHardwareWarning("Turret", encoderLost ? "角度突然跳掉，已停止：檢查 \"" + config.encoderName + "\" 接線，砲台擺回正前方再重新 INIT"
                     : "超出兩端，已停止：把線轉鬆，砲台擺回正前方再重新 INIT");
         }
         return unsafe;

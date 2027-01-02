@@ -4,6 +4,7 @@ import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
+import org.firstinspires.ftc.teamcode.Swerve_TeleOp_twoShooter;
 import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
@@ -17,6 +18,8 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstan
 public final class twoShooter_Constants extends RobotConfig {
 
     public twoShooter_Constants() {
+        opModes.add(Swerve_TeleOp_twoShooter.class);   // 只有這台車的選單看得到
+
         // =====================================================================
         // 1. 底盤：輪子與轉向伺服
         // =====================================================================
@@ -269,10 +272,10 @@ public final class twoShooter_Constants extends RobotConfig {
         // =====================================================================
         // 10. 砲台
         // =====================================================================
-        turret.kCount = 2;                               // 砲台幾座：0、1、2（2 = 一般的手動也用雙砲台）
+        turret.kCount = 2;                               // 砲台幾座：0、1、2；要跟最上面的手動程式一致（雙炮 = 2）
         // 6-1 共用
         // TODO: 換機器要重新確認
-        turret.kType = TurretConstants.Type.SERVO;
+        turret.kType = TurretConstants.Type.CR;
         turret.kServoName = "turn";
         turret.kDirection = 1.0;               // 伺服正方向：逆時針 +1，順時針 -1
         turret.kOffsetXInches = -1.5;           // 砲台轉軸相對車子中心（前為正）
@@ -294,24 +297,25 @@ public final class twoShooter_Constants extends RobotConfig {
         // TODO: 實車確認；邊跑時砲台落後就調大，超前就調小
         turret.kServoLeadSec = 0.08;            // 估計值
         // 6-3 CR 型：編碼器
-        // TODO: 量實際的最低、最高電壓；正前方與兩端用調參網頁的「砲台」那一章量
+        // TODO: 量實際的最低、最高電壓；正前方用調參網頁的「砲台」那一章記
         turret.kEncoderName = "turnEncoder";
         turret.kAnalogMinVolts = 0.0;           // 對應 0°
         turret.kAnalogMaxVolts = 3.3;           // 對應 360°
         turret.kEncoderDirection = 1.0;         // 逆時針轉時角度變大 +1，變小 -1
-        turret.kEncoderOffsetDeg = 0.0;         // 單位 deg，範圍 0 ~ 360：朝正前方時的原始角度
+        turret.kEncoderOffsetDeg = 0.0;         // 單位 deg，範圍 0 ~ 360：朝正前方時的原始角度，0 = 還沒記
         // ! 編碼器在伺服裡 = kGearRatio；直接裝在砲台上 = 1.0。填錯會轉越多偏越多
         turret.kEncoderGearRatio = turret.kGearRatio;  // 砲台轉一圈，編碼器轉幾圈
-        // ! 兩端 = 線還沒拉緊的地方，到了就會往回轉。還沒量（-180、180）時，只在「開機位置」左右各 170° 內轉
-        // ! 編碼器不知道線已經繞了幾圈：每次按 INIT 前，砲台要在正前方附近、線是鬆的
-        turret.kMinAngleDeg = -180.0;           // 單位 deg，範圍 -310 ~ -30（還沒量 = -180）
-        turret.kMaxAngleDeg = 180.0;            // 單位 deg，範圍 30 ~ 310（還沒量 = 180）
+        // ! 不用量，是線最多能繞多少：超過就往回轉一整圈（540° → 180°）。線比較短才改小；填 -180、180 = 只在「開機位置」左右各 170° 內轉
+        // ! 換程式會記得線繞了幾圈，Control Hub 重開就忘記：開機時砲台要在正前方附近、線是鬆的
+        turret.kMinAngleDeg = -540.0;           // 單位 deg，範圍 -720 ~ -30
+        turret.kMaxAngleDeg = 540.0;            // 單位 deg，範圍 30 ~ 720
         // 6-4 CR 型：控制（誤差以 rad 計）
-        turret.kP = 1.146;                      // power / rad（= 0.020 power / deg）
-        turret.kD = 0.0;                        // power / (rad/s)
-        turret.kF = 0.0;                        // power，範圍 0 ~ 1：剛好推得動的功率
+        // TODO: 模擬用的起始值，裝上車後用調參網頁「砲台」那一章重調
+        turret.kP = 1.6;                        // power / rad（= 0.028 power / deg）
+        turret.kD = 0.085;                      // power / (rad/s)
+        turret.kF = 0.05;                       // power，範圍 0 ~ 1：剛好推得動的功率
         // TODO: 用調參網頁「砲台」那一章量出來再填
-        turret.kV = 0.0;                        // power / (rad/s)
+        turret.kV = 0.085;                      // power / (rad/s)
         turret.kMaxPower = 1.0;                 // 範圍 0.1 ~ 1：衝過頭會拉到線就調小
         turret.kDeadbandDeg = 1.5;              // 單位 deg，範圍 0.5 ~ 2.5：停著會抖就調大，停不準就調小
         // 6-6 雙砲台車：A 在前、B 在後，種類跟 kType 一樣；兩端、全程、提前量、增益兩座共用
@@ -324,10 +328,10 @@ public final class twoShooter_Constants extends RobotConfig {
         turret.kSecondOffsetXInches = -3.5;              // 雙砲台 B 轉軸前後位置
         turret.kSecondServoName = "turn2";
         turret.kSecondDirection = 1.0;          // B 的伺服正方向：逆時針 +1，順時針 -1
-        // TODO: B 改用 CR 型時，編碼器的名稱、方向、零點要實車量
+        // TODO: B 編碼器的名稱、方向、零點要實車量
         turret.kSecondEncoderName = "turnEncoder2";
         turret.kSecondEncoderDirection = 1.0;
-        turret.kSecondEncoderOffsetDeg = 0.0;   // 單位 deg，範圍 0 ~ 360：B 朝正前方時的原始角度
+        turret.kSecondEncoderOffsetDeg = 0.0;   // 單位 deg，範圍 0 ~ 360：B 朝正前方時的原始角度，0 = 還沒記
 
         // =====================================================================
         // 11. 相機

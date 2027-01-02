@@ -22,7 +22,7 @@ final class TurretRig {
     // 1. 欄位
     // =====================================================================
 
-    static final double kEndDeg = 175.0;                   // 單位 deg：CR 型兩端的擋塊，實車約能轉 350°
+    private static final double kEndDeg = 175.0;           // 單位 deg：CR 型兩端還沒量時用的擋塊
 
     double xInches, yInches;
     double targetDeg = Double.NaN;                         // 相對車頭
@@ -76,8 +76,10 @@ final class TurretRig {
         LongSupplier clock = SwerveModule.nanoClock;
         hardware = new SimHardware(physics, 1, config);
         SwerveModule.nanoClock = clock;   // ! SimHardware 會把時鐘換成自己的，要換回車子那一個
-        physics.turretMinRad = Math.toRadians(-kEndDeg);
-        physics.turretMaxRad = Math.toRadians(kEndDeg);
+        boolean measured = config.maxAngleDeg - config.minAngleDeg != 360.0;
+        double minDeg = measured ? config.minAngleDeg : -kEndDeg, maxDeg = measured ? config.maxAngleDeg : kEndDeg;
+        physics.turretMinRad = Math.toRadians(minDeg - 5.0);
+        physics.turretMaxRad = Math.toRadians(maxDeg + 5.0);
         physics.turretMaxRadPerSec = Math.toRadians(800.0);   // 示意用的快伺服
 
         OpObject host = new Host();
@@ -89,9 +91,14 @@ final class TurretRig {
         host.RegisterBehavior(turret);
         turret.Init();
         turret.setGains(1.2, 0.06, 0.035, 0.045);
-        turret.setRange(config.encoderOffsetDeg, -kEndDeg, kEndDeg);
+        turret.setRange(config.encoderOffsetDeg, minDeg, maxDeg);
         turret.Start();
         if (aim != null) turret.autoAim();
+    }
+
+    /** 單位 deg：離正前方多遠就轉不到；NaN = 每個方向都轉得到 */
+    static double endDeg(TurretConfig config) {
+        return config.maxAngleDeg - config.minAngleDeg > 360.0 ? Double.NaN : kEndDeg;
     }
 
     // =====================================================================

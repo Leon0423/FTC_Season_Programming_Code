@@ -64,6 +64,15 @@ function drawAimLine(g, to, r, turret) {
   const a = rad(r.deg + turret.deg), far = turret.distCm == null ? 48 : turret.distCm / 2.54;
   const [driftX, driftY] = turret.drift ?? [0, 0], endX = x + Math.cos(a) * far, endY = y + Math.sin(a) * far;
   line(g, [to(x, y), to(endX + driftX, endY + driftY)], turretReady(turret) ? '#38b552' : '#ffce1f', 2, turretReady(turret) ? [] : [6, 5]);
+  if (turret.aim?.[0] != null) drawLock(g, to(...turret.aim), turret);
+}
+/** 瞄準點的鎖定框：差越多框越大，對準了縮到最小變綠 */
+function drawLock(g, [x, y], turret) {
+  const ready = turretReady(turret), size = 11 + Math.min(24, Math.abs(turretOff(turret)) * 0.5), arm = 5;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    const cx = x + sx * size, cy = y + sy * size;
+    line(g, [[cx - sx * arm, cy], [cx, cy], [cx, cy - sy * arm]], ready ? '#38b552' : '#ffce1f', 2);
+  }
 }
 
 /** 一座砲台，從上面看 */

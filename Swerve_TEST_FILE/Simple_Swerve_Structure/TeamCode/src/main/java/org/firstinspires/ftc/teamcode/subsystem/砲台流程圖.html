@@ -34,8 +34,8 @@ tr.hit{background:#fff1a8}
 <a class="l3" href="#s139">4-4 跟砲台有關的按鍵（3-4）</a>
 <a class="l2" href="#s153">5. <code>AimTarget.Loop()</code>：瞄準計算</a>
 <a class="l2" href="#s179">6. <code>Turret.Loop()</code>：轉砲台</a>
-<a class="l3" href="#s181">6-1 現在會走的路（SERVO 型）</a>
-<a class="l3" href="#s202">6-2 CR 型（目前不執行）</a>
+<a class="l3" href="#s181">6-1 SERVO 型</a>
+<a class="l3" href="#s202">6-2 CR 型（兩台車都是）</a>
 <a class="l2" href="#s219">7. 飛輪與進球</a>
 <a class="l3" href="#s221">7-1 <code>Flywheel.Loop()</code></a>
 <a class="l3" href="#s238">7-2 <code>Intake.Loop()</code></a>
@@ -52,7 +52,7 @@ tr.hit{background:#fff1a8}
 <h1 id="s0">砲台流程圖（依 <code>Swerve_TeleOp</code> 的執行順序）</h1>
 <p class="note">依 2026-12-30 的程式畫的。改了程式，這份不會自動更新。</p>
 <table><thead><tr><th>想找什麼</th><th>看哪一節</th></tr></thead><tbody><tr><td>有哪些類別、誰給誰資料</td><td>1</td></tr><tr><td>INIT / START / STOP 做什麼</td><td>2</td></tr><tr><td>每一圈的順序</td><td>3</td></tr><tr><td>按鍵、射球條件</td><td>4</td></tr><tr><td>瞄準怎麼算</td><td>5</td></tr><tr><td>砲台怎麼轉</td><td>6</td></tr><tr><td>飛輪、進球</td><td>7</td></tr><tr><td>實測</td><td>8</td></tr><tr><td>某個函式在做什麼</td><td>9</td></tr></tbody></table>
-<p><b>目前設定：<code>TurretConstants.kType = SERVO</code></b>，走第 6-1 節；CR 型那一段現在不會執行。</p>
+<p><b>目前設定：<code>oneShooter</code>、<code>twoShooter</code> 都是 <code>CR</code>，走第 6-2 節。</b></p>
 <h2 id="s20">1. 全貌</h2>
 <div class="dg"><pre class="mermaid">flowchart LR
     GP["gamepad1&lt;br/&gt;電腦即時調整"] --&gt; OP["Swerve_TeleOp&lt;br/&gt;只下命令"]
@@ -72,7 +72,7 @@ tr.hit{background:#fff1a8}
     LOG -- "套用：轉速表" --&gt; FW
     LL["Limelight"]:::off
     classDef off stroke-dasharray:5 5</pre></div>
-<p><b>雙砲台</b>：<code>Swerve_TeleOp_twoShooter</code>；可以選單點或雙點瞄準，兩座共用送球輪、一起射。設定在 <code>SubsystemConstants.java</code> 的 4-5、6-6。</p>
+<p><b>雙砲台</b>：車選 <code>twoShooter</code>，跑 <code>Swerve_TeleOp_twoShooter</code>；可以選單點或雙點瞄準，兩座共用送球輪、一起射。設定在 <code>twoShooter_Constants.java</code> 的 4-5、6-6。</p>
 <p><code>Limelight</code> 有寫好但 TeleOp <b>沒有掛上</b>，完全不會執行。</p>
 <h2 id="s44">2. 生命週期</h2>
 <div class="dg"><pre class="mermaid">flowchart TD
@@ -165,7 +165,7 @@ tr.hit{background:#fff1a8}
     J -- 是 --&gt; J1["角度沿用上一次"]
     J -- 否 --&gt; K["turretRad = 目標方位 - 車頭&lt;br/&gt;角速度、distanceInches"]</pre></div>
 <h2 id="s179">6. <code>Turret.Loop()</code>：轉砲台</h2>
-<h3 id="s181">6-1 現在會走的路（SERVO 型）</h3>
+<h3 id="s181">6-1 SERVO 型</h3>
 <div class="dg"><pre class="mermaid">flowchart TD
     A["updateTarget()"] --&gt; B["readTarget()"]
     B --&gt; C{"mode"}
@@ -181,11 +181,11 @@ tr.hit{background:#fff1a8}
     G -- 否 --&gt; I["不送指令"]</pre></div>
 <p><code>isAtTarget()</code>：目標跟現在的角度差 <code>kReadyToleranceDeg</code>（3°）以內就是 true。</p>
 <p>SERVO 型沒有編碼器，<b>指令一送出就算到了</b>，實際上砲台可能還在轉。</p>
-<h3 id="s202">6-2 CR 型（目前不執行）</h3>
+<h3 id="s202">6-2 CR 型（兩台車都是）</h3>
 <div class="dg"><pre class="mermaid">flowchart TD
     A{"mode == OPEN_LOOP（調參）"} -- 是 --&gt; A1["writePower()"]
     A -- 否 --&gt; B["readAngleRad()：連續累計，過 180° 不會跳"]
-    B --&gt; K["keepInside()：目標超出兩端就停在那一端"]
+    B --&gt; K["resolveGoal()：走離上一個目標最近的那一圈&lt;br/&gt;超過兩端就退一整圈（540° → 180°）"]
     K --&gt; C{"沒目標 / isUnsafe()：斷線、超出兩端 / isStalled()"}
     C -- 是 --&gt; C1["功率 0"]
     C -- 否 --&gt; D["目標在動：功率 = kV x 角速度"]

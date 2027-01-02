@@ -315,7 +315,7 @@ public class Swerve_CustomAuto extends OpObject {
             // 6-1 還沒到位
             // * 雙砲台共用送球輪，要兩座都好
             boolean ready = flywheels.stream().allMatch(Flywheel::isAtSpeed)
-                    && turrets.stream().allMatch(t -> t.isAtTarget(TurretConstants.kReadyToleranceDeg));
+                    && turrets.stream().allMatch(t -> t.isAtTarget(aim.getReadyToleranceDeg()));
             if (!ready && sec < AutoShotConstants.kReadyTimeoutSec) return;
             // 6-2 開始送球
             feeding = true;

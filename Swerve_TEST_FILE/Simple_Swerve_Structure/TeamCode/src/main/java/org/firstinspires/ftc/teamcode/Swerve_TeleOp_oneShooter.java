@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -35,7 +36,7 @@ import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 
 /**
- * 手動：底盤 + 進球 + 飛輪 + 砲台
+ * 手動（單砲台）：底盤 + 進球 + 飛輪 + 砲台
  *
  * <pre>
  *   只用手把 1（手把 2 沒有功能）
@@ -54,7 +55,9 @@ import java.util.function.DoubleSupplier;
  *   其他（實測、砲台修正、翹頭）在電腦網頁的即時調整
  * </pre>
  */
+// ! @Disabled 不可刪：由 <車名>_Constants 的 opModes 決定哪台車看得到
 @TeleOp(name = "Swerve_TeleOp_單炮", group = "Swerve")
+@Disabled
 public class Swerve_TeleOp_oneShooter extends OpObject {
 
     // =====================================================================
@@ -63,6 +66,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
     // 1-1 小參數（鎖死，不調）
     private static final double kTriggerPressed = 0.5;     // 板機按超過一半才算
+    private static final double kSwingDeg = 30.0;          // 砲台差超過這麼多 = 正在繞圈，RT 按著也先不送球
     private static final double kShootMaxWaitSec = 0.7;    // RT 按住這麼久還沒準備好就直接射
     private static final double kStillMps = 0.05;          // 比這慢算停著
     private static final double kParkedMps = 0.15;         // 沒推搖桿又比這慢：瞄準時當作停著（射球震動也有車速）
@@ -112,8 +116,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     private final double[] turretGains = {TurretConstants.kP, TurretConstants.kD, TurretConstants.kF, TurretConstants.kV,
             TurretConstants.kDeadbandDeg, TurretConstants.kMaxPower};
     // CR 型砲台：{A 的零點, B 的零點, 最小, 最大}，單位 deg
-    private final double[] turretRange = {TurretConstants.kEncoderOffsetDeg, TurretConstants.kSecondEncoderOffsetDeg,
-            TurretConstants.kMinAngleDeg, TurretConstants.kMaxAngleDeg};
+    private final double[] turretOffsetDeg = {TurretConstants.kEncoderOffsetDeg, TurretConstants.kSecondEncoderOffsetDeg};
     private double servoCenter = TurretConstants.kCenterPosition, servoLeadSec = TurretConstants.kServoLeadSec;   // SERVO 型砲台
     private double secondCenter = TurretConstants.kSecondCenterPosition;
     private boolean twoPoints = AimConstants.kPairTwoPoints;
@@ -135,6 +138,11 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
     @Override
     public void Init() {
+        // ! 單炮程式配單砲台車、雙炮程式配雙砲台車：混用會去轉沒裝的那一座，或少轉一座
+        if (twoShooters != (TurretConstants.kCount == 2)) {
+            throw new IllegalStateException("這支是" + (twoShooters ? "雙" : "單") + "砲台的程式，這台車 "
+                    + RobotConfig.current.name + " 有 " + TurretConstants.kCount + " 座砲台：檢查 turret.kCount 與 opModes");
+        }
         // 2-1 底盤
         swerve = new SwerveSubsystem(hardwareMap);
         swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
@@ -142,7 +150,6 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
         // 2-2 機構：掛上之後每圈自動執行，找不到硬體只會警告、不會當掉
         aim = new AimTarget(swerve, alliance);
-        twoShooters |= TurretConstants.kCount == 2;
         turrets = Turret.createAll(aim, twoShooters);
         flywheels = Flywheel.createAll(turrets);
         turret = turrets.get(0);
@@ -271,7 +278,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
     /** 什麼時候可以開始送球；開始之後要放開 RT 才會停 */
     private void updateFeeding(boolean ltPressed, boolean rtPressed) {
-        if (!rtPressed || ltPressed) {
+        if (!rtPressed || ltPressed || isTurretSwinging()) {
             feeding = false;
             shootTimer.reset();
         } else if (isReadyToShoot()) {
@@ -281,10 +288,16 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
         }
     }
 
+    /** true = 有砲台轉到底，正在繞一大圈回來：這時送球會往旁邊飛；轉不到、卡住時不算，照樣讓人射 */
+    private boolean isTurretSwinging() {
+        for (Turret t : turrets) if (t.isAiming() && !t.isBlocked() && Math.abs(t.getMissDeg()) < 1.0 && !t.isAtTarget(kSwingDeg)) return true;
+        return false;
+    }
+
     /** true = 每一座的飛輪與砲台都好了；雙砲台共用送球輪，只有一座好也不能送 */
     private boolean isReadyToShoot() {
         for (Flywheel wheel : flywheels) if (!wheel.isAtSpeed()) return false;
-        for (Turret t : turrets) if (!t.isAtTarget(TurretConstants.kReadyToleranceDeg)) return false;
+        for (Turret t : turrets) if (!t.isAtTarget(aim.getReadyToleranceDeg())) return false;
         return true;
     }
 
@@ -438,7 +451,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
         // 5-1 機構
         telemetry.addData("聯盟", alliance == Alliance.BLUE ? "藍" : "紅");
-        telemetry.addData("進球", intake.getMode() + (feeding ? "（送球中）" : ""));
+        telemetry.addData("進球", intake.getMode() + (feeding ? "（送球中）" : isTurretSwinging() ? "（砲台在繞圈，先不送）" : ""));
         if (twoShooters) {
             telemetry.addData("雙砲台", twoPoints ? "雙點，隔 %.1f cm" : "單點", DistanceUnit.INCH.toCm(pairGapInches));
         }
@@ -452,7 +465,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
         for (int i = 0; i < turrets.size(); i++) {
             Turret one = turrets.get(i);
-            if (one.canTune()) telemetry.addData("砲台編碼器原始角度" + sideName(i), "%.1f°", one.getRawDeg());
+            if (one.canTune()) telemetry.addData("砲台編碼器原始角度" + sideName(i), "%.1f°，線已經繞 %.0f°", one.getRawDeg(), one.getAngleDeg());
             double missDeg = one.getMissDeg();
             if (Math.abs(missDeg) > 0.5) {
                 telemetry.addLine(String.format("! 砲台%s 轉不到：車頭往%s轉 %.0f°",
@@ -535,9 +548,9 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     /** 6-2 砲台 */
     private void registerTurretTune() {
         boolean isServo = turret.getConfig().type == TurretConstants.Type.SERVO;
-        String[] modes = twoShooters ? new String[]{"停住", "自動瞄準", "量伺服 A", "量伺服 B"}
-                : isServo ? new String[]{"停住", "自動瞄準", "量伺服"}
-                : new String[]{"停住", "自動瞄準"};
+        String[] modes = !isServo ? new String[]{"停住", "自動瞄準"}
+                : twoShooters ? new String[]{"停住", "自動瞄準", "量伺服 A", "量伺服 B"}
+                : new String[]{"停住", "自動瞄準", "量伺服"};
         LiveTune.choice("砲台", "autoAim", "砲台", modes, () -> turretMode, v -> setTurretMode((int) v));
 
         if (twoShooters) {
@@ -680,18 +693,16 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
                 .constant("TurretConstants", "kServoLeadSec", TurretConstants.kServoLeadSec).hint("邊跑時砲台落後 → 加；超前 → 減");
     }
 
-    /** CR 型砲台：零點與兩端；砲台選「停住」用手轉，看畫面上的「編碼器原始角度」 */
+    /** CR 型砲台：只有零點；砲台選「停住」用手轉，看畫面上的「編碼器原始角度」 */
     private void registerCrTune() {
-        rangeSlider("turretOffset", twoShooters ? "A 零點" : "零點", 0, 360, 0, "kEncoderOffsetDeg", TurretConstants.kEncoderOffsetDeg, "砲台朝車頭時的原始角度");
-        if (twoShooters) rangeSlider("secondOffset", "B 零點", 0, 360, 1, "kSecondEncoderOffsetDeg", TurretConstants.kSecondEncoderOffsetDeg, "B 朝車頭時的原始角度");
-        rangeSlider("turretMinDeg", "最右", -310, -30, 2, "kMinAngleDeg", TurretConstants.kMinAngleDeg, "線拉緊之前，往右最多轉到幾度");
-        rangeSlider("turretMaxDeg", "最左", 30, 310, 3, "kMaxAngleDeg", TurretConstants.kMaxAngleDeg, "線拉緊之前，往左最多轉到幾度");
+        offsetSlider("turretOffset", twoShooters ? "A 零點" : "零點", 0, "kEncoderOffsetDeg", TurretConstants.kEncoderOffsetDeg, "砲台朝車頭時的原始角度");
+        if (twoShooters) offsetSlider("secondOffset", "B 零點", 1, "kSecondEncoderOffsetDeg", TurretConstants.kSecondEncoderOffsetDeg, "B 朝車頭時的原始角度");
     }
 
-    private void rangeSlider(String key, String label, double min, double max, int index, String constant, double saved, String hint) {
-        LiveTune.number("砲台", key, label, "°", min, max, 0.5, () -> turretRange[index], v -> {
-            turretRange[index] = v;
-            for (int i = 0; i < turrets.size(); i++) turrets.get(i).setRange(turretRange[i], turretRange[2], turretRange[3]);
+    private void offsetSlider(String key, String label, int index, String constant, double saved, String hint) {
+        LiveTune.number("砲台", key, label, "°", 0, 360, 0.5, () -> turretOffsetDeg[index], v -> {
+            turretOffsetDeg[index] = v;
+            turrets.get(index).setRange(v, TurretConstants.kMinAngleDeg, TurretConstants.kMaxAngleDeg);
         }).constant("TurretConstants", constant, saved).hint(hint);
     }
 
@@ -784,7 +795,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
         double[] point = turret.getTarget().getPoint(), drift = turret.getTarget().getDrift();
         return new double[]{
                 turret.getConfig().offsetXInches, turret.getConfig().offsetYInches,         // 轉軸
-                turret.getAngleDeg(), aiming ? turret.getTargetDeg() : Double.NaN,          // 現在、目標
+                Math.IEEEremainder(turret.getAngleDeg(), 360.0), aiming ? turret.getTargetDeg() : Double.NaN,          // 現在、目標
                 TurretConstants.kReadyToleranceDeg, turret.isBlocked() ? 1 : 0,             // 差幾度算瞄準、卡住
                 aiming ? point[0] : Double.NaN, aiming ? point[1] : Double.NaN,             // 瞄準點
                 aiming ? turret.getTarget().getDistanceInches() : Double.NaN,               // 球要飛多遠

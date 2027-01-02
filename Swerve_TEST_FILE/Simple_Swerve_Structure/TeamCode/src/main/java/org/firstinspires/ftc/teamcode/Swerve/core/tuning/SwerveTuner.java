@@ -160,7 +160,7 @@ public class SwerveTuner extends LinearOpMode {
         if (!swerve.recalibrateImu()) message = "IMU 校正失敗：車子放穩不要動，重新按 INIT";
 
         // 5-1-1 飛輪、砲台：沒有裝也可以，網頁會跳過那一章
-        rig = new MechanismTests.Rig(hardwareMap, isSimulated());
+        rig = new MechanismTests.Rig(hardwareMap);
 
         // 5-2 Bulk read 改手動：每圈清一次快取，同一圈讀到的都是同一份資料
         // ! 要放在 SwerveSubsystem 之後，它的建構子會設成 AUTO
@@ -395,7 +395,7 @@ public class SwerveTuner extends LinearOpMode {
             case "/api/flywheel/set":
                 return handleFlywheelSet(json);
             case "/api/turret/mark":
-                return handleTurretMark(json);
+                return handleTurretMark();
             case "/api/stick":
                 return handleStick(json);
             case "/api/gains":
@@ -568,13 +568,6 @@ public class SwerveTuner extends LinearOpMode {
         addChange(changes, json, "turretDeadbandDeg", 0.2, 5.0, v -> rig.turretDeadbandDeg = v);
         addChange(changes, json, "turretMaxPower", 0.1, 1.0, v -> rig.turretMaxPower = v);
         addChange(changes, json, "turretOffsetDeg", 0.0, 360.0, v -> rig.turretOffsetDeg = v);
-        addChange(changes, json, "turretMinDeg", -360.0, 0.0, v -> rig.turretMinDeg = v);
-        addChange(changes, json, "turretMaxDeg", 0.0, 360.0, v -> rig.turretMaxDeg = v);
-        if (json.has("turretMinDeg") || json.has("turretMaxDeg")) {
-            double min = json.optDouble("turretMinDeg", rig.turretMinDeg), max = json.optDouble("turretMaxDeg", rig.turretMaxDeg);
-            String problem = max - min == 360.0 ? "" : MechanismTests.Rig.rangeProblem(min, max);   // 360 = 還沒量
-            if (!problem.isEmpty()) return TunerHttpServer.Response.error(400, "砲台：" + problem);
-        }
         List<Runnable> hardwareChanges = parseHardwareChanges(json);
         if (busy.get() && !hardwareChanges.isEmpty()) {
             return TunerHttpServer.Response.error(409, "輪子在動，不能改方向與電壓範圍：先按 STOP");
@@ -632,13 +625,10 @@ public class SwerveTuner extends LinearOpMode {
         return test instanceof DriveTests.Live || test instanceof MechanismTests.FlywheelLive;
     }
 
-    private TunerHttpServer.Response handleTurretMark(JSONObject json) {
-        int point = json.optInt("point", -1);
+    private TunerHttpServer.Response handleTurretMark() {
         if (rig.turret == null) return TunerHttpServer.Response.error(400, "找不到砲台的伺服或編碼器");
-        if (point < 0 || point > 2) return TunerHttpServer.Response.error(400, "point 要是 0（正中間）、1 或 2（兩端）");
-        if (point > 0 && !rig.hasCenterMark()) return TunerHttpServer.Response.error(409, "先記正中間，再記兩端");
         return runWhenIdle(() -> {
-            rig.mark(point);
+            rig.markCenter();
             refreshOthersText();
         });
     }
@@ -838,7 +828,7 @@ public class SwerveTuner extends LinearOpMode {
     private void refreshOthersText() {
         othersText = othersJson(drive.headingHoldKp, ksPower, kvPowerPerMps,
                 xPodOffsetMm, yPodOffsetMm, pedro, autoGains)
-                + "," + rig.gainsText() + "," + rig.marksText() + "," + hardwareText(i -> modules[i].isDriveReversed(),
+                + "," + rig.gainsText() + "," + rig.centerText() + "," + hardwareText(i -> modules[i].isDriveReversed(),
                 i -> modules[i].isServoReversed(), i -> modules[i].getAnalogMinVolts(), i -> modules[i].getAnalogMaxVolts(),
                 i -> modules[i].getTurnHalfSpeedPower(), i -> Math.toDegrees(modules[i].getOffsetRad()), xPodReversed, yPodReversed);
     }

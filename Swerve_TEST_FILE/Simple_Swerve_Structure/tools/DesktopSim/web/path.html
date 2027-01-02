@@ -60,6 +60,10 @@ main { display:grid; grid-template-columns:var(--left,216px) minmax(0,1fr) var(-
 main[data-left=off] { --left:44px; } main[data-right=off] { --right:44px; }
 [data-embed] main { padding:8px 0 4px; }
 .card { min-width:0; border:1px solid var(--line); border-radius:calc(12px*var(--k)); background:var(--panel); }
+/* 卡片四角的取景框：三個網頁都一樣 */
+@supports (color:color-mix(in srgb,red,blue)) {
+  .card { --tick:linear-gradient(color-mix(in srgb,var(--accent) 65%,transparent) 0 0); background-image:var(--tick),var(--tick),var(--tick),var(--tick),var(--tick),var(--tick),var(--tick),var(--tick); background-position:5px 5px,5px 5px,calc(100% - 5px) 5px,calc(100% - 5px) 5px,5px calc(100% - 5px),5px calc(100% - 5px),calc(100% - 5px) calc(100% - 5px),calc(100% - 5px) calc(100% - 5px); background-size:9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px; background-repeat:no-repeat; }
+}
 aside { min-height:0; padding:0 12px 12px; overflow-y:auto; scrollbar-width:thin; } [data-embed] aside.right { padding-bottom:76px; }   /* 右下角留給「問 AI」 */
 .head { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:2px; min-height:42px; margin:0 -6px 0 0; background:var(--panel); } .head h2 { flex:1; font-size:13.5px; }
 @media (min-width:861px) {   /* 窄視窗沒有收合按鈕，不能藏 */
@@ -82,7 +86,7 @@ main[data-left=off] .left, main[data-right=off] .right { padding:0 6px; } main[d
   .seg > [aria-pressed=true] { anchor-name:--on; background:none; }
   .seg > button { transition:color .28s; }
 }
-#engine, #turretMode { grid-template-columns:repeat(2,68px); }
+#engine { grid-template-columns:repeat(2,68px); }
 
 /* 看起來小，按起來有 44 px；直排的工具靠太近，不加 */
 :is(header .tool, header .icon, header .go, .title .small) { position:relative; } :is(header .tool, header .icon, header .go, .title .small)::after { content:""; position:absolute; inset:min(0px,(100% - 44px)/2); }
@@ -178,7 +182,6 @@ input[type=checkbox]:checked { background:var(--accent); border-color:var(--acce
 <header>
   <h1>自動路徑</h1><a class="home" href="/">回模擬器</a>
   <div class="seg" id="engine" role="group" aria-label="用哪一種自動"></div>
-  <div class="seg" id="turretMode" role="group" aria-label="幾座砲台"><button class="tool" data-turrets="1">單砲台</button><button class="tool" data-turrets="2">雙砲台</button></div>
   <span class="grow"></span>
   <button class="icon" id="undo" title="復原（Ctrl + Z）" aria-label="復原"></button>
   <button class="icon" id="clear" title="全部清掉" aria-label="全部清掉"></button>
@@ -1110,20 +1113,11 @@ async function syncKnobs() {
   if (unsent.size) return;
   const text = () => JSON.stringify([info.tune, info.turrets, info.pairGapIn, info.goals]), before = text();
   try { info = {...info, ...await fetch('/api/info').then(r => r.json())}; } catch (e) { return; /* refresh() 會顯示連不到 */ }
-  showTurretMode();
   if (text() === before && preview) return;
   showKnobs();
   refresh();
 }
 window.onfocus = document.onvisibilitychange = () => { if (!document.hidden) syncKnobs(); };
-/** 單砲台／雙砲台：跟模擬器的砲台框是同一個設定 */
-function showTurretMode() {
-  for (const b of $('turretMode').children) b.setAttribute('aria-pressed', +b.dataset.turrets === info.turrets?.length);
-}
-for (const b of $('turretMode').children) b.onclick = async () => {
-  await fetch(`/api/set?k=turrets&v=${b.dataset.turrets}`, {method: 'POST'}).catch(() => {});
-  syncKnobs();
-};
 for (const [key, {label}] of Object.entries(kEngines)) {
   const button = el('button', {className: 'tool', textContent: label, onclick: () => {
     if (engine === key) return;
@@ -1152,7 +1146,6 @@ window.addEventListener('message', event => { if (kEmbed && event.source === par
   for (const name of ['left', 'right']) fold(name, folded[name] === 'off');
   showShapes();
   try { info = {...info, ...await fetch('/api/info').then(r => r.json())}; } catch (e) { /* refresh() 會顯示連不到 */ }
-  showTurretMode();
   showKnobs();
   $('speedText').textContent = `快（0 ~ ${kMaxPercent}%）`;
   refresh();

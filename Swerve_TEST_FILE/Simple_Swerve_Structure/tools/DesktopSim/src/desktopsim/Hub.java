@@ -4,6 +4,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -21,10 +22,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -68,7 +71,7 @@ public final class Hub {
     private static Path page;                              // 調參網頁的檔案
     private static Path drivePage;                         // 遙控模擬器的網頁
     private static Path teamcode;
-    private static final List<Process> children = new ArrayList<>();
+    private static final List<Process> children = new CopyOnWriteArrayList<>();
     private static final AtomicReference<Process> asking = new AtomicReference<>();   // 正在回答的 AI
     private static final AtomicReference<Process> deciding = new AtomicReference<>(); // 正在決定下一輪數字的 AI
 
@@ -133,23 +136,47 @@ public final class Hub {
 
         // ! 關掉視窗時要一起關，不然 port 會被占住，下次開不起來
         Runtime.getRuntime().addShutdownHook(new Thread(() -> children.forEach(Hub::kill)));
-        startChild("-Dsim.port=" + kPracticePort, "-Dsim.handPort=" + kHandPort, "-Dsim.speed=" + System.getProperty("sim.speed", "1"),
-                "-Dsim.assets=" + assets, "desktopsim.TunerSim");
-        startChild("-Dsim.hubTunerPort=" + kHubTunerPort, "-Dsim.data=" + System.getProperty("sim.data", ""), "-Dsim.hubUrl=http://localhost:" + kPort, "desktopsim.SwerveDesktopSim", driveWeb, String.valueOf(kDrivePort));
+        startSimulators(assets, driveWeb);
         watchHubTuner();
         server.start();
         System.out.println("全部打開了：http://localhost:" + kPort + "（關掉這個視窗就全部結束）");
         if (!quiet) openBrowser();
     }
 
+    /** 調參練習與遙控模擬器；換車時遙控模擬器會用 kRestartExitCode 結束，兩個都要重開才會是同一台車 */
+    private static void startSimulators(String assets, String driveWeb) throws IOException {
+        String data = System.getProperty("sim.data", "");
+        Path robot = Path.of(data, "robot.txt"), practice = Path.of(System.getProperty("java.io.tmpdir"), "desktopsim");
+        if (!data.isEmpty() && Files.exists(robot)) {   // 調參練習用暫存資料夾
+            Files.createDirectories(practice);
+            Files.copy(robot, practice.resolve("robot.txt"), StandardCopyOption.REPLACE_EXISTING);
+        }
+        Process tuner = startChild("-Dsim.port=" + kPracticePort, "-Dsim.handPort=" + kHandPort, "-Dsim.speed=" + System.getProperty("sim.speed", "1"),
+                "-Dsim.assets=" + assets, "desktopsim.TunerSim");
+        Process drive = startChild("-Dsim.hubTunerPort=" + kHubTunerPort, "-Dsim.data=" + data, "-Dsim.hubUrl=http://localhost:" + kPort, "desktopsim.SwerveDesktopSim", driveWeb, String.valueOf(kDrivePort));
+        drive.onExit().thenAccept(ended -> {
+            if (ended.exitValue() != AppUtil.kRestartExitCode) return;
+            kill(tuner);
+            tuner.onExit().join();   // port 放開了才能再開
+            children.clear();
+            try {
+                startSimulators(assets, driveWeb);
+            } catch (IOException e) {
+                System.out.println("! 換車後重開不了模擬器：" + e.getMessage());
+            }
+        });
+    }
+
     /** 用同一份編譯結果再開一個 Java 程式 */
-    private static void startChild(String... args) throws IOException {
+    private static Process startChild(String... args) throws IOException {
         List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "--enable-native-access=ALL-UNNAMED", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-cp", System.getProperty("java.class.path")));
         command.addAll(Arrays.asList(args));
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.INHERIT);
-        children.add(builder.start());
+        Process child = builder.start();
+        children.add(child);
+        return child;
     }
 
     private static void openBrowser() throws IOException {

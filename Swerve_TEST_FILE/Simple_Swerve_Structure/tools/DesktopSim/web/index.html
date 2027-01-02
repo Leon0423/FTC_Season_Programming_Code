@@ -62,6 +62,11 @@ button.small { padding:3px 12px; font-size:13px; }
 .muted { color:var(--ink2); font-size:12.5px; }
 .num { font-variant-numeric:tabular-nums; }
 .card { background:var(--surface); border:1px solid var(--line); border-radius:calc(14px*var(--k)); padding:14px; min-width:0; box-shadow:var(--shadow); }
+/* 卡片四角的取景框：三個網頁都一樣 */
+@supports (color:color-mix(in srgb,red,blue)) {
+  .card { --tick:linear-gradient(color-mix(in srgb,var(--accent) 65%,transparent) 0 0); background-image:var(--tick),var(--tick),var(--tick),var(--tick),var(--tick),var(--tick),var(--tick),var(--tick); background-position:5px 5px,5px 5px,calc(100% - 5px) 5px,calc(100% - 5px) 5px,5px calc(100% - 5px),5px calc(100% - 5px),calc(100% - 5px) calc(100% - 5px),calc(100% - 5px) calc(100% - 5px); background-size:9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px; background-repeat:no-repeat; }
+  .card:has(> .grip) { background-size:9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px,9px 1.5px,1.5px 9px,0 0,0 0; }   /* 右下角讓給拖曳把手 */
+}
 .row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .grow { flex:1; }
 .chip { font-size:12.5px; padding:2px 10px; border-radius:99px; background:var(--soft); white-space:nowrap; }
@@ -96,6 +101,16 @@ button.small, .fold, .segment button { position:relative; }
 /* ===== 3. 版面 ===== */
 /* 上方列：只放開車時會按的，其他收進「畫面」 */
 header { position:sticky; top:0; z-index:5; flex-wrap:nowrap !important; min-height:52px; padding:7px 20px; border-bottom:1px solid var(--line); background:var(--surface); white-space:nowrap; }
+/* 上方那條線 = 現在的狀態：INIT 黃、執行中綠而且會流動、暫停灰 */
+header::after { content:""; position:absolute; inset:auto 0 -1px; height:2px; background:transparent; transition:background-color .28s; }
+[data-phase=INIT] header::after, [data-phase=STOPPING] header::after { background-color:var(--accent); } [data-phase=PAUSED] header::after { background-color:var(--axis); }
+[data-phase=RUNNING] header::after { background-color:var(--good); }
+@supports (color:color-mix(in srgb,red,blue)) {
+  [data-phase=RUNNING] header::after { background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--good) 25%,#fff),transparent) 0 0/240px 100% repeat-x var(--good); animation:flow 1.6s linear infinite; }
+  /* 換分頁時由上往下掃一次 */
+  main::after { content:""; position:fixed; z-index:4; inset:var(--head,52px) 0 auto; height:72px; border-bottom:1.5px solid var(--accent); background:linear-gradient(transparent,color-mix(in srgb,var(--accent) 14%,transparent)); opacity:0; pointer-events:none; }
+}
+@keyframes flow { to { background-position-x:240px; } }
 header h1 { font-size:15px; } #inputChip { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 #menu { --surface:var(--pop); --soft:var(--line); position:fixed; inset:58px 16px auto auto; margin:0; width:300px; padding:14px 16px; border:1px solid var(--line); border-radius:calc(14px*var(--k)); background:var(--pop); color:var(--ink); box-shadow:var(--shadow-pop); }
 #menu .segment { background:var(--page2); }
@@ -147,6 +162,10 @@ main { --fieldW:clamp(340px,calc(100vh - var(--head,52px) - 172px),40vw); --side
 
 /* ===== 4. 狀態列：一列小字，有問題的那一格才變色、多一句說明 ===== */
 #tiles { display:flex; flex-wrap:wrap; align-items:center; gap:4px 24px; min-height:28px; }
+/* 數字下面的細條：佔上限的幾成 */
+#tiles > div { position:relative; padding-bottom:4px; } #tiles > [style]::before, #tiles > [style]::after { content:""; position:absolute; inset:auto 0 0; height:2px; background:var(--line); }
+#tiles > [style]::after { background:var(--accent); transform:scaleX(var(--part)); transform-origin:left; transition:transform .12s linear,background-color .28s; }
+#tiles > [data-level=warning]::after { background:var(--warning); } #tiles > [data-level=critical]::after { background:var(--critical); }
 .tile { display:flex; align-items:baseline; gap:7px; padding:2px 0; }
 .tile .big { font-size:17px; font-weight:700; } .tile .big small { font-size:12.5px; font-weight:400; color:var(--ink2); }
 .tile .state { display:none; align-items:center; gap:6px; font-size:12.5px; } .state i { font-style:normal; font-size:11px; }
@@ -201,7 +220,7 @@ td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
 .checks label { display:flex; gap:6px; align-items:center; cursor:pointer; }
 .flow { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin-top:8px; }
 .flow div { border:1px solid var(--line); border-radius:9px; padding:8px 10px; } .flow b { font-size:13px; } .flow p { margin:3px 0 0; font-size:12.5px; white-space:pre-line; }
-@media (prefers-reduced-motion:reduce) { *, *::before, *::after { transition:none !important; } }
+@media (prefers-reduced-motion:reduce) { header::after { animation:none !important; } *, *::before, *::after { transition:none !important; } }
 /* Driver Hub：顏色跟真的一樣，START 綠、STOP 紅 */
 button:disabled { opacity:.45; cursor:default; }
 button.go:enabled { background:#2f7a1c; border-color:#2f7a1c; color:#fff; }
@@ -212,7 +231,7 @@ button.halt:enabled { background:#c22f55; border-color:#c22f55; color:#fff; font
 [data-embed] :is(#side, #mid) { display:contents; } [data-embed] #field { order:1; } [data-embed] #padCard { order:2; } [data-embed] #turret { order:3; } [data-embed] :is(.grip, #sideGrip) { display:none; }
 [data-embed] { scrollbar-width:thin; } [data-embed] #hubText { height:7.5em; min-height:0; overflow-y:auto; } [data-embed] #textCard:has(#hubText:empty) { display:none; }
 /* 接真的機器：只有模擬才有的都收起來 */
-[data-robot] :is(#tabs, #pause, #step, #speedLabel, #tiles, #view, #wide, #teleButtons, #autoButtons, #turretSetup, #fieldReset, #fieldChip, .plain) { display:none; }
+[data-robot] :is(#robotPick, #tabs, #pause, #step, #speedLabel, #tiles, #view, #wide, #teleButtons, #autoButtons, #turretSetup, #fieldReset, #fieldChip, .plain) { display:none; }
 [data-robot]:not([data-live]) :is(#field, #turret) { display:none; } [data-embed] #aiCard { display:none; } [data-embed][data-robot] #hubText { height:auto; min-height:7.5em; max-height:40vh; }
 /* 即時調整 */
 body:not([data-live]) #liveCard { display:none; } [data-embed] #liveCard { order:1; }
@@ -260,14 +279,14 @@ body:not([data-hub]) #panes { display:none; }
 [data-hub] #hubBar .row button { height:46px; min-width:112px; font-size:16px; font-weight:800; white-space:nowrap; }
 [data-hub] #hubBar { padding:9px 16px !important; }
 #hubInit:enabled { background:var(--accent); border-color:var(--accent); color:#232023; }
-[data-hub] #hubTime { font-size:22px; min-width:3.2em; text-align:right; }
-[data-hub] #hubBar p { margin:0 !important; } [data-hub] #hubState { flex:1; font-size:15px; color:var(--ink); } [data-hub] #padState { max-width:34ch; text-align:right; text-wrap:balance; }
+[data-hub] #hubTime { font-size:22px; min-width:3.2em; text-align:right; } [data-hub] #hubTime:empty { display:none; }
+[data-hub] #hubBar p { margin:0 !important; } [data-hub] #hubState { flex:1; min-width:9em; font-size:15px; color:var(--ink); } [data-hub] #padState { max-width:34ch; text-align:right; text-wrap:balance; }
 /* 7-4 右邊：上面切換，下面一次一塊，太長時自己捲 */
 #panes { grid-area:panes; display:flex; } #panes button { flex:1; padding:7px 4px; font-size:14.5px; } [data-hub] #panes { background:var(--surface); box-shadow:var(--shadow); }
 [data-hub] :is(#liveCard, #shotsCard, #turret, #turretSetup, #view, #padCard, #textCard, #aiCard) { grid-row:a; grid-column:a / b; min-height:0; overflow-y:auto; scrollbar-width:thin; padding:18px 20px; }
 [data-hub]:not([data-pane=tune]) :is(#liveCard, #shotsCard), [data-hub]:not([data-pane=turret]) :is(#turret, #turretSetup),
 [data-hub]:not([data-pane=charts]) #view, [data-hub]:not([data-pane=pad]) #padCard, [data-hub]:not([data-pane=text]) #textCard, [data-hub]:not([data-pane=ai]) #aiCard { display:none; }
-[data-hub][data-test] #liveCard, [data-hub]:not([data-live]) #turret { grid-column:a; } [data-hub] :is(#shotsCard, #turretSetup) { grid-column:b; }
+[data-hub][data-test] #liveCard { grid-column:a; } [data-hub] #shotsCard { grid-column:b; }
 /* 調整：分類直排在左邊，滑桿在右邊 */
 [data-hub][data-live] #liveCard { grid-template-columns:76px minmax(0,1fr); gap:0 18px; align-content:start; } [data-hub][data-live][data-pane=tune] #liveCard { display:grid; }
 [data-hub] #liveCard > * { grid-column:2; } [data-hub] #side #liveCard > h2 { display:none; } [data-hub] #liveNow { margin:0 0 6px !important; font-weight:600; }
@@ -281,8 +300,8 @@ body:not([data-hub]) #panes { display:none; }
 [data-hub]:not([data-test]) #liveCard .offsets { grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:8px 28px; }
 [data-hub] .pick { justify-content:flex-start; } [data-hub] .pick > span { min-width:104px; }
 /* 砲台、圖表、手把、訊息 */
-#turretTable :is(th, td) { white-space:nowrap; } [data-hub]:not([data-live]) .mech { flex-direction:column; flex-wrap:nowrap; } [data-hub]:not([data-live]) .mech > div { flex:none; }
-[data-hub] #turret { --turretSize:230px; --chartH:clamp(90px,22vh,260px); } [data-hub]:not([data-live]) #turret { --turretSize:clamp(110px,calc(100vh - 610px),180px); --chartH:clamp(80px,12vh,160px); } [data-hub][data-live] :is(#turretMode, #turretAlliance) { display:none; }
+#turretTable :is(th, td), #results td:nth-child(2) { white-space:nowrap; }
+[data-hub] #turret { --turretSize:clamp(170px,min(36vh,45vw - 300px),360px); --chartH:clamp(90px,calc(100vh - 530px),460px); } [data-hub] #turretAlliance { display:none; }
 [data-hub] #hubText { padding:0; background:none; font-size:13.5px; line-height:1.7; } [data-hub] #hubText:empty::before { content:"程式還沒有顯示文字。按 INIT 之後，telemetry 會出現在這裡。"; font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; color:var(--ink2); }
 /* 真的機器：按 INIT 之前沒有位置，場地先不畫 */
 [data-hub][data-robot] #panes [data-pane-button=charts], [data-hub][data-robot]:not([data-live]) #panes [data-pane-button=turret] { display:none; }
@@ -303,6 +322,7 @@ body:not([data-hub]) #panes { display:none; }
   <canvas id="logo" title="四顆輪子現在的方向"></canvas>
   <h1 id="title">Swerve 電腦模擬器</h1>
   <div class="segment" id="world" title="車子是模擬的，還是真的機器"><button data-world="sim">模擬</button><button data-world="robot">真的機器</button></div>
+  <select id="robotPick" aria-label="哪一台車" title="模擬哪一台車：跟車上的 Swerve_選車 一樣，換了會重開，砲台數量與程式清單跟著變"></select>
   <div class="segment" id="tabs">
     <button data-tab="tele">手動</button><button data-tab="auto">自動</button><button data-tab="hub">Driver Hub</button><button data-tab="more">進階</button>
   </div>
@@ -352,7 +372,6 @@ body:not([data-hub]) #panes { display:none; }
   <div id="mid">
   <section id="turret" class="card">
     <div class="row legend"><h2>砲台</h2>
-      <div class="segment" id="turretMode"><button data-send="turrets" data-value="1">單砲台</button><button data-send="turrets" data-value="2">雙砲台</button></div>
       <div class="segment" id="aimPoints"><button data-send="aimPoints" data-value="1">單點</button><button data-send="aimPoints" data-value="2">雙點</button></div>
       <div class="segment" id="turretAlliance"><button data-send="alliance" data-value="0">藍方</button><button data-send="alliance" data-value="1">紅方</button></div>
       <span class="muted" id="turretNote"></span><span class="grow"></span>
@@ -368,6 +387,7 @@ body:not([data-hub]) #panes { display:none; }
   <section id="shotsCard" class="card">
     <div class="row"><h2>離多遠要幾 RPM</h2><span class="grow"></span><span class="chip num" id="shotCount"></span><div class="segment" id="shotSide" role="group" aria-label="量哪一座砲台" hidden><button type="button"></button><button type="button"></button></div></div>
     <p id="shotAnswer" class="num"></p>
+    <p id="shotHint" class="muted"></p>
     <div id="shotPlots">
       <div><p class="muted">橫的是離籃框幾 cm，直的是 RPM；黃點 = 現在，藍點 = 記下的，線 = 程式補的</p><canvas id="shotChart" role="img" aria-label="距離與轉速：每一筆記錄和算出來的線"></canvas></div>
       <div><p class="num" id="goalSeen"></p><canvas id="goalCanvas" role="img" aria-label="3D 籃框，從砲台這邊看：現在瞄哪裡、每一筆記錄的瞄準點" title="黃圈 = 現在瞄這裡，藍點 = 記下的；拖著可以轉著看"></canvas><button class="small" id="goalBack" hidden>回到從砲台看</button></div>
@@ -431,7 +451,7 @@ body:not([data-hub]) #panes { display:none; }
       <div data-live-group="實測" id="testPanel">
         <div class="testOff"><p class="muted" style="margin:10px 0 8px">只要量兩個位置：<b>最近</b>和<b>最遠</b>，中間程式會補。在一個籃框量，四個都能用。</p>
           <button class="primary wideButton" id="testStart">開始實測</button>
-          <p class="muted" style="margin:6px 0 0">▲ 按下去飛輪、砲台會自己轉：砲台兩端的極限要先量好，線才不會被扯斷。</p></div>
+          <p class="muted" style="margin:6px 0 0">▲ 按下去飛輪、砲台會自己轉：先把線理鬆；位置型伺服的兩端要先量好，線才不會被扯斷。</p></div>
         <ol class="steps testOn">
           <li><b id="testNext"></b><br><span class="muted">圖上的車跟真的不一樣，就拖過去或改數字（cm）</span>
             <div class="fields" id="testCar"></div><button class="small" id="testSuggest" title="轉速換成這個距離算出來的，再從這裡微調" hidden></button></li>
@@ -522,6 +542,7 @@ function fillTable(table, head, rows) {
   const cell = (tag, content, i) => {
     const node = el(tag, null, head[i].startsWith('=') ? 'n' : '');
     node.append(content);
+    if (content[0] === '●') node.style.color = 'var(--good)'; else if (content[0] === '▲') node.style.color = 'var(--warning)';
     return node;
   };
   const line = (tag, cells) => { const tr = el('tr'); tr.append(...cells.map((c, i) => cell(tag, c, i))); return tr; };
@@ -605,6 +626,7 @@ async function simTick() {
   await flushWaiting();
   const since = samples.length ? samples[samples.length - 1][0] : 0;
   const next = await fetch('/api/tick?since=' + since, {method: 'POST', body: readInput()}).then(r => r.json());
+  if (next.boot !== info.boot) return location.reload();   // 換了車或重開過：砲台、程式、滑桿都要重抓
   if (state && next.t < state.t) samples = [];            // 模擬器重新啟動過
   if (next.pathVersion !== pathVersion) await loadPath(next.pathVersion);
   await syncLive(next);
@@ -663,6 +685,8 @@ async function loadInfo() {
   info = await fetch('/api/info').then(r => r.json());
   robotName = info.robot;
   info.sliders = info.sliders.filter(s => s.group !== 'turn');
+  $('robotPick').replaceChildren(...info.robots.map(name => el('option', name)));
+  $('robotPick').value = robotName;
   buildSliders();
   buildOpModes();
   $('route').replaceChildren(...info.routes.map((r, i) => { const o = el('option', r.label); o.value = i; return o; }));
@@ -1156,8 +1180,13 @@ function drawShots(g, map) {
 function drawTurretView() {
   const {g, w, h} = begin($('turretCanvas'));
   if (!w) return;
-  const k = w / 19, half = info.robotLengthIn / 2 * k, wide = info.robotWidthIn / 2 * k, {list, real} = state.turret;
+  const k = w / 21, half = info.robotLengthIn / 2 * k, wide = info.robotWidthIn / 2 * k, {list, real} = state.turret;
   g.translate(w / 2, h / 2);
+  // 5-6 角度刻度：10° 一格，30° 長一點，正前方、左右、正後方用主色
+  for (let deg = 0; deg < 360; deg += 10) {
+    const x = Math.sin(rad(deg)), y = -Math.cos(rad(deg)), main = deg % 90 === 0, from = main ? 9.2 : deg % 30 ? 9.9 : 9.6;
+    line(g, [[x * from * k, y * from * k], [x * 10.3 * k, y * 10.3 * k]], main ? color.accent : color.axis, main ? 2 : 1);
+  }
   g.rotate(-Math.PI / 2);          // 之後 +x = 車頭
   // 5-7 底盤：外框、橫梁、四顆輪子
   g.fillStyle = color.soft; g.strokeStyle = color.paint; g.lineWidth = 0.7 * k;
@@ -1188,7 +1217,7 @@ function drawTurretView() {
   }
   line(g, [[-0.6 * k, 0], [0.6 * k, 0]], color.critical, 2); line(g, [[0, -0.6 * k], [0, 0.6 * k]], color.critical, 2);
   g.rotate(Math.PI / 2);
-  g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillStyle = color.ink2; g.fillText('▲ 車頭', 0, -half - 0.6 * k);
+  g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillStyle = color.ink2; g.fillText('▲ 車頭', -4 * k, -half - 0.6 * k);
   if (list.length < 2) return;
   // 5-10 名字寫在轉軸上：不管兩座怎麼擺，都不會跟另一座搞混
   g.font = `700 ${Math.round(1.3 * k)}px system-ui,sans-serif`; g.textBaseline = 'middle';
@@ -1307,7 +1336,7 @@ const worstUntil = {};
 const kLevels = ['none', 'good', 'warning', 'critical'];
 
 /** 狀態列的一格：大字、狀態（圖示 + 文字） */
-function tile(id, title, big, unit, level, text) {
+function tile(id, title, big, unit, level, text, part) {
   let box = $('tile-' + id);
   if (!box) {
     box = el('div', null, 'tile num');
@@ -1321,22 +1350,29 @@ function tile(id, title, big, unit, level, text) {
   const icon = el('i', kStates[level][0]);
   icon.style.color = css(kStates[level][1]);
   box.dataset.level = level;
+  if (part != null) box.style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
   box.children[1].replaceChildren(big + ' ', el('small', unit));
   box.children[2].replaceChildren(icon, text);
 }
 function updateTiles() {
   const r = state.robot, tip = r.accel / r.tipLimit;
-  tile('speed', '車速', fix(r.mps, 2), 'm/s', 'none', `旋轉 ${fix(r.degPerSec, 0)} °/s`);
+  tile('speed', '車速', fix(r.mps, 2), 'm/s', 'none', `旋轉 ${fix(r.degPerSec, 0)} °/s`, r.mps / info.maxMps);
   tile('heading', '朝向', fix(r.deg, 1), '°', 'none', `x ${cm(r.x)}、y ${cm(r.y)} cm`);
   tile('battery', '電池', fix(r.volts, 1), 'V', r.volts < 8.5 ? 'critical' : r.volts < 10 ? 'warning' : 'good',
-    r.volts < 8.5 ? 'Hub 可能重開機' : r.volts < 10 ? `偏低，${fix(r.amps, 0)} A` : `正常，${fix(r.amps, 0)} A`);
+    r.volts < 8.5 ? 'Hub 可能重開機' : r.volts < 10 ? `偏低，${fix(r.amps, 0)} A` : `正常，${fix(r.amps, 0)} A`, (r.volts - 7) / 6);
   tile('accel', '加速度', fix(r.accel, 1), 'm/s²', tip > 1 ? 'critical' : tip > 0.75 ? 'warning' : 'good',
-    tip > 1 ? '可能翹起來！' : tip > 0.75 ? '快要翹起來' : `平穩（${fix(r.tipLimit, 1)} 會翹）`);
+    tip > 1 ? '可能翹起來！' : tip > 0.75 ? '快要翹起來' : `平穩（${fix(r.tipLimit, 1)} 會翹）`, tip);
   tile('grip', '輪胎打滑', fix(r.slip, 2), 'm/s', r.slip > 0.6 ? 'critical' : r.slip > 0.15 ? 'warning' : 'good',
-    r.slip > 0.15 ? '打滑中' : '抓得住');
+    r.slip > 0.15 ? '打滑中' : '抓得住', r.slip);
 }
 
+/** 換分頁時掃一條線下去，眼睛才知道整頁換了 */
+function scan() {
+  if (kCalm.matches) return;
+  document.querySelector('main').animate([{opacity: 1, transform: 'translateY(-72px)'}, {opacity: 1, offset: .7}, {opacity: 0, transform: `translateY(${innerHeight - 120}px)`}], {duration: 480, easing: 'cubic-bezier(.3,0,.2,1)', pseudoElement: '::after'});
+}
 function showTab(name) {
+  if (tab !== name) scan();
   tab = document.body.dataset.tab = name;
   $('side').scrollTop = 0;
   all('#tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === name));
@@ -1447,17 +1483,14 @@ function updateTele() {
 const missText = t => Math.abs(t.missDeg ?? 0) > 0.5 ? `▲ 轉不到：車頭往${t.missDeg > 0 ? '左' : '右'}轉 ${fix(Math.abs(t.missDeg), 0)}°` : '';
 function updateTurret() {
   const {turret: {list, real, live, red, half, twoPoints}, hub} = state, two = list.length > 1;
-  all('#turretMode button').forEach(b => { b.setAttribute('aria-pressed', +b.dataset.value === list.length); b.disabled = real || live; });
   $('aimPoints').hidden = !two || real || !!live;   // OpMode 在跑時在「調整 → 射球」換
   all('#aimPoints button').forEach(b => b.setAttribute('aria-pressed', (b.dataset.value === '2') === twoPoints));
   all('#turretAlliance button').forEach(b => { b.setAttribute('aria-pressed', (b.dataset.value === '1') === red); b.disabled = real; });
   $('turretNote').textContent = live ? '正在跑的程式：' + (two && twoPoints ? '雙點，瞄截面積中心的左右各一點' : '瞄開口的截面積中心' + (two ? '，▲ 兩顆球一起出去可能相撞' : ''))
-    : real ? 'OpMode 正在控制，照 TeamCode 的 Turret 跑'
-    : hub.on && hub.phase !== 'RUNNING' ? '示意，按 START 後開始瞄準'
+    : real ? (list[0].targetDeg != null ? 'OpMode 正在控制，照 TeamCode 的 Turret 跑' : hub.phase === 'IDLE' ? '沒有程式在跑，砲台停在原地' : '這個程式沒有在轉砲台')
     : state.robot.poseLost ? '▲ Pinpoint 斷線，砲台停住'
-    : state.robot.poseBroken ? '▲ Pinpoint 斷線過，位置不可信：' + (hub.on ? '用 OpMode 重設位置（Swerve_TeleOp_單炮 按 A）' : '按 R 重設位置') + '才會再瞄準'
-    : list[0].targetDeg == null ? '示意，模擬繼續跑就會開始瞄準' : `示意，瞄準${red ? '紅' : '藍'}方${half < 0 ? '左' : '右'}半場的 CELL` + (!two ? '' : twoPoints ? '，雙點：截面積中心左右各一點' : '，單點：都瞄截面積中心，▲ 兩顆球一起出去可能相撞')
-      + (hub.on ? '（這個 OpMode 沒有在轉砲台）' : '');
+    : state.robot.poseBroken ? '▲ Pinpoint 斷線過，位置不可信：' + '按 R 重設位置才會再瞄準'
+    : list[0].targetDeg == null ? '示意，模擬繼續跑就會開始瞄準' : `示意，瞄準${red ? '紅' : '藍'}方${half < 0 ? '左' : '右'}半場的 CELL` + (!two ? '' : twoPoints ? '，雙點：截面積中心左右各一點' : '，單點：都瞄截面積中心，▲ 兩顆球一起出去可能相撞');
   fillTable($('turretTable'), ['砲台', '=目標 °', '=還差 °', '=離目標 cm', '狀態'], list.map((t, i) => [two ? 'AB'[i] : '單座',
     fix(t.targetDeg), t.blind ? '–' : fix(turretOff(t)), fix(t.distCm, 0),
     t.targetDeg == null ? '沒有瞄準' : t.blind ? '▲ 讀不到角度，檢查伺服名稱' : missText(t) ? missText(t) : turretReady(t) ? '● 瞄準了' : !real && !live && info.turretEndDeg != null && Math.abs(t.targetDeg) > info.turretEndDeg - 3 ? '▲ 在轉不到的那一段' : '轉動中']));
@@ -1500,6 +1533,16 @@ function updateAuto() {
 $('route').onchange = event => { send('route', event.target.value); event.target.blur(); };
 $('start').onclick = () => { newTrip(); send('start'); };
 
+/** 換一台車 */
+$('robotPick').onchange = async event => {
+  const picked = event.target.value;
+  event.target.blur();
+  const reply = await fetch('/api/robot?name=' + encodeURIComponent(picked), {method: 'POST'}).then(r => r.json()).catch(() => ({error: '連不到模擬器'}));
+  if (reply.ok) return showAlert(`換成 ${picked}，重開中…`);
+  $('robotPick').value = robotName;
+  showAlert(reply.error);
+};
+
 // 7-4 Driver Hub
 const kPhases = {IDLE: '沒有在跑', INIT: 'INIT 中', RUNNING: '執行中', STOPPING: '停止中'};
 /** 選單：自動、手動分兩組 */
@@ -1522,6 +1565,7 @@ function hubBusy() {
   return busy;
 }
 function updateHub() {
+  document.body.dataset.phase = state.paused ? 'PAUSED' : state.hub.on ? state.hub.phase : 'IDLE';
   const {hub} = state, idle = hub.phase === 'IDLE', mode = info.opModes[hub.opMode] ?? {name: hub.name};
   $('inputChip').textContent = stickName ? '手把：' + stickName : kEmbed && !document.hasFocus() ? '點這裡才能用鍵盤開車' : '鍵盤操作中';
   $('headerStop').hidden = !hub.on || idle;
@@ -1529,6 +1573,7 @@ function updateHub() {
   $('pause').disabled = hub.on && !state.paused;
   $('opMode').disabled = !idle;
   if (!idle) $('opMode').value = hub.opMode;
+  $('robotPick').disabled = !idle;
   $('hubInit').disabled = !idle || !info.opModes.length;
   $('hubStart').disabled = !hub.ready;
   $('hubStop').disabled = idle || hub.phase === 'STOPPING';
@@ -1713,7 +1758,7 @@ function diagnoseMiss([f, l, r], range = true) {
   if (f && f === l && f === r) return [`每個方向都偏${side(f)}：調「目標角度修正」${f > 0 ? '加' : '減'} 0.5°，再量一次。`, 'turretTrim', 0.5 * f];
   if (f) return [`正前方偏${side(f)}：先把正前方調準（目標角度修正${f > 0 ? '加' : '減'} 0.5°），再量左右。`, 'turretTrim', 0.5 * f];
   if (l && l === -r) {
-    if (!range) return ['左右偏相反方向：角度編碼器的比例不對，重量砲台兩端。'];
+    if (!range) return ['左右偏相反方向：角度編碼器的比例不對，檢查 kEncoderGearRatio。'];
     return [`先用尺量「轉軸離車子中心多遠」（填錯也會左右相反）。沒錯的話是砲台${l > 0 ? '轉不夠' : '轉過頭'}：「伺服全程」${l > 0 ? '減' : '加'} 2°，再量一次。`, 'turretRange', -2 * l];
   }
   if (l && l === r) return ['只有正前方準、兩側偏同一邊：檢查「轉軸離車子中心多遠」和車子在場地圖上的位置。'];
@@ -1838,14 +1883,14 @@ $('shotWrite').onclick = () => checkFile(true);
 addEventListener('focus', () => { if (shots.curve) checkFile(false); });
 onHold($('shotClear'), () => sendLive('shotClear'));
 $('goTest').onclick = async () => {
-  const index = info.opModes.findIndex(o => o.name === 'Swerve_TeleOp_單炮');
-  if (index < 0) return showAlert('找不到 Swerve_TeleOp_單炮。');
+  const index = info.opModes.findIndex(o => o.name.startsWith('Swerve_TeleOp'));   // 這台車自己的手動程式
+  if (index < 0) return showAlert(`${robotName} 沒有手動程式：看 ${robotName}_Constants.java 的 opModes。`);
   store('liveTab', '實測');
   store('pane', pane = 'tune');
   await send('hub');
   showTab('hub');
   $('opMode').value = index;
-  store('opMode', 'Swerve_TeleOp_單炮');
+  store('opMode', info.opModes[index].name);
   showAlert('按 INIT，再按 START，右邊就會出現「實測」。');
 };
 function updateTest() {
@@ -1898,6 +1943,8 @@ function updateShots() {
   const {tableIn, tableRpm} = shots, last = tableIn?.length - 1;
   $('shotAnswer').textContent = !curve ? (list.length ? problem : '還沒有記錄。照著步驟，最近、最遠各記一筆')
     : `${cm(tableIn[0], 0)} cm → ${tableRpm[0]} RPM，${cm(tableIn[last], 0)} cm → ${tableRpm[last]} RPM` + (last > 1 ? `，中間多量了 ${last - 1} 格` : '，中間照拋物線補');
+  $('shotHint').textContent = (shots.hint ?? '').replace(/^! /, '▲ ');
+  $('shotHint').classList.toggle('bad', !!shots.hint?.startsWith('!'));
   $('shotUse').hidden = !curve;
   const second = shots.prefix ?? '';   // ''（單砲台）、PairA、Second
   shotFile.trim = state.live?.values[shotSide() ? 'secondTrim' : 'turretTrim'];

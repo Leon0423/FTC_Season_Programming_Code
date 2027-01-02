@@ -51,6 +51,7 @@ public final class ShotLog {
     public static final int kMinShots = 2;                 // 少於這麼多筆不算
     private static final double kMinSpreadCm = 25.0;       // 最近與最遠至少差這麼多
     private static final double kSameSpotCm = 10.0;        // 距離差這麼多以內的算同一格，轉速取平均
+    private static final double kGravityInches = 386.1;    // 重力加速度，單位 in/s²
     private static final double kDoubtRpm = 100.0;         // 跟其他筆猜的差超過這麼多就標出來
     private static final double kMaxTestRpm = 6000.0;
     private static final double kRpmStep = 25.0;           // 單位 RPM，開始實測時
@@ -381,6 +382,8 @@ public final class ShotLog {
         fit.tableInches = table[0];
         fit.tableRpm = table[1];
 
+        fit.hint = physicsHint(fit.tableInches, fit.tableRpm, aim == null ? AimConstants.kBallFlightSec : aim.getFlightSec());
+
         // 5-1 每一筆拿掉一次，用其他的猜它：頭尾那兩格沒有兩邊可以猜，不算
         for (int i = 0; i < count; i++) {
             double[][] others = tableOf(fit.inches, baseRpm, i);
@@ -389,6 +392,25 @@ public final class ShotLog {
             fit.offRpm[i] = baseRpm[i] - Flywheel.rpmForDistance(others[0], others[1], at);
         }
         return fit;
+    }
+
+    /**
+     * 最近、最遠兩筆合不合理：不管空氣阻力時，(距離 ÷ 轉速)² 是一條往上的直線，
+     * 斜率與高度再加上飛行時間，可以推回出球角度與籃框比出口高多少，拿來跟實車比
+     * ! 推回來的是「等效」值：球有旋轉、有阻力，跟量角器差幾度是正常的
+     */
+    public static String physicsHint(double[] inches, double[] rpm, double flightSec) {
+        int last = inches.length - 1;
+        double near = Math.pow(inches[0] / rpm[0], 2), far = Math.pow(inches[last] / rpm[last], 2);
+        double slope = (far - near) / (inches[last] - inches[0]), start = near - slope * inches[0];
+        if (slope <= 0.0) return "! 遠的轉速高得不合理：同一個角度射不出這兩筆，其中一筆要重量";
+        double easiest = -2.0 * start / slope;   // 轉速最低的距離，再近反而要更快
+        String steep = inches[0] < easiest * 0.9 ? "! 最近那筆太近，球可能還在往上飛就碰到籃框：退到 " + Math.round(toCm(easiest)) + " cm 以外重量。" : "";
+        if (!(flightSec > 0.0)) return steep;
+        double sample = Math.sqrt(start + slope * AimConstants.kBallFlightInches);   // 那個距離的 距離 ÷ 轉速
+        double scale = Math.pow(flightSec / sample, 2) * kGravityInches / 2;
+        return steep + String.format(Locale.US, "推回去：出球約 %.0f°，籃框比出口高 %.0f cm。跟實車差很多，就是轉速或飛行時間量錯",
+                Math.toDegrees(Math.atan(scale * slope)), toCm(-scale * start));
     }
 
     /** 記錄照距離排好，很近的併成一格 {距離 in, 轉速 RPM}；skip = 不要用第幾筆 */
@@ -449,7 +471,7 @@ public final class ShotLog {
                     .put("note", problem.isEmpty() ? note : "! " + problem)
                     .put("problem", fit.problem);
             if (!fit.problem.isEmpty()) return json;
-            return json.put("curve", curveJson(fit))
+            return json.put("curve", curveJson(fit)).put("hint", fit.hint)
                     .put("tableIn", numbers(fit.tableInches))
                     .put("tableRpm", numbers(fit.tableRpm));
         } catch (JSONException e) {
@@ -574,7 +596,7 @@ public final class ShotLog {
 
     /** 算出來的結果 */
     public static final class Fit {
-        public String problem = "";
+        public String problem = "", hint = "";   // hint = 合不合理，! 開頭是有問題
         public double[] tableInches, tableRpm;
         double[] inches, offRpm;               // 每一筆：距離、用其他筆猜差幾 RPM（NaN = 沒得猜）
     }

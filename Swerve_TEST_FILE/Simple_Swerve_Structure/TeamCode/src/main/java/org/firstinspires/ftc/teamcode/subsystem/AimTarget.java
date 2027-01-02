@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.arch.op.OpBehavior;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -316,13 +317,13 @@ public class AimTarget extends OpBehavior {
         return seenFromOpening(toOpening(alliance, half, pivot[0], pivot[1]))[0];
     }
 
-    /** 從 (x, y) 看過去，開口左右兩邊的方向 {右, 左}（rad，相對開口正中央的方向）；太近或在開口裡面時是 null */
-    private static double[] visibleEdgesRad(double[] opening, double xInches, double yInches) {
+    /** 從 (x, y) 看過去，開口左右兩邊的方向 {右, 左}（rad，相對瞄準點 aim 的方向）；太近或在開口裡面時是 null */
+    private static double[] visibleEdgesRad(double[] opening, double[] aim, double xInches, double yInches) {
         double inward = opening[0] < AimConstants.kFieldInches / 2 ? 1.0 : -1.0;
-        double dx = opening[0] - xInches, dy = opening[1] - yInches;
+        double dx = aim[0] - xInches, dy = aim[1] - yInches;
         double right = 0.0, left = 0.0;
         for (double[] corner : AimConstants.kOpeningInches) {
-            double cx = dx + inward * corner[0], cy = dy + corner[1];
+            double cx = opening[0] - xInches + inward * corner[0], cy = opening[1] - yInches + corner[1];
             double ahead = dx * cx + dy * cy;
             if (ahead <= 0.0) return null;
             double rad = Math.atan2(dx * cy - dy * cx, ahead);
@@ -332,10 +333,10 @@ public class AimTarget extends OpBehavior {
         return new double[]{right, left};
     }
 
-    /** 瞄截面積中心時，砲台左右最多可以差幾度、整顆球還在開口裡面 (deg)：左右不一樣寬時取窄的那邊 */
-    public static double openingToleranceDeg(double[] opening, double xInches, double yInches) {
-        double[] edges = visibleEdgesRad(opening, xInches, yInches);
-        double distance = Math.hypot(opening[0] - xInches, opening[1] - yInches);
+    /** 瞄 aim 那一點時，砲台左右最多可以差幾度、整顆球還在開口裡面 (deg)：左右不一樣寬時取窄的那邊 */
+    public static double openingToleranceDeg(double[] opening, double[] aim, double xInches, double yInches) {
+        double[] edges = visibleEdgesRad(opening, aim, xInches, yInches);
+        double distance = Math.hypot(aim[0] - xInches, aim[1] - yInches);
         if (edges == null || distance <= AimConstants.kBallInches) return 0.0;
         double openingRad = Math.min(-edges[0], edges[1]);
         double ballRad = Math.asin(AimConstants.kBallInches / 2 / distance);
@@ -350,12 +351,23 @@ public class AimTarget extends OpBehavior {
     /** 車子在 at 時的容許角度 (deg)：從砲台轉軸算，兩座取窄的 */
     public double getOpeningToleranceDeg(RobotState at) {
         double[] opening = openingInHalf(alliance, pickHalf(at.xInches, half));
-        double narrowestDeg = Double.POSITIVE_INFINITY;
-        for (TurretAim turret : turrets) {
-            double[] pivot = at.pivot(turret.config);
-            narrowestDeg = Math.min(narrowestDeg, openingToleranceDeg(opening, pivot[0], pivot[1]));
+        double narrowestDeg = Double.POSITIVE_INFINITY, gap = turrets.size() == 2 ? getPairGapInches() : 0.0;
+        // ! 雙點時兩座都偏離中心，比瞄中心窄大約三成
+        double[][] aims = gap == 0.0 ? null : splitGoal(opening, pickSide(opening, at.pivot(turrets.get(0).config), at.pivot(turrets.get(1).config), pairSide, gap), gap);
+        for (int i = 0; i < turrets.size(); i++) {
+            double[] pivot = at.pivot(turrets.get(i).config);
+            narrowestDeg = Math.min(narrowestDeg, openingToleranceDeg(opening, aims == null ? opening : aims[i], pivot[0], pivot[1]));
         }
         return narrowestDeg;
+    }
+
+    /** 差幾度以內可以送球 (deg)：平常 kReadyToleranceDeg，從側面或遠處看開口比它窄時照開口的 */
+    public double getReadyToleranceDeg() {
+        double readyDeg = TurretConstants.kReadyToleranceDeg;
+        if (!hasSolution || isCustomPoint()) return readyDeg;
+        // ! 不能比死區小：CR 型在死區裡就不動了，會永遠等不到
+        double leastDeg = TurretConstants.kType == TurretConstants.Type.CR ? TurretConstants.kDeadbandDeg + 0.5 : 0.5;
+        return SwerveMath.clamp(getOpeningToleranceDeg(), Math.min(leastDeg, readyDeg), readyDeg);
     }
 
     // =====================================================================

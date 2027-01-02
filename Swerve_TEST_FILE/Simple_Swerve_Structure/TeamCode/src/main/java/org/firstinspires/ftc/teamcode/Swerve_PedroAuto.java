@@ -267,7 +267,7 @@ public class Swerve_PedroAuto extends OpObject {
         intake.setMode(Intake.Mode.IDLE);
         double settleSec = stepIndex < 0 ? kStartAimSettleSec : kAimSettleSec;
         boolean aimed = stateSec() >= settleSec
-                && turrets.stream().allMatch(t -> t.isAtTarget(TurretConstants.kReadyToleranceDeg));
+                && turrets.stream().allMatch(t -> t.isAtTarget(aim.getReadyToleranceDeg()));
         if (!aimed && stateSec() < kAimTimeoutSec) return;
         for (Flywheel wheel : flywheels) {
             if (aim.hasDistance()) wheel.spinByDistance();

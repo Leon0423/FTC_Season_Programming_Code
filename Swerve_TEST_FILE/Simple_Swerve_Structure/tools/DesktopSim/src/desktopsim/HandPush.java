@@ -38,8 +38,6 @@ final class HandPush {
             case "turn=720": turnRad = 4 * Math.PI; break;
             case "wheels=front": aligning = true; break;
             case "turret=center": turretRad = 0.0; break;
-            case "turret=left": turretRad = physics.turretMaxRad; break;
-            case "turret=right": turretRad = physics.turretMinRad; break;
             default: break;
         }
     }

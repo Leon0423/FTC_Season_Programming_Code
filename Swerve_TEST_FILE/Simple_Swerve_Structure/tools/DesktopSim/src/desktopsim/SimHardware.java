@@ -30,6 +30,7 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConst
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.IntakeConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
+import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -78,7 +79,6 @@ public final class SimHardware extends HardwareMap {
 
     public Runnable onPinpointRead = () -> { };
 
-    public boolean turretUsed = false;         // true = 程式轉過砲台
     public boolean secondWheelStuck = false;   // true = B 的飛輪不會轉
     public final RobotPhysics second = new RobotPhysics();   // 雙砲台的 B：只用裡面的飛輪與砲台
     private boolean secondUsed = false;        // 程式沒用到 B 就不算，省時間
@@ -110,6 +110,7 @@ public final class SimHardware extends HardwareMap {
 
     public SimHardware(RobotPhysics physics, long seed) {
         this(physics, seed, TurretConstants.kMain);
+        Turret.forgetTurns();   // 新的一台車，砲台在正前方
     }
 
     /** turret = 第一座砲台；第二座見 2-5 */
@@ -155,7 +156,7 @@ public final class SimHardware extends HardwareMap {
             if (m.getName().equals("setPower")) physics.feeding = (Double) a[0] * Intake.Mode.SHOOT.feederPower > 0.0;
             return defaultValue(m);
         }));
-        addTurret(turret, physics, () -> turretUsed = true);
+        addTurret(turret, physics, () -> { });
 
         // 2-5 雙砲台的第二座
         second.flywheelTicksPerRev = FlywheelConstants.kTicksPerRev;

@@ -2,8 +2,13 @@ package org.firstinspires.ftc.teamcode.robot.config;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.OpModeManager;
+import com.qualcomm.robotcore.eventloop.opmode.OpModeRegistrar;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
+import org.firstinspires.ftc.robotcore.internal.opmode.OpModeMeta;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
@@ -14,10 +19,12 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.Writer;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 每台車要填哪些參數，以及現在是哪一台；數值填在 robot/<車名>_Constants.java
- * 分區：1. 選車　2. 參數欄位
+ * 分區：1. 選車　2. 只給這台車的程式　3. 參數欄位
  * * 新增一台：在 robot/ 複製一份 <車名>_Constants.java、類別一起改名、改數字就好，清單建置時自動產生
  */
 public class RobotConfig {
@@ -76,7 +83,28 @@ public class RobotConfig {
     }
 
     // =====================================================================
-    // 2. 參數欄位（用大寫型別，漏填會是 null，模擬器檢查抓得到）
+    // 2. 只給這台車的程式
+    // =====================================================================
+
+    /**
+     * 只有這台車能跑的手動程式，在 <車名>_Constants.java 裡加
+     * ! 加進來的類別要同時寫 @TeleOp 和 @Disabled：少了 @Disabled，每台車都會看到它
+     */
+    public final List<Class<? extends OpMode>> opModes = new ArrayList<>();
+
+    /** SDK 開機時自動呼叫：Driver Hub 的選單只多出這台車的程式，別台的不會出現 */
+    @OpModeRegistrar
+    public static void registerOpModes(OpModeManager manager) {
+        if (problem(readSelection(), current.name, kRobots.length) != null) return;   // 還沒選車：只看得到共用的程式
+        for (Class<? extends OpMode> type : current.opModes) {
+            TeleOp label = type.getAnnotation(TeleOp.class);
+            manager.register(new OpModeMeta.Builder().setFlavor(OpModeMeta.Flavor.TELEOP)
+                    .setName(label.name()).setGroup(label.group()).build(), type);
+        }
+    }
+
+    // =====================================================================
+    // 3. 參數欄位（用大寫型別，漏填會是 null，模擬器檢查抓得到）
     // =====================================================================
 
     public final Module module = new Module();

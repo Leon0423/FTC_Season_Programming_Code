@@ -7,12 +7,14 @@ import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.OpModeDriver;
+import com.qualcomm.robotcore.eventloop.opmode.OpModeManager;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.robocol.TelemetryMessage;
 import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.internal.opmode.OpModeMeta;
 import org.firstinspires.ftc.robotcore.internal.opmode.OpModeServices;
 import org.firstinspires.ftc.robotcore.internal.opmode.TelemetryImpl;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
@@ -25,8 +27,8 @@ import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
 import org.firstinspires.ftc.teamcode.Swerve.core.teleop.JoystickDrive;
 import org.firstinspires.ftc.teamcode.Swerve.core.tuning.SwerveTuner;
 import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
-import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
@@ -62,7 +64,6 @@ final class DriverHub implements OpModeServices {
     private static final double kSamePlaceRad = Math.toRadians(10.0);
     static final int kTunerPort = Integer.getInteger("sim.hubTunerPort", 8095);
     private static final Pose2d kTunerPlace = SwerveDesktopSim.pose(18, 30, 0);
-    private static final double kTurretEndRad = Math.toRadians(175.0);   // 砲台兩端的擋塊
 
     // 1-2 硬體
     private final RobotPhysics physics;
@@ -116,9 +117,30 @@ final class DriverHub implements OpModeServices {
     // 2. 列出 OpMode
     // =====================================================================
 
-    /** 有 @TeleOp / @Autonomous、沒有 @Disabled 的類別 */
+    /** 跟 SDK 開機時一樣：這台車自己登記的，加上有 @TeleOp / @Autonomous、沒有 @Disabled 的類別 */
     private static List<Entry> findOpModes() {
         List<Entry> list = new ArrayList<>();
+        RobotConfig.registerOpModes(new OpModeManager() {
+            @Override
+            public void register(OpModeMeta meta, Class<? extends OpMode> type) {
+                list.add(new Entry(type, meta.name, meta.group, meta.flavor == OpModeMeta.Flavor.AUTONOMOUS));
+            }
+
+            @Override
+            public void register(String name, Class<? extends OpMode> type) {
+                throw new UnsupportedOperationException("模擬器只認得 register(OpModeMeta, Class)");
+            }
+
+            @Override
+            public void register(String name, OpMode opMode) {
+                throw new UnsupportedOperationException("模擬器只認得 register(OpModeMeta, Class)");
+            }
+
+            @Override
+            public void register(OpModeMeta meta, OpMode opMode) {
+                throw new UnsupportedOperationException("模擬器只認得 register(OpModeMeta, Class)");
+            }
+        });
         try {
             for (String name : Collections.list(new DexFile("").entries())) {
                 if (!name.startsWith("org.firstinspires.ftc.teamcode.")) continue;
@@ -147,7 +169,6 @@ final class DriverHub implements OpModeServices {
         text = error = notice = "";
         RobotLog.clearGlobalWarningMsg();
         aligned = parked = stopWanted = false;
-        hardware.turretUsed = false;
         turret = secondTurret = null;
         aim = null;
         arrived = new Semaphore(0);
@@ -201,8 +222,6 @@ final class DriverHub implements OpModeServices {
         hardware.stopAll();
         setPhase(Phase.IDLE);
         if (!isTuner()) return;
-        physics.turretMinRad = Double.NEGATIVE_INFINITY;
-        physics.turretMaxRad = Double.POSITIVE_INFINITY;
         resetPlace();
     }
 
@@ -305,8 +324,6 @@ final class DriverHub implements OpModeServices {
         if (isTuner()) {
             place(start, kTunerPlace);
             physics.fieldMeters = 0.0;
-            physics.turretMinRad = -kTurretEndRad;
-            physics.turretMaxRad = kTurretEndRad;
             findParts();
             return;
         }
@@ -433,15 +450,6 @@ final class DriverHub implements OpModeServices {
                 }
             }
         }
-    }
-
-    boolean hasSecondTurret() {
-        return secondTurret != null;
-    }
-
-    /** 第一座的設定：雙砲台的 A 跟單砲台裝在不同地方；OpMode 沒有砲台時用單砲台的 */
-    TurretConfig getTurretConfig() {
-        return turret == null ? TurretConstants.kMain : turret.getConfig();
     }
 
     /** OpMode 的砲台要轉到哪裡 (deg) */
