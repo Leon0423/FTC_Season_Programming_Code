@@ -322,7 +322,7 @@ public class Flywheel extends OpBehavior {
      * 距離 (in) → 轉速 (RPM)：兩格中間照拋物線補，超出範圍用頭尾的值
      * 固定仰角的拋物線：(距離 / 轉速)² = a + b × 距離，所以這個比值才是直線，轉速不是
      */
-    static double rpmForDistance(double[] dist, double[] rpm, double distanceInches) {
+    public static double rpmForDistance(double[] dist, double[] rpm, double distanceInches) {
         if (distanceInches <= dist[0]) return rpm[0];
         for (int i = 1; i < dist.length; i++) {
             if (distanceInches > dist[i]) continue;

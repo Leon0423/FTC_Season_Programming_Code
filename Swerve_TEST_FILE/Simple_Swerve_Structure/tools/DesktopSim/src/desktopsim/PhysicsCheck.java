@@ -2590,7 +2590,7 @@ public final class PhysicsCheck {
             hub.placeCar(123, 90, TurretConstants.kType == TurretConstants.Type.SERVO ? 0 : 180);
             if (TurretConstants.kType == TurretConstants.Type.CR) for (String[] gain : new String[][]{{"turretP", "1.6"}, {"turretD", "0.085"}, {"turretF", "0.05"}, {"turretV", "0.085"}}) LiveTune.set(gain[0], gain[1]);
             LiveTune.set("rpmOffset", "0");
-            double sumIn = 0, steadyIn = 0, rpmAtSample = 3400;   // kBallFlightInches 那一格的轉速
+            double sumIn = 0, steadyIn = 0, rpmAtSample = Flywheel.rpmForDistance(kShooters.get(0).distanceInches, kShooters.get(0).rpm, AimConstants.kBallFlightInches);
             int shots = 0, steady = 0;
             for (double from = physics.tSec, t; (t = physics.tSec - from) < 8.0; ) {
                 driver.left_stick_x = t % 2.0 < 1.0 ? -1.0f : 1.0f;
