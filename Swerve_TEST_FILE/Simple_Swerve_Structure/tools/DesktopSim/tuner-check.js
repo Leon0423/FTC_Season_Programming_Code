@@ -1,4 +1,26 @@
 const fs = require('fs'), path = require('path'), assert = require('assert');
+// 偏差頁：放進已知的錯誤，看結論對不對（角度往左為正）
+const web = fs.readFileSync(path.join(__dirname, 'web/index.html'), 'utf8'), from = web.indexOf('const kMissSpots');
+const fixLine = web.match(/const fix = .*/)[0], diagnoseMiss = eval(`(() => { ${fixLine}\n${web.slice(from, web.indexOf('/** 現在能不能點', from))}\n return diagnoseMiss; })()`);
+const shotsAt = (deg, half = .5) => [-1, -.5, .5, 1].map(n => deg + n * half), car = { distCm: 128, axisCm: [-3.8, 0] };
+const miss = (degs, half, more) => diagnoseMiss(degs.map(d => d == null ? [] : shotsAt(d, half)), { ...car, ...more });
+assert(/射 4 球/.test(miss([null, null, null]).text));
+assert.equal(miss([2, null, null]).step, -2, '偏左 → 修正減');
+assert.equal(miss([-2, null, null]).step, 2, '偏右 → 修正加');
+assert(/砲台朝左 90°/.test(miss([.5, null, null]).text), '不到 1° 不算偏');
+assert(/太散/.test(miss([2, null, null], 4).text) && !miss([2, null, null], 4).item, '球太散不能叫人調');
+assert(/太散/.test(miss([1.3, null, null], 1).text) && miss([1.5, null, null], 1).step === -1.5, '4 球：平均要超過全距的 0.717 倍');
+assert(/都準/.test(miss([.2, -.5, .6]).text));
+// 轉軸真的在 (ax, ay)、程式以為在 (-3.8, 0)，正前方已經用修正調準
+const axis = (ax, ay) => [0, 90, -90].map(deg => { const r = deg * Math.PI / 180; return (-(ax + 3.8) * Math.sin(r) + ay * (Math.cos(r) - 1)) / 128 * 180 / Math.PI; });
+assert(/前後 1\.\d cm/.test(miss(axis(1.2, 0)).checks.join()) && !/左右 /.test(miss(axis(1.2, 0)).checks.join()), '前後量錯 5 cm');
+assert(/左右 5\.\d cm/.test(miss(axis(-3.8, 5)).checks.join()) && !/前後 /.test(miss(axis(-3.8, 5)).checks.join()), '左右量錯 5 cm');
+const oneSide = miss([0, -3, 0]);   // 使用者遇到的：只有左邊偏右
+assert(oneSide.checks.length === 4 && /硬體/.test(oneSide.checks[3]) && !oneSide.item, '只有一邊偏：硬體排最後');
+const wide = miss([0, 3, -3], .5, { rangeDeg: 350 });
+assert(wide.item === 'turretRange' && wide.step === 12, 'SERVO 型轉過頭 → 全程加');
+console.log('偏差頁 OK');
+
 const html = fs.readFileSync(path.join(__dirname, '../../TeamCode/src/main/assets/swerve_tuner/index.html'), 'utf8').replace(/\r\n/g, '\n');
 const part = name => { const i = html.indexOf(`const ${name} = (() => {`); return html.slice(i, html.indexOf('\n})();', i) + 6); };
 const { Metrics, Tune, Steps } = eval(`(() => { ${['Metrics', 'Tune', 'Steps'].map(part).join('\n')}\n return { Metrics, Tune, Steps }; })()`);

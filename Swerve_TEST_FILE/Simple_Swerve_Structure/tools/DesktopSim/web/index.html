@@ -256,6 +256,9 @@ input[type=number]::-webkit-inner-spin-button { display:none; }
 #testRpm input { font-size:20px; font-weight:650; padding:3px 0; } #testRpm .field { min-width:62px; } #testSuggest { margin-top:7px; } #testReady { white-space:nowrap; }
 #shotAnswer { margin:8px 0 0; font-size:17px; font-weight:650; } #shotPlots { display:grid; grid-template-columns:3fr 2fr; gap:12px; margin-top:8px; } #shotPlots p { margin:0; font-size:12.5px; }
 #goalCanvas, #shotChart { width:100%; height:clamp(170px,28vh,300px); margin-top:4px; } #goalCanvas { border-radius:10px; background:var(--soft); touch-action:none; cursor:move; }
+#missNow { margin:0 0 6px; } #missGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:10px 20px; align-items:start; }
+#missCanvas { display:block; width:100%; height:clamp(170px,28vh,300px); border-radius:10px; background:var(--soft); cursor:crosshair; touch-action:manipulation; } #missCanvas[data-off] { opacity:.45; cursor:default; }
+#missGrid .row { flex-wrap:nowrap; gap:6px; margin-top:6px; } #missGrid .row button { white-space:nowrap; } #missGrid #missCm { width:48px; flex:none; } #missAdvice { margin:10px 0 0; font-weight:650; } #missChecks { margin:6px 0 0; padding-left:1.4em; font-size:13.5px; } #missFix { margin-top:10px; }
 #shotMore { margin-top:10px; } #shotMore summary { cursor:pointer; font-weight:600; }
 #shotTools { margin-top:6px; } #shotRows { max-height:260px; margin-top:6px; overflow-y:auto; } #shotTable th { position:sticky; top:0; background:var(--surface); }
 #shotTable td { padding:3px 8px 3px 0; vertical-align:middle; } #shotTable tr:hover td { background:var(--soft); } #shotTable button { padding:0 8px; } #shotTable .bad { color:var(--critical); font-weight:600; }
@@ -466,12 +469,13 @@ body:not([data-hub]) #panes { display:none; }
       <div class="row" id="shotTools"><button class="small" id="shotUndo" title="拿回剛刪掉的那一筆">復原</button><button class="small" id="shotSave" title="存成試算表，長度是 cm">下載</button><button class="small" id="shotClear" title="按住 1.2 秒，這座砲台的記錄全部清掉；舊的檔案會另外留著">按住全部重來</button></div>
       <div class="scroll" id="shotRows"><table id="shotTable"></table></div></details>
       <div data-live-group="偏差" hidden>
-        <p class="muted" style="margin:0 0 6px">車停在同一點，只轉車頭；每個方向射幾球，按球偏哪邊。</p>
         <div class="pick" id="missPick" hidden><span>量哪一座</span><div class="segment"><button type="button">砲台 A</button><button type="button">砲台 B</button></div></div>
         <p id="missNow" aria-live="polite"></p>
-        <div id="missRows"></div>
-        <p id="missAdvice" aria-live="polite"><b></b></p>
-        <div class="row"><button class="small primary" id="missFix" hidden></button><button class="small" id="missClear">重新量</button></div>
+        <div id="missGrid">
+          <div><canvas id="missCanvas" role="img" aria-label="從砲台看過去的籃框：點球從哪裡過；不能用滑鼠時在下面填公分" title="站在砲台正後方看，或用手機慢動作錄。沒進的也要點，可以點在籃框外面"></canvas>
+            <div class="row"><label class="field">或填偏左<input type="number" id="missCm" step="any" aria-label="球偏左幾公分，偏右填負的，按 Enter 記下">cm</label><span class="grow"></span><button class="small" id="missUndo">刪上一球</button><button class="small" id="missClear">重新量</button></div></div>
+          <div><table id="missTable"></table><p id="missAdvice" aria-live="polite"></p><ol id="missChecks"></ol><button class="small primary" id="missFix" hidden></button></div>
+        </div>
       </div>
       <div data-live-group="射球"><div class="pick"><span title="圖上的車跟真的位置不一樣，砲台就會瞄錯地方">車頭朝哪</span><div class="segment" id="livePose"></div></div>
         <p class="muted" style="margin:4px 0 0">圖上的車跟真的位置不一樣：按住圖上的車拖過去，再選車頭朝哪。</p></div>
@@ -1150,12 +1154,21 @@ function drawAim(g, map, r) {
   }
   g.globalAlpha = 1;
 }
-/** 場地圖角落的截面積瞄準點預覽 */
+/** 砲台在這個範圍裡，看到的開口截面積有正面的 50% 以上（離正前方 60° 以內，跟 openingPercent 同一個算法） */
+function drawGoodZone(g, map) {
+  g.fillStyle = '#7ddc3c2e';
+  for (const side of [-1, 1]) {
+    const [x, y] = goalOf(side), wall = side < 0 ? 0 : 144, wide = Math.abs(wall - x) * Math.tan(Math.PI / 3);
+    g.beginPath(); g.moveTo(...map.to(x, y)); g.lineTo(...map.to(wall, y - wide)); g.lineTo(...map.to(wall, y + wide)); g.closePath(); g.fill();
+  }
+}
+/** 場地圖上的截面積：50% 以上的範圍，加上角落的瞄準點預覽 */
 function drawPreview(g, map) {
   const {list, half, real} = state.turret, r = dragging ? {...state.robot, x: dragging.at[0], y: dragging.at[1]} : state.robot;
   const aimOf = t => t.targetDeg != null && t.aim?.[0] != null ? t.aim : null, aims = list.map(aimOf).filter(Boolean);
   const tuning = state.hub.on && /^(Swerve_Tuner|Test_)/.test(info.opModes[state.hub.opMode]?.name);
   if (tuning || real && !aims.length) return;   // 調參程式不用；real = 這個程式沒有在瞄籃框
+  drawGoodZone(g, map);
   // 雙砲台一座一張；實測時只看正在量的那一座
   const cards = list.map((t, i) => ({x: t.x, y: t.y, aim: aimOf(t), slot: i, name: list.length > 1 ? `${'AB'[i]} 砲 ` : ''}))
     .filter(card => !testTab() || list.length < 2 || card.slot === shotSide());
@@ -1746,61 +1759,124 @@ $('livePose').append(...[0, 90, 180, 270].map(deg => {
 }));
 onHold($('liveReset'), async () => { await sendLive('reset'); if (liveItems.testing) await sendLive('shotReset'); });
 
-// 7-5-0 砲台偏差：正前方、左 90°、右 90° 各偏哪邊 → 調哪一個
+// 7-5-0 砲台偏差：在籃框圖上點每一球從哪裡過，三個方向各 4 球 → 判斷是哪一個數字錯
 const kMissSpots = ['正前方', '左 90°', '右 90°'], kMissCenterDeg = [0, 90, -90];
+const kMissBalls = 4, kMissMaxBalls = 8, kMissMinDeg = 1, kMissMovedIn = 6;   // 轉車頭時 Pinpoint 會飄幾 cm，超過這麼多才算車子移動了
+// 平均要超過「最左到最右」的這個倍數才算真的偏（Lord 檢定，95%），從 4 球到 8 球
+const kMissRangeRatio = [0.717, 0.507, 0.399, 0.333, 0.288];
 let missTurret = 0;                // 0 = A、1 = B
-const missesOf = [[null, null, null], [null, null, null]];   // 每座一份： -1 偏左、0 準、1 偏右、null 還沒量
-/** 回傳 [說明, 要調的項目, 調多少]；range = 伺服有「伺服全程」可調 */
-function diagnoseMiss([f, l, r], range = true) {
-  if ([f, l, r].includes(null)) return ['三個方向都按完，這裡會告訴你怎麼調。'];
-  const side = v => v > 0 ? '右' : '左';
-  if (!f && !l && !r) return ['三個方向都準，砲台不用調，可以去「實測」。'];
-  if (f && f === l && f === r) return [`每個方向都偏${side(f)}：調「目標角度修正」${f > 0 ? '加' : '減'} 0.5°，再量一次。`, 'turretTrim', 0.5 * f];
-  if (f) return [`正前方偏${side(f)}：先把正前方調準（目標角度修正${f > 0 ? '加' : '減'} 0.5°），再量左右。`, 'turretTrim', 0.5 * f];
-  if (l && l === -r) {
-    if (!range) return ['左右偏相反方向：角度編碼器的比例不對，檢查 kEncoderGearRatio。'];
-    return [`先用尺量「轉軸離車子中心多遠」（填錯也會左右相反）。沒錯的話是砲台${l > 0 ? '轉不夠' : '轉過頭'}：「伺服全程」${l > 0 ? '減' : '加'} 2°，再量一次。`, 'turretRange', -2 * l];
-  }
-  if (l && l === r) return ['只有正前方準、兩側偏同一邊：檢查「轉軸離車子中心多遠」和車子在場地圖上的位置。'];
-  return [`只有${l ? '左' : '右'}邊偏：檢查那一邊的齒輪間隙和線有沒有拉住砲台，程式調不掉。`];
+const missBalls = [[], []];        // 每座一份 {spot, cm, deg, x, y}：cm、deg 往左為正，deg 已經扣掉砲台沒轉到的那一點
+const missGroups = balls => kMissSpots.map((_, spot) => balls.filter(b => b.spot === spot).map(b => b.deg));
+const meanOf = list => list.reduce((sum, v) => sum + v, 0) / list.length, rangeOf = list => Math.max(...list) - Math.min(...list);
+/** 0 = 不算偏、1 = 真的偏、NaN = 球太散，看不出來 */
+function missLevel(deg, rangeDeg, balls) {
+  if (Math.abs(deg) <= kMissMinDeg) return 0;
+  return Math.abs(deg) > rangeDeg * kMissRangeRatio[Math.min(balls, kMissMaxBalls) - kMissBalls] ? 1 : NaN;
+}
+/**
+ * groups = 正前方、左 90°、右 90° 每一球偏幾度（往左為正）；car = {distCm, axisCm: [前, 左], rangeDeg（SERVO 型才有）}
+ * 回傳 {text, checks: 照順序查什麼, item: 可以幫忙調的項目, step}
+ */
+function diagnoseMiss(groups, car) {
+  const sideOf = v => v > 0 ? '左' : '右', few = groups.findIndex(list => list.length < kMissBalls), [front] = groups;
+  const scattered = list => list.length < kMissMaxBalls ? {text: '球太散，還看不出有沒有偏：這個方向再射幾球。'}
+    : {text: `射了 ${kMissMaxBalls} 球還是太散：先讓每一球落點一致（飛輪轉速、送球、砲台有沒有晃），再來量。`};
+  if (few === 0) return {text: `車頭對著籃框射 ${kMissBalls} 球。站在砲台正後方看，每一球從哪裡過就點哪裡，沒進的也要點。`};
+  // 1. 正前方：只差一個固定角度
+  const frontDeg = meanOf(front), level = missLevel(frontDeg, rangeOf(front), front.length);
+  if (Number.isNaN(level)) return scattered(front);
+  if (level) return {text: `正前方平均偏${sideOf(frontDeg)} ${fix(Math.abs(frontDeg))}°：調完再射一次正前方。`, item: 'turretTrim', step: -Math.round(frontDeg * 4) / 4};
+  if (few > 0) return {text: `正前方準。車子留在原地，把車頭轉到砲台朝${kMissSpots[few]}，再射 ${kMissBalls} 球。`};
+  // 2. 左右：相反的部分 = 轉軸前後或角度比例，相同的部分 = 轉軸左右
+  const [, left, right] = groups, l = meanOf(left), r = meanOf(right), fewest = Math.min(...groups.map(list => list.length));
+  const spread = meanOf(groups.map(rangeOf)), opposite = (l - r) / 2, same = (l + r) / 2 - frontDeg;
+  const levels = [missLevel(opposite, spread, fewest), missLevel(same, spread, fewest)];
+  if (!levels.includes(1)) return levels.some(Number.isNaN) ? scattered(groups.reduce((a, b) => rangeOf(a) > rangeOf(b) ? a : b)) : {text: '三個方向都準，砲台不用調，可以去「實測」。'};
+  const toCm = deg => Math.tan(deg * Math.PI / 180) * car.distCm, servo = car.rangeDeg != null, checks = [];
+  if (servo) { if (levels[0] === 1) checks.push('砲台轉到左 90°，用直角尺看：沒轉到或轉過頭，就調「伺服全程」'); }
+  else checks.push('「砲台」選「停住」，用手把砲台轉到正前方、左 90°、右 90°，用直角尺對準，看上面的角度：差超過 2° 就是編碼器的齒輪比或電壓範圍錯');
+  const wrong = [];
+  if (levels[0] === 1) wrong.push(`前後 ${fix(car.axisCm[0] - toCm(opposite))} cm（程式裡 ${fix(car.axisCm[0])}）`);
+  if (levels[1] === 1) wrong.push(`左右 ${fix(car.axisCm[1] - toCm(same))} cm（程式裡 ${fix(car.axisCm[1])}，左為正）`);
+  checks.push(`用尺量砲台轉軸離車子中心：如果接近${wrong.join('、')}，就改成量到的`, '都對的話，查 Pinpoint 的安裝位置', '最後才查硬體：砲台從左邊、右邊各轉來一次再射，偏的不一樣就是齒輪間隙或線在拉');
+  return {text: `左 90° 平均${Math.abs(l) < 0.05 ? '不偏' : `偏${sideOf(l)} ${fix(Math.abs(l))}°`}，右 90° 平均${Math.abs(r) < 0.05 ? '不偏' : `偏${sideOf(r)} ${fix(Math.abs(r))}°`}。照順序查，改完從正前方重量：`, checks,
+    ...servo && levels[0] === 1 ? {item: 'turretRange', step: Math.round(car.rangeDeg * opposite / 90)} : {}};
+}
+/** 現在能不能點：{spot, why}，why = 不能點的原因 */
+function missSpot() {
+  const turret = state.turret.list[missTurret], first = missBalls[missTurret][0], {x, y} = state.robot;
+  if (turret.targetDeg == null) return {spot: -1, why: turret.blind ? '讀不到砲台角度' : `砲台停住，現在在 ${fix(turret.deg)}°`};
+  if (first && Math.hypot(x - first.x, y - first.y) > kMissMovedIn) return {spot: -1, why: '車子移動了：開回原來的地方，或按「重新量」'};
+  const spot = kMissCenterDeg.findIndex(c => Math.abs(wrap(turret.targetDeg - c)) < 20);
+  return {spot, why: spot < 0 ? `砲台現在轉 ${fix(turret.targetDeg, 0)}°：轉車頭，讓它靠近 0°、90° 或 −90°` : ''};
+}
+function addMiss(cm) {
+  const turret = state.turret.list[missTurret], {spot} = missSpot(), {x, y} = state.robot, balls = missBalls[missTurret];
+  if (spot < 0 || !turret.distCm || balls.filter(b => b.spot === spot).length >= kMissMaxBalls) return;
+  balls.push({spot, cm, x, y, deg: Math.atan2(cm, turret.distCm) * 180 / Math.PI + (turretOff(turret) ?? 0)});
+  updateMiss();
+}
+/** 從砲台看過去的籃框；center = 瞄準點在畫面的哪裡 */
+function missMap(w, h) {
+  const turret = state.turret.list[missTurret], goal = goalOf(state.turret.half), map = goalMap(w, h, sideOfGoal(goal, state.robot, turret), 0);
+  return {...map, center: map.to(turret.aim?.[0] == null ? [0, 0] : fromGoal(goal, turret.aim))};
+}
+function drawMiss(spot) {
+  const {g, w, h} = begin($('missCanvas')), opening = info.opening ?? shots.opening;
+  if (!w || !opening?.length) return;
+  const map = missMap(w, h), [x, y] = map.center, balls = missBalls[missTurret].filter(b => b.spot === spot);
+  drawBasket(g, map, opening, state.turret.red ? '#ff5a5a' : '#5aa6f5', color.surface);
+  line(g, [[x, 6], [x, h - 6]], color.ink2, 1, [4, 4]);
+  g.fillStyle = color.ink2; g.textBaseline = 'top'; g.textAlign = 'left'; g.fillText('左', 8, 8); g.textAlign = 'right'; g.fillText('右', w - 8, 8);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  balls.forEach((ball, i) => {
+    const at = clamp(x - ball.cm / 2.54 * map.k, 9, w - 9), row = y + (i % 5 - 2) * 5;
+    g.beginPath(); g.arc(at, row, 8, 0, 7); g.fillStyle = color.actual; g.fill(); g.strokeStyle = color.surface; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = '#fff'; g.font = '600 10px system-ui'; g.fillText(i + 1, at, row + 0.5);
+  });
 }
 function updateMiss() {
+  if (liveTab !== '偏差') return;
   const two = !!liveItems.secondTrim;
   if (!two) missTurret = 0;
   $('missPick').hidden = !two;
   all('#missPick button').forEach((b, i) => b.setAttribute('aria-pressed', i === missTurret));
-  const misses = missesOf[missTurret], deg = state.turret.list[missTurret].targetDeg;
-  const at = deg == null ? -1 : kMissCenterDeg.findIndex(c => Math.abs(wrap(deg - c)) < 20);
-  $('missNow').textContent = deg == null ? '砲台沒有在自動瞄準'
-    : `砲台現在轉 ${fix(deg, 0)}°：${at < 0 ? '轉車頭，讓它靠近 0°、+90° 或 -90°' : `量的是「${kMissSpots[at]}」`}`;
-  [...$('missRows').children].forEach((row, i) => {
-    row.firstChild.style.fontWeight = i === at ? 'bold' : '';
-    [...row.lastChild.children].forEach((b, j) => b.setAttribute('aria-pressed', misses[i] === j - 1));
-  });
-  const [text, item, step] = diagnoseMiss(misses, !!liveItems.turretRange), key = item === 'turretTrim' && missTurret ? 'secondTrim' : item;
-  $('missAdvice').firstChild.textContent = text;
+  const balls = missBalls[missTurret], groups = missGroups(balls), turret = state.turret.list[missTurret], {spot, why} = missSpot();
+  const full = spot >= 0 && groups[spot].length >= kMissMaxBalls;
+  $('missNow').textContent = why || (full ? `${kMissSpots[spot]}已經 ${kMissMaxBalls} 球，夠了` : `點第 ${groups[spot].length + 1} 球（${kMissSpots[spot]}）從哪裡過`);
+  $('missCanvas').toggleAttribute('data-off', spot < 0 || full);
+  $('missCm').disabled = spot < 0 || full;
+  $('missUndo').disabled = $('missClear').disabled = !balls.length;
+  drawMiss(spot);
+  fillTable($('missTable'), ['方向', '=球數', '=平均', '=最左到最右'], groups.map((list, i) => [kMissSpots[i], `${list.length} / ${kMissBalls}`,
+    list.length ? `${meanOf(list) >= 0 ? '左' : '右'} ${fix(Math.abs(meanOf(list)))}°` : '–', list.length > 1 ? `${fix(rangeOf(list))}°` : '–']));
+  const {text, checks = [], item, step} = diagnoseMiss(groups, {distCm: turret.distCm ?? 0, axisCm: [turret.x * 2.54, turret.y * 2.54], rangeDeg: liveItems.turretRange && state.live.values.turretRange});
+  const key = item === 'turretTrim' && missTurret ? 'secondTrim' : item;
+  if ($('missAdvice').textContent !== text) $('missAdvice').textContent = text;
+  if ($('missChecks').dataset.text !== checks.join()) { $('missChecks').dataset.text = checks.join(); $('missChecks').replaceChildren(...checks.map(line => el('li', line))); }
   $('missFix').hidden = !key;
   if (!key) return;
   $('missFix').textContent = `幫我調：${liveItems[key].label} ${step > 0 ? '+' : ''}${step}°${two && key === 'turretRange' ? '（A、B 一起改）' : ''}`;
   $('missFix').onclick = () => {
     const {min, max} = liveItems[key];
     waiting[key] = clamp(state.live.values[key] + step, min, max);
-    misses.fill(null);
-    if (key === 'turretRange') missesOf.forEach(list => list.fill(null));   // 全程兩座共用，都要重量
+    balls.length = 0;
+    if (key === 'turretRange') missBalls.forEach(list => { list.length = 0; });   // 全程兩座共用，都要重量
   };
 }
 all('#missPick button').forEach((b, i) => b.onclick = () => { missTurret = i; updateMiss(); });
-$('missRows').append(...kMissSpots.map((spot, i) => {
-  const row = el('div', null, 'pick'), segment = el('div', null, 'segment');
-  segment.append(...['偏左', '準', '偏右'].map((name, j) => {
-    const b = el('button', name);
-    b.type = 'button'; b.onclick = () => { missesOf[missTurret][i] = j - 1; updateMiss(); };
-    return b;
-  }));
-  row.append(el('span', spot), segment);
-  return row;
-}));
-$('missClear').onclick = () => { missesOf[missTurret].fill(null); updateMiss(); };
+$('missCanvas').onclick = event => {
+  if (!state?.live) return;
+  const {clientWidth, clientHeight} = event.target, {k, center} = missMap(clientWidth, clientHeight);
+  addMiss((center[0] - event.offsetX) / k * 2.54);
+};
+$('missCm').onkeydown = event => {
+  if (event.code !== 'Enter' && event.code !== 'NumpadEnter' || event.target.value === '') return;
+  addMiss(+event.target.value);
+  event.target.value = '';
+};
+$('missUndo').onclick = () => { missBalls[missTurret].pop(); updateMiss(); };
+$('missClear').onclick = () => { missBalls[missTurret].length = 0; updateMiss(); };
 
 // 7-5-1 實測：車上記錄、車上算（ShotLog.java），這裡只負責填數字和畫出來
 const kNoShots = {list: [], opening: [], problem: '', note: '', canUndo: false};
