@@ -57,7 +57,7 @@ tr.hit{background:#fff1a8}
 <div class="dg"><pre class="mermaid">flowchart LR
     GP["gamepad1&lt;br/&gt;電腦即時調整"] --&gt; OP["Swerve_TeleOp&lt;br/&gt;只下命令"]
     SW["SwerveSubsystem&lt;br/&gt;位置、速度、車頭"] --&gt; AIM["AimTarget&lt;br/&gt;選籃框、算瞄準點"]
-    CFG["TurretConfig&lt;br/&gt;kMain（第二座再加一行）"] --&gt; TU
+    CFG["TurretConfig&lt;br/&gt;kTurrets（每座一份）"] --&gt; TU
     OP -- "setAlliance" --&gt; AIM
     OP -- "autoAim / turnOff" --&gt; TU["Turret"]
     OP -- "spinByDistance / spinAt / stopWheel" --&gt; FW["Flywheel"]
@@ -72,7 +72,7 @@ tr.hit{background:#fff1a8}
     LOG -- "套用：轉速表" --&gt; FW
     LL["Limelight"]:::off
     classDef off stroke-dasharray:5 5</pre></div>
-<p><b>雙砲台</b>：車選 <code>twoShooter</code>，跑 <code>Swerve_TeleOp_twoShooter</code>；可以選單點或雙點瞄準，兩座共用送球輪、一起射。設定在 <code>twoShooter_Constants.java</code> 的 4-5、6-6。</p>
+<p><b>雙砲台</b>：車選 <code>twoShooter</code>，跑 <code>Swerve_TeleOp</code>；可以選單點或雙點瞄準，兩座共用送球輪、一起射。設定在 <code>twoShooter_Constants.java</code> 的 4-5、6-5。</p>
 <p><code>Limelight</code> 有寫好但 TeleOp <b>沒有掛上</b>，完全不會執行。</p>
 <h2 id="s44">2. 生命週期</h2>
 <div class="dg"><pre class="mermaid">flowchart TD

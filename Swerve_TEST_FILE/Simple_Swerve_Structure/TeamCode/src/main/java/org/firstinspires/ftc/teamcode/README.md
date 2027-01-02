@@ -20,8 +20,7 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 ├─ TeamCode/
 │  └─ src/main/
 │     ├─ java/org/firstinspires/ftc/teamcode/   ← 你在這裡
-│     │  ├─ Swerve_TeleOp_oneShooter   手動（單砲台），下面寫的 `Swerve_TeleOp` 都是指它
-│     │  ├─ Swerve_TeleOp_twoShooter   手動（雙砲台）：按鍵一樣，兩座都準備好才一起送球
+│     │  ├─ Swerve_TeleOp           手動，每台車共用；兩座砲台時，兩座都準備好才一起送球
 │     │  ├─ Swerve_CustomAuto        自寫自動
 │     │  ├─ Swerve_PedroAuto      Pedro 自動
 │     │  ├─ robot/             每台車一份 `<車名>_Constants`，數字平常只改這裡（`RobotConfig`、`Swerve_選車` 在 robot/config/）
@@ -49,7 +48,7 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 | --- | --- | --- |
 | 改名稱、尺寸、速度、P / D / F | [`robot/oneShooter_Constants.java`](robot/oneShooter_Constants.java)（雙砲台車是 [`twoShooter_Constants.java`](robot/twoShooter_Constants.java)） | 照編號分區，註解有範圍與調整方向 |
 | 換一台車、新增一台車 | 見下面「好幾台車」 | |
-| 改按鍵、掛新機構 | [`Swerve_TeleOp_oneShooter.java`](Swerve_TeleOp_oneShooter.java) | 最上面是按鍵表；`Loop()` 從上往下就是每圈流程 |
+| 改按鍵、掛新機構 | [`Swerve_TeleOp.java`](Swerve_TeleOp.java) | 最上面是按鍵表；`Loop()` 從上往下就是每圈流程 |
 | 改自寫自動的路線 | [`Swerve_CustomAuto.java`](Swerve_CustomAuto.java) | `buildPath()` |
 | 改 Pedro 自動的路線 | [`Swerve_PedroAuto.java`](Swerve_PedroAuto.java) | `buildSteps()` |
 | 改 Pedro 的數字與路線選項 | 同一台車的 `<車名>_Constants.java` | `pedro.` 開頭的那幾行 |
@@ -61,11 +60,26 @@ FTC SDK 12.0，四輪 swerve。手動、自寫自動、Pedro 自動共用同一�
 
 | 想做的事 | 怎麼做 |
 | --- | --- |
-| 第一次裝到一台車 | 跑一次 `Swerve_選車`，選好按 A，app 會自己重開。之後選單只列這台車的程式；沒選過的車，底盤程式不會動 |
+| 第一次裝到一台車 | 跑一次 `Swerve_選車`，選好按 A，app 會自己重開。沒選過的車，選單看得到 `Swerve_TeleOp`，但按 INIT 會擋下來，不會動 |
 | 模擬換一台車 | 遙控模擬器最上面直接選；或 `run.ps1 -Robot twoShooter` |
-| 新增一台車 | 複製一份 `<車名>_Constants.java`，類別一起改名、改數字，最上面的 `opModes.add(...)` 填這台車的手動程式，其他檔都不用動 |
+| 新增一台車 | 複製一份 `<車名>_Constants.java`，類別一起改名、改數字，其他檔都不用動。只有這台車要的程式才在最上面加 `opModes.add(類別.class)` |
 | 改車名 | 檔名與類別一起改，每台車重跑一次 `Swerve_選車` |
-| 一座或兩座砲台 | `turret.kCount` 和 `opModes.add(...)` 一起改，兩個要一致，不然按 INIT 會報錯；兩支自動會跟著換 |
+| 幾座砲台 | `<車名>_Constants.java` 第 10 區的 6-5，一段 `addShooter` = 一座。寫幾段就是幾座（0 ~ 2），手動和兩支自動都照著跑 |
+
+一座砲台一段，名稱、方向、位置、轉速表都在自己那一段；齒輪比、PID、容許誤差兩座共用，只寫一次：
+
+```java
+ShooterUnit a = addShooter("A");
+a.turretServoName = "turn";
+a.turretOffsetXInches = 3.5;
+a.distanceInches = new double[]{22.4, 48.8, 72.6};
+a.rpm = new double[]{2800, 3400, 4000};
+// …其他欄位照現有的車抄，少填一個，程式會說是哪台車、哪一座、少了什麼
+
+ShooterUnit b = addShooter("B");   // 第二座；單砲台車沒有這一段
+```
+
+第一座一定叫 A，第二座一定叫 B。變數名稱用 `a`、`b`，調參網頁列出來的程式才能直接貼。
 
 ---
 
@@ -252,13 +266,13 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 2. 按「飛輪開始轉」，填數字或按 −、＋ 改轉速，按「送一顆球」或「按住連射」。
 3. 進了就按「進了，記下」。同一個距離找出最低會進、最高會進的轉速，會自動取中間。
 4. 照最近、最遠、中間、另一個中間的順序換距離。打開「開底盤」可以直接把車開過去，飛輪可以繼續轉。
-5. 把列出來的 `kDistanceInches`、`kRpm` 抄回 `FlywheelConstants`。這兩行已經換算成 in。
+5. 把列出來的 `a.distanceInches`、`a.rpm` 抄回 `<車名>_Constants.java` 的砲台 A 那一段。這兩行已經換算成 in。
 
 **角度修正**（預設全是 0，等於沒有）：同一個距離換角度射，轉速真的不一樣時才填。
 
 1. 先在正前方量好距離表。
 2. 站到左右某個角度，找出最好的轉速，減掉那個距離在表上的值。
-3. 填進 `FlywheelConstants` 的 `kAngleRpm`（雙砲台 A 是 `kPairAAngleRpm`、B 是 `kSecondAngleRpm`），格子對應 `kAngleDeg` 的角度；往左為正。
+3. 填進那一座的 `angleRpm`，格子對應 `flywheel.kAngleDeg` 的角度；往左為正。
 
 轉速 = 距離表 + 角度修正 + `kRpmOffset`。「實測」算表時會先扣掉角度修正，換角度記的點不會互相打架。改完要重新安裝。
 
@@ -271,7 +285,7 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 1. 先把線理鬆，再用手把砲台拉到正前方，按「記正中間」。程式從這裡開始算線繞了幾圈。
 2. 按「往左 15°」，從上往下看砲台要逆時針轉；反了就按下面的按鈕改。
 3. 線最多能繞多少寫在 `kMinAngleDeg`、`kMaxAngleDeg`（-540、540）。用手往左、往右各轉一圈半試一次，線會拉緊就改小。
-4. 抄回 `TurretConstants` 的 `kEncoderOffsetDeg`。拆裝過砲台或編碼器，就要重新記一次。
+4. 抄回砲台 A 那一段的 `turretEncoderOffsetDeg`。拆裝過砲台或編碼器，就要重新記一次。
 
 **注意線**：砲台上面有線，不能一直往同一邊轉，超過 540° 就會往回退一圈。編碼器不知道線已經繞了幾圈，所以開 Control Hub 前，砲台要在正前方附近、線是鬆的。砲台的測試都要先勾「線看過了」才能開始。
 
@@ -312,13 +326,13 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 
 ### 已經寫好的機構（`subsystem/`）
 
-**手動已經全部掛上**（`Limelight` 除外），按 START 後飛輪、滾輪就會轉。兩支自動也掛上了，會照 `turret.kCount` 用一座或兩座。名稱與數字在 `robot/<車名>_Constants.java`。
+**手動已經全部掛上**（`Limelight` 除外），按 START 後飛輪、滾輪就會轉。兩支自動也掛上了，會照 `addShooter` 寫了幾段用一座或兩座。名稱與數字在 `robot/<車名>_Constants.java`。
 
 | 機構 | 功能 | 每圈做什麼 | 要接的硬體 | 第一次跑之前 |
 | --- | --- | --- | --- | --- |
 | `Intake` | 吸球、送球 | 模式有變才寫兩顆馬達的功率 | 馬達 `intake 1`、`intake 2` | 確認方向：吸球時兩顆都是正轉，射球時 `intake 2` 要反過來把球送進飛輪 |
 | `Flywheel` | 飛輪轉速 | 算目標轉速，交給馬達內建 PIDF；停止時斷電滑行 | 馬達 `shooter`（要接編碼器線） | 確認方向，用調參網頁的「飛輪」那一章調；目標座標沒填時用固定的 `kNoTargetRpm`，填了才依距離查表 |
-| `AimTarget` | 算目標距離與砲台角度 | 讀底盤位置與速度，先看車子在哪個半場，選那一半的 CELL，瞄開口的截面積中心，再幫每一座砲台算距離、角度、角度變化速度；位置不能相信時沒有結果 | 無 | 籃框位置照手冊填好了（`kBlueLeftGoalInches`、`kBlueRightGoalInches`，紅方自動算）；左右偏差用 `TurretConstants` 的 `kAngleTrimDeg` 修；要第一個掛 |
+| `AimTarget` | 算目標距離與砲台角度 | 讀底盤位置與速度，先看車子在哪個半場，選那一半的 CELL，瞄開口的截面積中心，再幫每一座砲台算距離、角度、角度變化速度；位置不能相信時沒有結果 | 無 | 籃框位置照手冊填好了（`kBlueLeftGoalInches`、`kBlueRightGoalInches`，紅方自動算）；左右偏差用那一座的 `turretAngleTrimDeg` 修；要第一個掛 |
 | `Turret` | 砲台轉向 | 讀編碼器 → 檢查斷線、線繞太多、卡住 → 死區外用 PD 加速度前饋，線繞超過 540° 就退一圈 | 伺服 `servo`；CR 型再加類比 `turnEncoder` | SERVO 型：確認方向與正前方的 position。CR 型：用調參網頁的「砲台」那一章記正中間，再調 PID；編碼器不是 1:1 時要填 `kEncoderGearRatio` |
 | `Limelight` | 相機的左右、上下偏角 | 背景抓影像，要用時拿最新一筆 | Limelight 3A `limelight` | 確認紅藍 pipeline；目前沒有機構在用它 |
 
@@ -334,7 +348,7 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 
 **SERVO 型量正前方與兩端**（車架高或停好，手不要靠近砲台，先把線理鬆）：
 
-1. 選 `Swerve_TeleOp`，按 INIT。**先不要按 START**：到「即時調整 → 砲台」選「量伺服」，再按 START。伺服會先直接跳到 `kCenterPosition`，之後拉「伺服位置」都是慢慢轉。
+1. 選 `Swerve_TeleOp`，按 INIT。**先不要按 START**：到「即時調整 → 砲台」選「量伺服」，再按 START。伺服會先直接跳到 `turretCenterPosition`，之後拉「伺服位置」都是慢慢轉。
 2. 拉「伺服位置」到砲台對準車頭，把數字填到「正前方」。
 3. 往小的方向轉，快到底時一次按一格；線快拉緊或快撞到就停，往回 0.01 ~ 0.02，填到「最小」。
 4. 往大的方向做一樣的事，填到「最大」。
@@ -350,7 +364,7 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 | 射的那一下砲台才被推歪 | 伺服撐不住或固定太鬆；SERVO 型沒有編碼器，程式看不到 |
 | 出現「轉不到：車頭往左轉 20°」 | 目標在兩端之外，照著轉車頭 |
 
-**雙砲台**：車選 `twoShooter`，手動用 `Swerve_TeleOp_雙炮`。名稱和位置是暫定的，在 `twoShooter_Constants.java` 改：
+**雙砲台**：車選 `twoShooter`，手動一樣用 `Swerve_TeleOp`。名稱和位置是暫定的，在 `twoShooter_Constants.java` 改：
 
 | | A（前） | B（後） |
 | --- | --- | --- |
@@ -368,7 +382,7 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 1. Robot Configuration：`turn`、`turn2` 都選 Continuous Rotation Servo，類比輸入加 `turnEncoder`、`turnEncoder2`。
 2. 調參網頁只測 A：正中間記的是 A 的，P / D / F / V 兩座共用。
 3. B 的正中間在手動記：「即時調整 → 砲台」選「停住」，用手把 B 擺到正前方，看 Driver Hub 的「砲台編碼器原始角度 B」，把數字填到「B 零點」，按「確定，寫進程式」，重新安裝。
-4. B 轉的方向反了，改 `kSecondDirection`；用手往左（逆時針）轉、角度卻變小，改 `kSecondEncoderDirection`。
+4. B 轉的方向反了，改 `b.turretDirection`；用手往左（逆時針）轉、角度卻變小，改 `b.turretEncoderDirection`。
 
 球偏左右時，到「偏差」頁先選砲台 A 或 B，各調各的「目標角度修正」。
 
@@ -376,9 +390,9 @@ Pedro 這一章照這個順序：量最高速與滑行 → 量煞車距離 → �
 
 | | 記錄檔 | 轉速表 | 角度修正 | 左右修正 |
 | --- | --- | --- | --- | --- |
-| 單砲台 | `swerve_shots.csv` | `kDistanceInches`、`kRpm` | `kAngleRpm` | `kAngleTrimDeg` |
-| 雙砲 A | `swerve_shots_a.csv` | `kPairADistanceInches`、`kPairARpm` | `kPairAAngleRpm` | `kPairAAngleTrimDeg` |
-| 雙砲 B | `swerve_shots_b.csv` | `kSecondDistanceInches`、`kSecondRpm` | `kSecondAngleRpm` | `kSecondAngleTrimDeg` |
+| 單砲台 | `swerve_shots.csv` | `a.distanceInches`、`a.rpm` | `a.angleRpm` | `a.turretAngleTrimDeg` |
+| 雙砲 A | `swerve_shots_a.csv` | `a.distanceInches`、`a.rpm` | `a.angleRpm` | `a.turretAngleTrimDeg` |
+| 雙砲 B | `swerve_shots_b.csv` | `b.distanceInches`、`b.rpm` | `b.angleRpm` | `b.turretAngleTrimDeg` |
 
 `kRpmOffset` 三份共用；套用、寫進程式都只動選的那一份的表。以前在雙砲台量的 A 記在 `swerve_shots.csv`，要沿用就把檔名改成 `swerve_shots_a.csv`。
 
