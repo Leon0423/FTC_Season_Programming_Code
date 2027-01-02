@@ -33,6 +33,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
+import static org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.kShooters;
+
 /**
  * 實測：在最近、最遠的位置各記一筆最好的轉速，中間的距離由 Flywheel.rpmForDistance() 補
  * 一個 ShotLog 管一座飛輪：雙砲台車有兩個，記錄檔與轉速表都分開
@@ -44,7 +46,6 @@ public final class ShotLog {
     // 1. 欄位
     // =====================================================================
 
-    private static final String[] kFileNames = {"swerve_shots", "swerve_shots_a", "swerve_shots_b"};   // 照 Flywheel.kSingle、kPairA、kPairB
     private static final String kHeader = "id,time_ms,alliance,half,x_in,y_in,heading_deg,aim_x_in,aim_y_in,rpm,actual_rpm";
 
     // 1-1 小參數（鎖死，不調）
@@ -62,7 +63,7 @@ public final class ShotLog {
     private final AimTarget aim;
     private final Turret turret;
     private final Flywheel flywheel;
-    private final int side;                                // Flywheel.kSingle、kPairA、kPairB
+    private final int side;                                // 第幾座，0 = 第一座
     private final TurretConfig config;                     // 距離從這座砲台的轉軸量
 
     // 1-3 實測流程
@@ -75,27 +76,34 @@ public final class ShotLog {
 
     // 1-4 記錄
     private final File folder;
+    private final String fileName;                         // 不含 .csv
     private final List<Shot> shots = new ArrayList<>();
     private final List<Shot> removed = new ArrayList<>();
     private String problem = "";                           // 存檔出錯時的說明
 
     public ShotLog(SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel) {
-        this(AppUtil.FIRST_FOLDER, swerve, aim, turret, flywheel, flywheel.getSide(), turret.getConfig());
+        this(AppUtil.FIRST_FOLDER, fileName(flywheel.getSide(), kShooters.size()), swerve, aim, turret, flywheel, flywheel.getSide(), turret.getConfig());
+    }
+
+    /** ! 不可以改：車上舊的記錄就是這幾個檔名。單砲台 swerve_shots，雙砲台 _a、_b */
+    public static String fileName(int side, int count) {
+        return "swerve_shots" + (count < 2 ? "" : side == 0 ? "_a" : "_b");
     }
 
     /** 檢查程式用：指定存在哪個資料夾，只能記錄與計算 */
     public ShotLog(File folder) {
-        this(folder, null, null, null, null, 0, TurretConstants.kMain);
+        this(folder, fileName(0, 1), TurretConstants.kTurrets[0]);
     }
 
-    /** 檢查程式用：指定哪一座 */
-    public ShotLog(File folder, int side, TurretConfig config) {
-        this(folder, null, null, null, null, side, config);
+    /** 檢查程式用：指定檔名與從哪個轉軸量 */
+    public ShotLog(File folder, String fileName, TurretConfig config) {
+        this(folder, fileName, null, null, null, null, 0, config);
     }
 
-    private ShotLog(File folder, SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel,
+    private ShotLog(File folder, String fileName, SwerveSubsystem swerve, AimTarget aim, Turret turret, Flywheel flywheel,
                     int side, TurretConfig config) {
         this.folder = folder;
+        this.fileName = fileName;
         this.side = side;
         this.config = config;
         this.swerve = swerve;
@@ -204,24 +212,14 @@ public final class ShotLog {
     /** true = 裝在車上的程式（常數檔編譯進來的值）就是這一組，不用再重新安裝 */
     public boolean isInstalled() {
         return fit.problem.isEmpty() && FlywheelConstants.kRpmOffset == 0.0
-                && Arrays.equals(constantInches(side), fit.tableInches) && Arrays.equals(constantRpm(side), fit.tableRpm);
+                && Arrays.equals(kShooters.get(side).distanceInches, fit.tableInches) && Arrays.equals(kShooters.get(side).rpm, fit.tableRpm);
     }
 
     /** 2-5 沒有滑桿的轉速表放回常數檔的值 */
     public static void resetToConstants() {
-        for (int side = Flywheel.kSingle; side <= Flywheel.kPairB; side++) {
-            Flywheel.setTable(side, constantInches(side), constantRpm(side));
+        for (int side = 0; side < kShooters.size(); side++) {
+            Flywheel.setTable(side, kShooters.get(side).distanceInches, kShooters.get(side).rpm);
         }
-    }
-
-    private static double[] constantInches(int side) {
-        return side == Flywheel.kSingle ? FlywheelConstants.kDistanceInches
-                : side == Flywheel.kPairA ? FlywheelConstants.kPairADistanceInches : FlywheelConstants.kSecondDistanceInches;
-    }
-
-    private static double[] constantRpm(int side) {
-        return side == Flywheel.kSingle ? FlywheelConstants.kRpm
-                : side == Flywheel.kPairA ? FlywheelConstants.kPairARpm : FlywheelConstants.kSecondRpm;
     }
 
     /** 2-6 車子在這裡，算出來要幾 RPM；還不能算時是 NaN */
@@ -328,13 +326,13 @@ public final class ShotLog {
     }
 
     private File file(String suffix) {
-        return new File(folder, kFileNames[side] + ".csv" + suffix);
+        return new File(folder, fileName + ".csv" + suffix);
     }
 
     /** 現在的檔案改名（加上時間） */
     private boolean keepOldFile() {
         File file = file("");
-        File old = new File(folder, kFileNames[side] + "_" + System.currentTimeMillis() + ".csv");
+        File old = new File(folder, fileName + "_" + System.currentTimeMillis() + ".csv");
         if (!file.exists() || file.renameTo(old)) return true;
         problem = "舊的記錄檔改不了名，沒有清掉";
         return false;
@@ -438,11 +436,11 @@ public final class ShotLog {
     private double distanceInches(Alliance alliance, int half, AimTarget.RobotState robot) {
         double[] point = AimTarget.openingInHalf(alliance, half), pivot = robot.pivot(config);
         // ! 雙點時每座瞄的不是正中央，要跟 AimTarget 用同一點，不然查到的轉速會差幾十 RPM
-        double gap = aim == null || side == Flywheel.kSingle ? 0.0 : aim.getPairGapInches();
+        double gap = aim == null || kShooters.size() < 2 ? 0.0 : aim.getPairGapInches();
         if (gap > 0.0) {
-            int pairSide = AimTarget.pickSide(point, robot.pivot(TurretConstants.kPairA),
-                    robot.pivot(TurretConstants.kPairB), 0, gap);
-            point = AimTarget.splitGoal(point, pairSide, gap)[side == Flywheel.kPairA ? 0 : 1];
+            int pairSide = AimTarget.pickSide(point, robot.pivot(TurretConstants.kTurrets[0]),
+                    robot.pivot(TurretConstants.kTurrets[1]), 0, gap);
+            point = AimTarget.splitGoal(point, pairSide, gap)[side];
         }
         return Math.hypot(point[0] - pivot[0], point[1] - pivot[1]);
     }
@@ -466,8 +464,7 @@ public final class ShotLog {
                     .put("list", list)
                     .put("opening", opening)
                     .put("canUndo", !removed.isEmpty())
-                    .put("side", side == Flywheel.kPairB ? 1 : 0)
-                    .put("prefix", side == Flywheel.kSingle ? "" : side == Flywheel.kPairA ? "PairA" : "Second")
+                    .put("side", side)
                     .put("note", problem.isEmpty() ? note : "! " + problem)
                     .put("problem", fit.problem);
             if (!fit.problem.isEmpty()) return json;

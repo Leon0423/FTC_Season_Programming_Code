@@ -28,6 +28,7 @@ import org.firstinspires.ftc.teamcode.Swerve.core.auto.SegmentCommand;
 import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.subsystem.AimTarget;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
@@ -124,15 +125,10 @@ public final class SwerveDesktopSim {
     private double blockUntilSec, blockX, blockY;          // 擋：把車子按在這個位置
     private final Map<String, double[]> faults = new TreeMap<>();
 
-    // 1-6-1 砲台示意：這台車幾座就幾座（turret.kCount），各自的轉軸位置在網頁上拉
+    // 1-6-1 砲台示意：這台車幾座就幾座，各自的轉軸位置在網頁上拉
     // ! 要在 hardware 之後建立；只給手動、自動分頁用，Driver Hub 分頁顯示 OpMode 真的在轉的那幾座
-    private final TurretRig[] singleTurret = {new TurretRig(TurretConstants.kMain, TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches)};
-    private final TurretRig[] dualTurret = {
-            new TurretRig(TurretConstants.kMain, TurretConstants.kPairA.offsetXInches, TurretConstants.kPairA.offsetYInches),
-            new TurretRig(TurretConstants.kMain, TurretConstants.kPairB.offsetXInches, TurretConstants.kPairB.offsetYInches)};
-    private final TurretRig[] turrets = TurretConstants.kCount == 2 ? dualTurret : singleTurret;
-    private final TurretConfig[] turretConfigs = TurretConstants.kCount == 2
-            ? new TurretConfig[]{TurretConstants.kPairA, TurretConstants.kPairB} : new TurretConfig[]{TurretConstants.kMain};
+    private final TurretRig[] turrets = Arrays.stream(TurretConstants.kTurrets)
+            .map(config -> new TurretRig(config, config.offsetXInches, config.offsetYInches)).toArray(TurretRig[]::new);
     private double pairGapInches = AimConstants.kPairGapInches;   // 雙點時兩點隔多遠
     private boolean twoPoints = AimConstants.kPairTwoPoints;      // 雙砲台：true = 雙點、false = 單點
     private int pairSide = 0;                              // 哪一座瞄哪一點，見 AimTarget.pickSide()
@@ -648,9 +644,11 @@ public final class SwerveDesktopSim {
         // 5-5 砲台示意：雙點隔多遠、每座砲台的轉軸離車子中心多遠
         list.add(new Slider("target", "pairGap", "雙點間距", "in", 0, 10, 0.5, () -> pairGapInches, v -> pairGapInches = v,
                 "kPairGapInches", "離截面積中心左右各一半；越大越靠近開口邊緣"));
-        addOffsetSliders(list, "turret1", "turret", "", singleTurret[0]);
-        addOffsetSliders(list, "turret2", "turretA", "A ", dualTurret[0]);
-        addOffsetSliders(list, "turret2", "turretB", "B ", dualTurret[1]);
+        if (turrets.length < 2) addOffsetSliders(list, "turret1", "turret", "", turrets[0]);
+        else for (int i = 0; i < 2; i++) {
+            String name = SubsystemConstants.kShooters.get(i).name;
+            addOffsetSliders(list, "turret2", "turret" + name, name + " ", turrets[i]);
+        }
         return list;
     }
 
@@ -1048,9 +1046,9 @@ public final class SwerveDesktopSim {
                 .put("trackIn", toInches(DriveConstants.kTrackWidthMeters))
                 .put("robotLengthIn", toInches(DriveConstants.kRobotLengthMeters))
                 .put("robotWidthIn", toInches(DriveConstants.kRobotWidthMeters))
-                .put("turretEndDeg", TurretConstants.kType == TurretConstants.Type.CR ? TurretRig.endDeg(TurretConstants.kMain) : Double.NaN)   // null = 沒有轉不到的地方
+                .put("turretEndDeg", TurretConstants.kType == TurretConstants.Type.CR ? TurretRig.endDeg(TurretConstants.kTurrets[0]) : Double.NaN)   // null = 沒有轉不到的地方
                 .put("turretReadyDeg", TurretConstants.kReadyToleranceDeg)
-                .put("turrets", Arrays.stream(turretConfigs).map(config -> new double[]{config.offsetXInches, config.offsetYInches}).collect(Collectors.toList()))
+                .put("turrets", Arrays.stream(TurretConstants.kTurrets).map(config -> new double[]{config.offsetXInches, config.offsetYInches}).collect(Collectors.toList()))
                 .put("pairGapIn", twoPoints ? pairGapInches : 0.0)
                 .put("aimLineHalfIn", AimConstants.kLineHalfInches).put("ballIn", AimConstants.kBallInches)
                 .put("opening", Arrays.asList(AimConstants.kOpeningInches))
@@ -1156,9 +1154,9 @@ public final class SwerveDesktopSim {
 
     /** 動畫的砲台：幾座跟著車，單點／雙點跟畫面上一樣 */
     private Function<AimTarget, TurretRig[]> filmTurrets() {
-        boolean dual = turrets.length == 2, two = twoPoints;
+        boolean two = twoPoints;
         double gap = pairGapInches;
-        return aim -> TurretRig.forFilm(aim, dual, two, gap);
+        return aim -> TurretRig.forFilm(aim, two, gap);
     }
 
     private static AutoRun driveDrawn(String text, List<double[]> points, AutoGains gains, Alliance alliance,
@@ -1348,11 +1346,11 @@ public final class SwerveDesktopSim {
                 alliance = aim.getAlliance();
                 half = aim.getHalf();
             }
-            list.add(new Json().put("x", turretConfigs[0].offsetXInches).put("y", turretConfigs[0].offsetYInches)
+            list.add(new Json().put("x", TurretConstants.kTurrets[0].offsetXInches).put("y", TurretConstants.kTurrets[0].offsetYInches)
                     .put("deg", hub.getTurretDeg(physics.turretAngleRad)).put("targetDeg", hub.getTurretTargetDeg())
                     .put("aim", hub.getTurretAimInches()).put("distCm", Double.NaN));
             if (turrets.length == 2) {
-                list.add(new Json().put("x", TurretConstants.kPairB.offsetXInches).put("y", TurretConstants.kPairB.offsetYInches)
+                list.add(new Json().put("x", TurretConstants.kTurrets[1].offsetXInches).put("y", TurretConstants.kTurrets[1].offsetYInches)
                         .put("deg", hub.getSecondTurretDeg(hardware.second.turretAngleRad)).put("targetDeg", hub.getSecondTurretTargetDeg())
                         .put("aim", hub.getSecondTurretAimInches()).put("distCm", Double.NaN));
             }

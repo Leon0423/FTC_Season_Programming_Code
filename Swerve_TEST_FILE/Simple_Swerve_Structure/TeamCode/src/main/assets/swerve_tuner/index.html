@@ -2486,7 +2486,7 @@ const Steps = (() => {
     pedroTurnBrakeDecelRadPerSec2: { name: 'kTurnBrakeDecelRadPerSec2', short: '旋轉煞車減速', where: 'pedro', file: PEDRO, digits: 1, range: [1, 1000] },
     flywheelF: { name: 'kF', short: '飛輪 F', where: 'FlywheelConstants', file: MECH, digits: 2, range: [0, 40] },
     flywheelP: { name: 'kP', short: '飛輪 P', where: 'FlywheelConstants', file: MECH, digits: 0, range: [0, 1000] },
-    turretOffsetDeg: { name: 'kEncoderOffsetDeg', short: '砲台正中間', where: 'TurretConstants', file: MECH, digits: 1 },
+    turretOffsetDeg: { name: 'turretEncoderOffsetDeg', short: '砲台正中間', where: 'TurretConstants', block: 'ShooterA', file: MECH, digits: 1 },
     turretP: { name: 'kP', short: '砲台 P', where: 'TurretConstants', file: MECH, digits: 3, range: [0, 8] },
     turretD: { name: 'kD', short: '砲台 D', where: 'TurretConstants', file: MECH, digits: 3, range: [0, .5] },
     turretF: { name: 'kF', short: '砲台 F', where: 'TurretConstants', file: MECH, digits: 3, range: [0, .4] },
@@ -3428,7 +3428,7 @@ const Steps = (() => {
 
   const flywheelForward = {
     id: 'flywheelF', chapter: 'flywheel', kind: 'test', title: '量 F', goal: '功率一階一階加大，看多少功率轉多快，算出射球轉速要給多少力氣。',
-    params: ['flywheelF'], space: null, moves: '飛輪會轉', tips: [...WHEEL_TIPS, '第一次先看方向：飛輪碰到球的那一面，要往球射出去的方向轉。反了就改 robot/<車名>_Constants.java 的 flywheel.kDirection（FORWARD、REVERSE 互換），重新安裝', '電池要夠電：電壓低，量出來的 F 會太大'],
+    params: ['flywheelF'], space: null, moves: '飛輪會轉', tips: [...WHEEL_TIPS, '第一次先看方向：飛輪碰到球的那一面，要往球射出去的方向轉。反了就改 robot/<車名>_Constants.java 的 a.flywheelDirection（FORWARD、REVERSE 互換），重新安裝', '電池要夠電：電壓低，量出來的 F 會太大'],
     looks: [['line', '點都排在一條線上', '可以相信'], ['scatter', '點散開', '檢查軸承與皮帶']],
     practice: () => [{ label: 'F 太小', changes: { flywheelF: 8 } }, { label: 'F 太大', changes: { flywheelF: 17 } }],
     plan: ctx => [{ label: '一階一階加大', path: '/api/flywheel/power', body: { targetRpm: topRpm(ctx) } }],
@@ -3639,7 +3639,7 @@ const Steps = (() => {
       const old = read(state.constants, key);
       if (old === undefined) continue;
       const now = p.memo ? memo[key] ?? old : read(state, key), text = v => valueText(p, v), isSwitch = typeof old === 'boolean', value = p.type ? `${p.type}.${text(now)}` : text(now);
-      out.push({ key, file: p.file, where: p.where, name: p.name, value, code: p.pod ? `${value},   // ${p.name.split('.')[1]}` : `public static final ${p.type ?? (isSwitch ? 'boolean' : 'double')} ${p.name} = ${value};`,
+      out.push({ key, file: p.file, where: p.block ?? p.where, name: p.name, value, code: p.pod ? `${value},   // ${p.name.split('.')[1]}` : `public static final ${p.type ?? (isSwitch ? 'boolean' : 'double')} ${p.name} = ${value};`,
         changed: isSwitch ? now !== old : Math.abs(now - old) >= .5 * 10 ** -p.digits, old: paramText(key, old), brief: [p.short, paramText(key, now), paramText(key, old)] });
     }
     if (memo.hub && state.constants.hubImu !== undefined) {
@@ -3651,8 +3651,8 @@ const Steps = (() => {
     const fit = M.shotFit(M.shotPoints(memo)), { flywheelTableIn, flywheelTableRpm, flywheelReadyRpm } = state.constants;
     if (flywheelTableIn && M.shotVerdict(fit, flywheelReadyRpm, memo.shotsDoubt).done) {
       const { distances, rpms } = M.shotTable(fit), text = list => list.map(v => v.toFixed(1)).join(', ');
-      for (const [name, short, now, old] of [['kDistanceInches', '射球距離', distances, flywheelTableIn], ['kRpm', '射球轉速', rpms, flywheelTableRpm]]) {
-        out.push({ file: MECH, where: 'FlywheelConstants', name, code: `public static final double[] ${name} = {${text(now)}};`,
+      for (const [name, short, now, old] of [['distanceInches', '射球距離', distances, flywheelTableIn], ['rpm', '射球轉速', rpms, flywheelTableRpm]]) {
+        out.push({ file: MECH, where: 'ShooterA', name, code: `public static final double[] ${name} = {${text(now)}};`,
           changed: text(now) !== text(old), old: text(old), brief: [short, text(now), text(old)] });
       }
     }
@@ -4107,9 +4107,9 @@ const Learn = (() => {
       ['硬體名稱', '每個 `...Name` 和四個 `drive.k…Pod`：要跟 Robot Configuration 一字不差。'],
       ['車頭方向改用 Control Hub IMU', '到「里程計」那一步選，會直接寫進程式。Pinpoint 還是要接。'],
       ['換馬達、輪子、輪距', '`module.` 與 `drive.` 開頭的。改完從「直走與車頭」重新調。'],
-      ['射遠一點、近一點', '`flywheel.kDistanceInches` 是距離，`flywheel.kRpm` 是那個距離要的轉速，兩排要一樣多格。'],
-      ['這台沒裝某個機構', '`intake.kInstalled`、`flywheel.kInstalled` 改 `false`；`turret.kCount` 改 0。'],
-      ['第二台車', '複製一份 `<車名>_Constants.java`，類別一起改名、改數字，最上面的 `opModes.add(...)` 填這台車的手動程式，重新安裝，再到那台車上跑 Swerve_選車。']]],
+      ['射遠一點、近一點', '`a.distanceInches` 是距離，`a.rpm` 是那個距離要的轉速，兩排要一樣多格。第二座砲台是 `b.`。'],
+      ['這台沒裝某個機構', '`intake.kInstalled`、`flywheel.kInstalled` 改 `false`。砲台：刪掉 `addShooter("A")` 那一段。'],
+      ['第二台車', '複製一份 `<車名>_Constants.java`，類別一起改名、改數字；有幾座砲台就寫幾段 `addShooter`。重新安裝，再到那台車上跑 Swerve_選車。']]],
     ['Swerve_TeleOp.java', '手動：按鍵、掛新機構', [
       ['換按鍵', '都在 `handleButtons()`。同一顆鍵只能在一個地方讀。'],
       ['掛上手臂、滾輪', '在 `Init()` 加一行 `RegisterBehavior(...)`。底盤用 `gamepad1`，機構用 `gamepad2`。']]],
@@ -7082,10 +7082,10 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
   // 6-3-4 砲台：記正中間
   let turretBackwards = false;     // 轉的方向跟角度相反
   const flipTurret = (step, ...names) => doHardware(async () => {
-    const why = cannotWrite(), now = { kDirection: state.constants.turretDirection, kEncoderDirection: state.constants.turretEncoderDirection };
-    if (why) throw new Error(state.simulated ? why : `${why}。要改 SubsystemConstants 的 ${names.join('、')}，正負號換過來`);
+    const why = cannotWrite(), now = { turretDirection: state.constants.turretDirection, turretEncoderDirection: state.constants.turretEncoderDirection };
+    if (why) throw new Error(state.simulated ? why : `${why}。要改 ${robotFile()} 的 ${names.map(name => `a.${name}`).join('、')}，正負號換過來`);
     // ! 照機器上現在的正負算：還沒重新安裝就再按一次，也不會又換回去
-    await writeLines(names.map(name => ({ file: PARAMS.turretP.file, where: 'TurretConstants', name, value: (-now[name]).toFixed(1) })));
+    await writeLines(names.map(name => ({ file: PARAMS.turretP.file, where: 'ShooterA', name, value: (-now[name]).toFixed(1) })));
     turretBackwards = false;
     delete saved.results[step.id];
     wrote[step.id] = '方向改好了，寫進程式了。換回「TeamCode」按綠色 ▶ 重新安裝，再回來重記正中間。';
@@ -7133,9 +7133,9 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
         look('正中間', center && rawText(center), state.simulated ? button('替我拉到正中間', () => pull('center')) : null, button(center ? '重記正中間' : '記正中間', remember)),
         center ? h('div.look', h('h3', '用按鈕慢慢轉'), h('div.row', [-15, -3, 3, 15].map(d => button(`往${d > 0 ? '左' : '右'} ${Math.abs(d)}°`, () => jog(d)))),
           h('p.where', '從上往下看，按「往左」砲台要逆時針轉。先用手轉一下，看到上面的數字會變，按鈕才會動。'),
-          h('div.row', button('按往左，砲台卻往右', () => flipTurret(step, 'kDirection', 'kEncoderDirection')))) : null),
+          h('div.row', button('按往左，砲台卻往右', () => flipTurret(step, 'turretDirection', 'turretEncoderDirection')))) : null),
       wrote[step.id] ? h('div.card', h('p', { role: 'status' }, wrote[step.id])) : null,
-      turretBackwards ? h('div.verdict.bad', mark('bad'), h('div', h('h2', '砲台轉的方向跟角度相反'), h('span', '按「改好它」，程式會自己改。')), button('改好它', () => flipTurret(step, 'kDirection'))) : null,
+      turretBackwards ? h('div.verdict.bad', mark('bad'), h('div', h('h2', '砲台轉的方向跟角度相反'), h('span', '按「改好它」，程式會自己改。')), button('改好它', () => flipTurret(step, 'turretDirection'))) : null,
       result?.done && !result.auto ? h('button.go', { onclick: () => go(1) }, '記好了，下一步') : null, h('p.why-not', { id: 'why-not' })];
   }
 
@@ -7348,7 +7348,7 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
       next = null;
       if (fit.problem) return result.replaceChildren(mine.length ? h('p.where', fit.problem) : '');
       const { grade, done, title, text } = Metrics.shotVerdict(fit, ready, saved.memo.shotsDoubt), number = (v, digits) => `${v < 0 ? '−' : '+'} ${Math.abs(v).toFixed(digits)}`;
-      const lines = Steps.copyLines(context(step)).filter(l => ['kDistanceInches', 'kRpm'].includes(l.name));
+      const lines = Steps.copyLines(context(step)).filter(l => ['distanceInches', 'rpm'].includes(l.name));
       if (done) next = h('button.go', { onclick: () => go(1) }, '算好了，下一步');
       result.replaceChildren(h(`div.verdict.${grade}`, mark(grade), h('div', h('h2', title), h('span', text))),
         !done ? '' : h('div.card', h('h3', '貼回程式'), h('p.where', state.simulated ? '這是練習模式的數字，不要抄進程式。' : `這兩行貼進 ${robotFile()} 再重新安裝，比賽時就會照距離換轉速。最後一步「寫回 Constants」也找得到。`), h('p.where', '程式裡的距離單位是 in，這裡已經從 cm 換算好了。'), state.simulated ? null : writeButton(lines),
@@ -7645,9 +7645,9 @@ say：繁體中文，最多 3 句、80 個字。先說結果好不好，再寫�
   let written = '';
   /** 現在為什麼不能寫進電腦上的檔案 */
   const cannotWrite = () => state?.simulated ? '練習模式不會寫進程式' : !hub ? '網頁是從機器打開的，改不到電腦上的檔案：最後在「寫回 Constants」那一步抄' : !hub.constants ? 'DesktopSim 還是舊的，關掉再開一次才能寫進程式' : '';
-  /** 各車的數字寫在 robot/<車名>_Constants.java，寫法是「群組.名稱 = 值;」 */
+  /** 各車的數字寫在 robot/<車名>_Constants.java，寫法是「群組.名稱 = 值;」；第一座砲台那一段是「a.名稱 = 值;」 */
   const robotFile = () => `robot/${state?.robot ?? 'oneShooter'}_Constants.java`;
-  const inRobot = l => l.code.replace(/^public static (?:final )?[\w.[\]]+ (\w+) = (\{)?/, (_, name, array) => `${l.where.replace('Constants', '').toLowerCase()}.${name} = ${array ? 'new double[]{' : ''}`);
+  const inRobot = l => l.code.replace(/^public static (?:final )?[\w.[\]]+ (\w+) = (\{)?/, (_, name, array) => `${l.where === 'ShooterA' ? 'a' : l.where.replace('Constants', '').toLowerCase()}.${name} = ${array ? 'new double[]{' : ''}`);
   /** 寫進電腦上的 Constants，傳回真的改了幾個 */
   async function writeLines(lines) {
     const edits = lines.map(l => ({ file: l.file, where: l.where, name: l.name.split(' ')[0],

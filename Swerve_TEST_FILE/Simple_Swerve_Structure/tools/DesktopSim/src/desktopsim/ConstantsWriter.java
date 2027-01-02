@@ -21,6 +21,7 @@ import java.util.stream.Stream;
  * 把調好的數字寫進 TeamCode 的常數檔：只換等號後面的值，註解與排版都不動
  * ! 有任何一個找不到或格式不對，就全部不寫，不會只改一半
  * ! 各車不同的值在 robot/<車名>_Constants.java：網頁仍然用常數檔的名字，這裡自己轉過去
+ * ! where 是 ShooterA、ShooterB = 那台車的 addShooter("A")、addShooter("B") 那一段
  */
 final class ConstantsWriter {
 
@@ -35,6 +36,8 @@ final class ConstantsWriter {
             + "|GoBildaPinpointDriver\\.EncoderDirection\\.(?:FORWARD|REVERSED)");
     private static final List<String> kPodFields = List.of(
             "driveMotorReversed", "turnServoReversed", "analogMinVolts", "analogMaxVolts", "turnHalfSpeedPower", "fallbackOffsetDeg");
+    private static final String kUnitNumbers = "turret(?:Direction|OffsetXInches|OffsetYInches|CenterPosition|EncoderDirection|EncoderOffsetDeg|AngleTrimDeg)";
+    private static final String kUnitArrays = "distanceInches|rpm|angleRpm";
     private static final String kPodValue = "\\s*(?:/\\*.*?\\*/\\s*)?(true|false|" + kNumber + ")";
 
     private ConstantsWriter() {
@@ -116,6 +119,10 @@ final class ConstantsWriter {
             if (!edit.name.matches("\\w+(?:\\.\\w+)?") || !kAllowedValue.matcher(edit.value).matches()) {
                 throw new IllegalArgumentException("不能寫這個值：" + edit.name + " = " + edit.value);
             }
+            if (edit.where.matches("Shooter[AB]")) {
+                texts.put(robotFile, replaceUnit(read(teamcode, texts, robotFile), edit, robotFile, changes));
+                continue;
+            }
             // 這個值在那台車的檔案裡就改那邊，不然（各車共用的）改常數檔
             String group = edit.where.replace("Constants", "").toLowerCase(Locale.ROOT), file = robotFile;
             String own = read(teamcode, texts, robotFile);
@@ -166,6 +173,31 @@ final class ConstantsWriter {
         if (normalize(old).equals(normalize(value))) return text;
         changes.add(edit.name + "：" + old + " → " + value);
         return text.substring(0, found.start(1)) + value + text.substring(found.end(1));
+    }
+
+    /** 3-3 一座砲台的值：先找那一段的變數名稱，才不會寫到另一座 */
+    private static String replaceUnit(String text, Edit edit, String robotFile, List<String> changes) {
+        if (!edit.value.matches(edit.name.matches(kUnitArrays) ? "\\{.*" : edit.name.matches(kUnitNumbers) ? kNumber : "(?!)")) {
+            throw new IllegalArgumentException("不能寫這個值：" + edit.name + " = " + edit.value);
+        }
+        String unit = edit.where.substring("Shooter".length()), place = robotFile + " 的砲台 " + unit;
+        // 前面有 / 的是註解，不算
+        Matcher block = onlyOne("(?m)^[^/\\n]*?(\\w+)\\s*=\\s*addShooter\\(\"" + unit + "\"\\)", text, place + "（addShooter(\"" + unit + "\")）");
+        Matcher found = onlyOne("(?m)^[^/\\n]*?(?<![\\w.])" + block.group(1) + "\\." + edit.name + "\\s*=\\s*([^;]*);", text, place + "的 " + edit.name);
+        String old = found.group(1), value = edit.value.startsWith("{") ? "new double[]" + edit.value : edit.value.matches("-?\\d+") ? edit.value + ".0" : edit.value;
+        if (normalize(old).equals(normalize(value))) return text;
+        changes.add("砲台 " + unit + " 的 " + edit.name + "：" + old + " → " + value);
+        return text.substring(0, found.start(1)) + value + text.substring(found.end(1));
+    }
+
+    private static Matcher onlyOne(String regex, String text, String what) {
+        Matcher found = Pattern.compile(regex).matcher(text);
+        int count = 0;
+        while (found.find()) count++;
+        if (count != 1) throw new IllegalArgumentException(what + (count == 0 ? "找不到" : "寫了 " + count + " 次，不知道要改哪一個"));
+        found.reset();
+        found.find();
+        return found;
     }
 
     /** 去掉空白與小數尾端的 0，只用來比較 */

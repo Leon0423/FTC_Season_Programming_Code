@@ -12,9 +12,11 @@ import org.firstinspires.ftc.teamcode.arch.utils.Debug;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.AimConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
 
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
+
+import static org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.kShooters;
 
 /** 飛輪：依目標距離查表決定轉速，也可以指定固定轉速 */
 public class Flywheel extends OpBehavior {
@@ -32,7 +34,6 @@ public class Flywheel extends OpBehavior {
     private static final double kLeadSec = 0.15;
     private static final double kRateFilterSec = 0.06;
     private static final double kMaxLeadRpm = 600.0;
-    public static final int kSingle = 0, kPairA = 1, kPairB = 2;   // 用哪一份表
 
     private final AimTarget aim;                 // 知不知道距離
     private final AimTarget.TurretAim target;    // 這一座砲台射的球要飛多遠
@@ -47,11 +48,10 @@ public class Flywheel extends OpBehavior {
     private long lastLoopNanos;
     private PIDFCoefficients pidf = FlywheelConstants.pidf();
     private static double rpmOffset = FlywheelConstants.kRpmOffset;   // 單位 RPM
-    // 距離 → 轉速，照 kSingle、kPairA、kPairB 排
-    private static final double[][] tableInches = {FlywheelConstants.kDistanceInches, FlywheelConstants.kPairADistanceInches, FlywheelConstants.kSecondDistanceInches};
-    private static final double[][] tableRpm = {FlywheelConstants.kRpm, FlywheelConstants.kPairARpm, FlywheelConstants.kSecondRpm};
-    private static final double[][] angleTableRpm = {FlywheelConstants.kAngleRpm, FlywheelConstants.kPairAAngleRpm, FlywheelConstants.kSecondAngleRpm};
-    private final int side;                       // 用哪一張表
+    // 距離 → 轉速，照 kShooters 的順序
+    private static final double[][] tableInches = kShooters.stream().map(unit -> unit.distanceInches).toArray(double[][]::new);
+    private static final double[][] tableRpm = kShooters.stream().map(unit -> unit.rpm).toArray(double[][]::new);
+    private final int side;                       // 第幾座，0 = 第一座
     private double openLoopPower = 0.0;   // 範圍 0 ~ 1：OPEN_LOOP 模式的功率
     private boolean openLoop = false;     // true = 馬達現在是 RUN_WITHOUT_ENCODER
     private int shotCount = 0;            // 掉速過幾次
@@ -62,25 +62,25 @@ public class Flywheel extends OpBehavior {
     // 2. 建構子
     // =====================================================================
 
+    /** 第一座的飛輪 */
     public Flywheel(Turret turret) {
-        this(turret, FlywheelConstants.kMotorName, FlywheelConstants.kDirection, kSingle);
+        this(turret, 0);
     }
 
-    /** 雙砲台用：馬達名稱與方向自己填，side = kPairA 或 kPairB，PIDF 共用 */
-    public Flywheel(Turret turret, String motorName, DcMotorSimple.Direction direction, int side) {
+    private Flywheel(Turret turret, int side) {
         this.side = side;
         aim = turret == null ? null : turret.getAim();
         target = turret == null ? null : turret.getTarget();
         if (target != null) target.table = side;
-        this.motorName = motorName;
-        this.direction = direction;
+        motorName = kShooters.get(side).flywheelMotorName;
+        direction = kShooters.get(side).flywheelDirection;
     }
 
     /** 每座砲台配一個飛輪，順序跟 Turret.createAll() 一樣 */
     public static List<Flywheel> createAll(List<Turret> turrets) {
-        if (turrets.size() == 1) return Collections.singletonList(new Flywheel(turrets.get(0)));
-        return Arrays.asList(new Flywheel(turrets.get(0), FlywheelConstants.kMotorName, FlywheelConstants.kDirection, kPairA),
-                new Flywheel(turrets.get(1), FlywheelConstants.kSecondMotorName, FlywheelConstants.kSecondDirection, kPairB));
+        List<Flywheel> flywheels = new ArrayList<>();
+        for (int i = 0; i < turrets.size(); i++) flywheels.add(new Flywheel(turrets.get(i), i));
+        return flywheels;
     }
 
     // =====================================================================
@@ -130,7 +130,7 @@ public class Flywheel extends OpBehavior {
         return Arrays.equals(tableInches[side], distanceInches) && Arrays.equals(tableRpm[side], rpm);
     }
 
-    /** kSingle、kPairA 或 kPairB */
+    /** 第幾座，0 = 第一座 */
     int getSide() {
         return side;
     }
@@ -189,7 +189,7 @@ public class Flywheel extends OpBehavior {
         targetRpm = writtenRpm = 0.0;
         openLoop = false;
         motor = null;
-        if (!FlywheelConstants.kInstalled) return;
+        if (!FlywheelConstants.kInstalled || !SubsystemConstants.kHasShooter) return;
         motor = m_object.hardwareMap.tryGet(DcMotorEx.class, motorName);
         if (motor == null) {
             m_object.reportHardwareWarning("Flywheel", "找不到馬達 \"" + motorName + "\"，已略過");
@@ -298,7 +298,7 @@ public class Flywheel extends OpBehavior {
 
     /** 角度 (deg) → 要多加的轉速 (RPM)，超出範圍用頭尾的值 */
     static double angleRpm(int side, double seenDeg) {
-        double[] deg = FlywheelConstants.kAngleDeg, rpm = angleTableRpm[side];
+        double[] deg = FlywheelConstants.kAngleDeg, rpm = kShooters.get(side).angleRpm;
         if (seenDeg <= deg[0]) return rpm[0];
         for (int i = 1; i < deg.length; i++) {
             if (seenDeg <= deg[i]) return rpm[i - 1] + (rpm[i] - rpm[i - 1]) * (seenDeg - deg[i - 1]) / (deg[i] - deg[i - 1]);

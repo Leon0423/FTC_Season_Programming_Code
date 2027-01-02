@@ -13,8 +13,7 @@ import org.firstinspires.ftc.teamcode.arch.utils.PIDFController;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 
-import java.util.Arrays;
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -127,17 +126,15 @@ public class Turret extends OpBehavior {
         isServo = config.type == TurretConstants.Type.SERVO;
         centerPosition = config.centerPosition;
         setServoRange(TurretConstants.kServoRangeDeg);
-        setAngleTrim(aim == null ? 0.0 : TurretConstants.kAngleTrimDeg);   // 量零點、調 PID 時不修正
+        setAngleTrim(aim == null ? 0.0 : config.angleTrimDeg);   // 量零點、調 PID 時不修正
         setRange(config.encoderOffsetDeg, config.minAngleDeg, config.maxAngleDeg);
     }
 
-    /** 建立這台車的砲台：pair = true 是 A、B 兩座，false 只有一座 */
-    public static List<Turret> createAll(AimTarget aim, boolean pair) {
-        if (!pair) return Collections.singletonList(new Turret(aim, TurretConstants.kMain));
-        Turret a = new Turret(aim, TurretConstants.kPairA), b = new Turret(aim, TurretConstants.kPairB);
-        a.setAngleTrim(TurretConstants.kPairAAngleTrimDeg);
-        b.setAngleTrim(TurretConstants.kSecondAngleTrimDeg);
-        return Arrays.asList(a, b);
+    /** 建立這台車的砲台：<車名>_Constants.java 寫幾座就幾座 */
+    public static List<Turret> createAll(AimTarget aim) {
+        List<Turret> turrets = new ArrayList<>();
+        for (TurretConfig config : TurretConstants.kTurrets) turrets.add(new Turret(aim, config));
+        return turrets;
     }
 
     // =====================================================================
@@ -423,7 +420,7 @@ public class Turret extends OpBehavior {
         if (aim != null && !aim.isRegistered()) {
             m_object.reportHardwareWarning("Turret", "AimTarget 沒有掛上，要先 RegisterBehavior(aim)");
         }
-        if (TurretConstants.kCount == 0) return;   // 這台沒有砲台：兩個伺服都是 null，什麼都不做
+        if (!SubsystemConstants.kHasShooter) return;   // 這台沒有砲台：兩個伺服都是 null，什麼都不做
         if (isServo) {
             servo = m_object.hardwareMap.tryGet(Servo.class, config.servoName);
             if (servo == null) warnMissing("位置型伺服", config.servoName);

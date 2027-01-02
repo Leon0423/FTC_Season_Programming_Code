@@ -458,7 +458,7 @@ public class AimTarget extends OpBehavior {
         private double lastDriftX = 0.0, lastDriftY = 0.0, driftVx = 0.0, driftVy = 0.0;   // 補償量與它變化的速度 (in/s)
         private long lastNanos;
         private static final double kDriftFilterSec = 0.03;
-        int table = Flywheel.kSingle;            // 用哪一份「距離 → 轉速」換算飛行時間，Flywheel 會設
+        int table = 0;                           // 用哪一份「距離 → 轉速」換算飛行時間，Flywheel 會設
 
         private TurretAim(TurretConfig config) {
             this.config = config;

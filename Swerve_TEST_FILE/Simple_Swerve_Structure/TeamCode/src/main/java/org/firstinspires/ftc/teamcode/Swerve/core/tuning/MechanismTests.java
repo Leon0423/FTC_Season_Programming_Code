@@ -20,6 +20,8 @@ import org.firstinspires.ftc.teamcode.subsystem.Turret;
 import java.util.Arrays;
 import java.util.Locale;
 
+import static org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.kShooters;
+
 /**
  * 飛輪與砲台的測試
  * ! 砲台要先「記正中間」（Rig.markCenter）才能測：角度與線繞了幾圈都從那裡算，才不會把線扯斷
@@ -69,7 +71,7 @@ final class MechanismTests {
         double turretDeadbandDeg = TurretConstants.kDeadbandDeg, turretMaxPower = TurretConstants.kMaxPower;
 
         // 1-3 砲台的零點與兩端極限，單位 deg，見 TurretConstants 6-3
-        double turretOffsetDeg = TurretConstants.kEncoderOffsetDeg;
+        double turretOffsetDeg = kShooters.get(0).turretEncoderOffsetDeg;
         double turretMinDeg = TurretConstants.kMinAngleDeg, turretMaxDeg = TurretConstants.kMaxAngleDeg;
         private double turretStartPower = 0.15;                   // 推得動的功率
 
@@ -86,7 +88,7 @@ final class MechanismTests {
             Host host = new Host();
             host.hardwareMap = hardwareMap;
             Flywheel wheel = null;
-            if (hardwareMap.tryGet(DcMotorEx.class, FlywheelConstants.kMotorName) != null) {
+            if (hardwareMap.tryGet(DcMotorEx.class, kShooters.get(0).flywheelMotorName) != null) {
                 wheel = new Flywheel(null);
                 host.RegisterBehavior(wheel);
                 host.RegisterBehavior(intake);
@@ -96,8 +98,8 @@ final class MechanismTests {
             flywheel = wheel;
             Turret turning = null;
             if (TurretConstants.kType == TurretConstants.Type.CR
-                    && hardwareMap.tryGet(CRServo.class, TurretConstants.kServoName) != null) {
-                turning = new Turret(null, TurretConstants.kMain);
+                    && hardwareMap.tryGet(CRServo.class, kShooters.get(0).turretServoName) != null) {
+                turning = new Turret(null, TurretConstants.kTurrets[0]);
                 host.RegisterBehavior(turning);
                 turning.Init();
             }
@@ -125,7 +127,7 @@ final class MechanismTests {
             jumped = !jumped && Math.abs(movedRad) > kJumpRad;
             if (jumped) return;
             lastRawRad = rawRad;
-            sweepRad += movedRad * TurretConstants.kEncoderDirection / TurretConstants.kEncoderGearRatio;
+            sweepRad += movedRad * kShooters.get(0).turretEncoderDirection / TurretConstants.kEncoderGearRatio;
             steadySweepRad += (sweepRad - steadySweepRad) * 0.08;
             minSweepRad = Math.min(minSweepRad, sweepRad);
             maxSweepRad = Math.max(maxSweepRad, sweepRad);
@@ -133,7 +135,7 @@ final class MechanismTests {
 
         /** 現在的位置 = 正中間，而且線沒有繞 */
         void markCenter() {
-            double rawRad = lastRawRad + (steadySweepRad - sweepRad) * TurretConstants.kEncoderDirection * TurretConstants.kEncoderGearRatio;
+            double rawRad = lastRawRad + (steadySweepRad - sweepRad) * kShooters.get(0).turretEncoderDirection * TurretConstants.kEncoderGearRatio;
             centerRawDeg = (Math.toDegrees(rawRad) + 360.0) % 360.0;
             centerVolts = turret.getEncoderVolts();
             turretOffsetDeg = round1(centerRawDeg);
@@ -193,20 +195,20 @@ final class MechanismTests {
         }
 
         static String constantsText() {
-            double[] rpm = FlywheelConstants.kRpm;
+            double[] rpm = kShooters.get(0).rpm;
             double min = rpm[0], max = rpm[0];
             for (double value : rpm) {
                 min = Math.min(min, value);
                 max = Math.max(max, value);
             }
             return gainsText(FlywheelConstants.kP, FlywheelConstants.kF, TurretConstants.kP, TurretConstants.kD,
-                    TurretConstants.kF, TurretConstants.kV, TurretConstants.kDeadbandDeg, TurretConstants.kMaxPower, TurretConstants.kEncoderOffsetDeg,
+                    TurretConstants.kF, TurretConstants.kV, TurretConstants.kDeadbandDeg, TurretConstants.kMaxPower, kShooters.get(0).turretEncoderOffsetDeg,
                     TurretConstants.kMinAngleDeg, TurretConstants.kMaxAngleDeg) + String.format(Locale.US,
                     ",\"turretDirection\":%.1f,\"turretEncoderDirection\":%.1f,\"flywheelMinRpm\":%.0f,\"flywheelMaxRpm\":%.0f,\"flywheelTicksPerRev\":%.2f,\"flywheelReadyRpm\":%.0f"
                             + ",\"turretReadyDeg\":%.1f,\"flywheelTableIn\":%s,\"flywheelTableRpm\":%s",
-                    TurretConstants.kDirection, TurretConstants.kEncoderDirection, min, max, FlywheelConstants.kTicksPerRev, FlywheelConstants.kReadyToleranceRpm,
-                    TurretConstants.kReadyToleranceDeg, Arrays.toString(FlywheelConstants.kDistanceInches),
-                    Arrays.toString(FlywheelConstants.kRpm));
+                    kShooters.get(0).turretDirection, kShooters.get(0).turretEncoderDirection, min, max, FlywheelConstants.kTicksPerRev, FlywheelConstants.kReadyToleranceRpm,
+                    TurretConstants.kReadyToleranceDeg, Arrays.toString(kShooters.get(0).distanceInches),
+                    Arrays.toString(kShooters.get(0).rpm));
         }
     }
 

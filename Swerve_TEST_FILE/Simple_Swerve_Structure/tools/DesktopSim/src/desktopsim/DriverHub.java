@@ -431,7 +431,7 @@ final class DriverHub implements OpModeServices {
         if (object instanceof SwerveSubsystem) swerve = (SwerveSubsystem) object;
         if (object instanceof JoystickDrive) joystick = (JoystickDrive) object;
         if (object instanceof Turret) {
-            if (turret == null || ((Turret) object).getConfig() != TurretConstants.kPairB) turret = (Turret) object;
+            if (turret == null || TurretConstants.kTurrets.length < 2 || ((Turret) object).getConfig() != TurretConstants.kTurrets[1]) turret = (Turret) object;
             else secondTurret = (Turret) object;
         }
         if (object instanceof AimTarget) aim = (AimTarget) object;

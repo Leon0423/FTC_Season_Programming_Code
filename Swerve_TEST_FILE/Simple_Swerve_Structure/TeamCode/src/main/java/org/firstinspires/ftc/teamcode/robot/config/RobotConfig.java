@@ -19,12 +19,13 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.Writer;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 每台車要填哪些參數，以及現在是哪一台；數值填在 robot/<車名>_Constants.java
- * 分區：1. 選車　2. 只給這台車的程式　3. 參數欄位
+ * 分區：1. 選車　2. 只給這台車的程式　3. 參數欄位　4. 每座砲台一段
  * * 新增一台：在 robot/ 複製一份 <車名>_Constants.java、類別一起改名、改數字就好，清單建置時自動產生
  */
 public class RobotConfig {
@@ -219,27 +220,13 @@ public class RobotConfig {
     // 飛輪
     public static final class Flywheel {
         public Boolean kInstalled;
-        public String kMotorName;
-        public DcMotorSimple.Direction kDirection;
-        // * kSecond*、kPair* 只有雙砲台用：單砲台車的檔案不用寫
-        public String kSecondMotorName = "shooter2";
-        public DcMotorSimple.Direction kSecondDirection = DcMotorSimple.Direction.REVERSE;
         public Double kTicksPerRev;
         public Double kP;
         public Double kI;
         public Double kD;
         public Double kF;
         public Double kReadyToleranceRpm;
-        public double[] kDistanceInches;
-        public double[] kRpm;
-        public double[] kPairADistanceInches = {22.4, 48.8, 72.6};
-        public double[] kPairARpm = {2800, 3400, 4000};
-        public double[] kSecondDistanceInches = {22.4, 48.8, 72.6};
-        public double[] kSecondRpm = {2800, 3400, 4000};
         public double[] kAngleDeg;
-        public double[] kAngleRpm;
-        public double[] kPairAAngleRpm = {0.0, 0.0, 0.0, 0.0, 0.0};
-        public double[] kSecondAngleRpm = {0.0, 0.0, 0.0, 0.0, 0.0};
         public Double kRpmOffset;
         public Double kShotDropRpm;
         public Double kShotRecoverRpm;
@@ -249,33 +236,23 @@ public class RobotConfig {
     public static final class Aim {
         public Double kBallFlightSec;
         public Double kBallFlightInches;
+        // * 整台車只有一份，有兩座砲台才用得到：單砲台車的檔案不用寫
         public Boolean kPairTwoPoints = true;
         public Double kPairGapInches = 5.4;
     }
 
     // 砲台
     public static final class Turret {
-        public Integer kCount;
-        public Double kPairAOffsetXInches = 3.5, kSecondOffsetXInches = -3.5;
         public TurretConstants.Type kType;
-        public String kServoName;
-        public Double kDirection;
-        public Double kOffsetXInches;
-        public Double kOffsetYInches;
-        public Double kAngleTrimDeg;
         public Double kReadyToleranceDeg;
         public Double kGearRatio;
         public Double kServoRangeDeg;
         public Double kServoSpeedDegPerSec;
-        public Double kCenterPosition;
         public Double kMinPosition;
         public Double kMaxPosition;
         public Double kServoLeadSec;
-        public String kEncoderName;
         public Double kAnalogMinVolts;
         public Double kAnalogMaxVolts;
-        public Double kEncoderDirection;
-        public Double kEncoderOffsetDeg;
         public Double kEncoderGearRatio;
         public Double kMinAngleDeg;
         public Double kMaxAngleDeg;
@@ -285,14 +262,6 @@ public class RobotConfig {
         public Double kV;
         public Double kMaxPower;
         public Double kDeadbandDeg;
-        public Double kPairAAngleTrimDeg = 0.0;
-        public Double kSecondAngleTrimDeg = 0.0;
-        public Double kSecondCenterPosition = 0.27;
-        public String kSecondServoName = "turn2";
-        public Double kSecondDirection = 1.0;
-        public String kSecondEncoderName = "turnEncoder2";
-        public Double kSecondEncoderDirection = 1.0;
-        public Double kSecondEncoderOffsetDeg = 0.0;
     }
 
     // 相機
@@ -310,5 +279,66 @@ public class RobotConfig {
         public Double kCollectWaitSec;
         public Double kIntakeOffDelaySec;
         public Double kIntakeLeadSec;
+    }
+
+    // =====================================================================
+    // 4. 每座砲台一段
+    // =====================================================================
+
+    public final List<ShooterUnit> shooters = new ArrayList<>();
+
+    /** 加一座砲台（含它的飛輪）：幾段就是幾座。第一座叫 "A"，第二座叫 "B" */
+    protected ShooterUnit addShooter(String name) {
+        ShooterUnit unit = new ShooterUnit(name);
+        shooters.add(unit);
+        return unit;
+    }
+
+    /** null = 每座都填好了；不然是哪一台車、哪一座、少了什麼 */
+    public String shooterProblem() {
+        String car = "車 " + name + " 的";
+        if (shooters.size() > 2) return car + "砲台有 " + shooters.size() + " 座：最多兩座";
+        for (int i = 0; i < shooters.size(); i++) {
+            ShooterUnit unit = shooters.get(i);
+            String expected = i == 0 ? "A" : "B";   // 網頁、記錄檔、「寫進程式」都用 A、B 認
+            if (!expected.equals(unit.name)) return car + "第 " + (i + 1) + " 座砲台要叫 " + expected + "，現在是 " + unit.name;
+            List<String> missing = unit.missing();
+            if (!missing.isEmpty()) return car + "砲台 " + unit.name + " 少了 " + missing;
+        }
+        return null;
+    }
+
+    /** 一座砲台自己的參數；兩座共用的（齒輪比、PID、容許誤差）在 Turret、Flywheel */
+    public static final class ShooterUnit {
+        public final String name;
+        public String turretServoName;
+        public Double turretDirection;
+        public Double turretOffsetXInches;
+        public Double turretOffsetYInches;
+        public Double turretCenterPosition;
+        public String turretEncoderName;
+        public Double turretEncoderDirection;
+        public Double turretEncoderOffsetDeg;
+        public Double turretAngleTrimDeg;
+        public String flywheelMotorName;
+        public DcMotorSimple.Direction flywheelDirection;
+        public double[] distanceInches;
+        public double[] rpm;
+        public double[] angleRpm;
+
+        public ShooterUnit(String name) {
+            this.name = name;
+        }
+
+        /** 還沒填的欄位 */
+        private List<String> missing() {
+            List<String> missing = new ArrayList<>();
+            try {
+                for (Field field : ShooterUnit.class.getFields()) if (field.get(this) == null) missing.add(field.getName());
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+            return missing;
+        }
     }
 }

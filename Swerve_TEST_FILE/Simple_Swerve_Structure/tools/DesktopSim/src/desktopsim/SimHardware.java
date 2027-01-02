@@ -26,6 +26,7 @@ import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveMath;
 import org.firstinspires.ftc.teamcode.Swerve.core.SwerveModule;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
+import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.IntakeConstants;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConfig;
@@ -109,7 +110,7 @@ public final class SimHardware extends HardwareMap {
     // =====================================================================
 
     public SimHardware(RobotPhysics physics, long seed) {
-        this(physics, seed, TurretConstants.kMain);
+        this(physics, seed, TurretConstants.kTurrets[0]);
         Turret.forgetTurns();   // 新的一台車，砲台在正前方
     }
 
@@ -150,7 +151,7 @@ public final class SimHardware extends HardwareMap {
 
         // 2-4 飛輪、送球、砲台
         physics.flywheelTicksPerRev = FlywheelConstants.kTicksPerRev;
-        devices.put(FlywheelConstants.kMotorName, proxy(DcMotorEx.class, (o, m, a) -> flywheelCall(physics, m, a)));
+        devices.put(SubsystemConstants.kShooters.get(0).flywheelMotorName, proxy(DcMotorEx.class, (o, m, a) -> flywheelCall(physics, m, a)));
         devices.put(IntakeConstants.kRollerName, proxy(DcMotorEx.class, (o, m, a) -> defaultValue(m)));
         devices.put(IntakeConstants.kFeederName, proxy(DcMotorEx.class, (o, m, a) -> {
             if (m.getName().equals("setPower")) physics.feeding = (Double) a[0] * Intake.Mode.SHOOT.feederPower > 0.0;
@@ -160,11 +161,13 @@ public final class SimHardware extends HardwareMap {
 
         // 2-5 雙砲台的第二座
         second.flywheelTicksPerRev = FlywheelConstants.kTicksPerRev;
-        devices.put(FlywheelConstants.kSecondMotorName, proxy(DcMotorEx.class, (o, m, a) -> {
+        if (TurretConstants.kTurrets.length < 2) return;
+        devices.put(SubsystemConstants.kShooters.get(1).flywheelMotorName, proxy(DcMotorEx.class, (o, m, a) -> {
             secondUsed = true;
             return secondWheelStuck && m.getName().equals("getVelocity") ? 0.0 : flywheelCall(second, m, a);
         }));
-        if (!TurretConstants.kPairB.servoName.equals(turret.servoName)) addTurret(TurretConstants.kPairB, second, () -> secondUsed = true);
+        TurretConfig back = TurretConstants.kTurrets[1];
+        if (!back.servoName.equals(turret.servoName)) addTurret(back, second, () -> secondUsed = true);
     }
 
     /** 一座砲台的伺服（CR 型還有編碼器）；onUse = 程式第一次讓它轉時 */

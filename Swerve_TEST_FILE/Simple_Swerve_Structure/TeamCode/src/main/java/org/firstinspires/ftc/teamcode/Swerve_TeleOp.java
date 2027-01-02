@@ -1,11 +1,11 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig.ShooterUnit;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.DriveConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.OIConstants;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.TeleOpStartConstants;
@@ -32,11 +32,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.DoubleConsumer;
-import java.util.function.DoubleSupplier;
+import java.util.function.ToDoubleFunction;
+
+import static org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.kShooters;
 
 /**
- * 手動（單砲台）：底盤 + 進球 + 飛輪 + 砲台
+ * 手動：底盤 + 進球 + 飛輪 + 砲台；每台車共用，砲台幾座看 <車名>_Constants.java 寫了幾段 addShooter
  *
  * <pre>
  *   只用手把 1（手把 2 沒有功能）
@@ -55,10 +56,8 @@ import java.util.function.DoubleSupplier;
  *   其他（實測、砲台修正、翹頭）在電腦網頁的即時調整
  * </pre>
  */
-// ! @Disabled 不可刪：由 <車名>_Constants 的 opModes 決定哪台車看得到
-@TeleOp(name = "Swerve_TeleOp_單炮", group = "Swerve")
-@Disabled
-public class Swerve_TeleOp_oneShooter extends OpObject {
+@TeleOp(name = "Swerve_TeleOp", group = "Swerve")
+public class Swerve_TeleOp extends OpObject {
 
     // =====================================================================
     // 1. 欄位
@@ -86,7 +85,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     private boolean pathCorrectionOn = true;
 
     // 1-3 機構：turret、flywheel = 第一座（A）；清單 = 全部，雙砲台有兩座
-    protected boolean twoShooters = false;      // true = 雙砲台
+    private static final boolean kDual = kShooters.size() == 2;   // true = 雙砲台
     private List<Turret> turrets;
     private List<Flywheel> flywheels;
     private AimTarget aim;
@@ -115,16 +114,16 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     private double fixedRpm = FlywheelConstants.kNoTargetRpm;
     private final double[] turretGains = {TurretConstants.kP, TurretConstants.kD, TurretConstants.kF, TurretConstants.kV,
             TurretConstants.kDeadbandDeg, TurretConstants.kMaxPower};
-    // CR 型砲台：{A 的零點, B 的零點, 最小, 最大}，單位 deg
-    private final double[] turretOffsetDeg = {TurretConstants.kEncoderOffsetDeg, TurretConstants.kSecondEncoderOffsetDeg};
-    private double servoCenter = TurretConstants.kCenterPosition, servoLeadSec = TurretConstants.kServoLeadSec;   // SERVO 型砲台
-    private double secondCenter = TurretConstants.kSecondCenterPosition;
+    // 每座一個，順序跟 kShooters 一樣
+    private final double[] turretOffsetDeg = eachUnit(unit -> unit.turretEncoderOffsetDeg);   // CR 型的零點
+    private final double[] servoCenter = eachUnit(unit -> unit.turretCenterPosition);         // SERVO 型的正前方
+    private final double[] trimDeg = eachUnit(unit -> unit.turretAngleTrimDeg);               // 目標角度修正
+    private double servoLeadSec = TurretConstants.kServoLeadSec;
     private boolean twoPoints = AimConstants.kPairTwoPoints;
     private double pairGapInches = AimConstants.kPairGapInches;
     private double servoMin = TurretConstants.kMinPosition, servoMax = TurretConstants.kMaxPosition;
-    private double secondTrimDeg = TurretConstants.kSecondAngleTrimDeg;   // B 的目標角度修正，A、單砲台用 turretTrimDeg
-    private double turretTrimDeg = TurretConstants.kAngleTrimDeg, servoRangeDeg = TurretConstants.kServoRangeDeg;
-    private double servoPosition = TurretConstants.kCenterPosition;   // 量伺服時要轉到哪裡
+    private double servoRangeDeg = TurretConstants.kServoRangeDeg;
+    private double servoPosition = kShooters.get(0).turretCenterPosition;   // 量伺服時要轉到哪裡
     private final double[] flywheelGains = {FlywheelConstants.kP, FlywheelConstants.kF};
 
     // 1-7 實測：一座飛輪一份；shots = 現在選的那一份
@@ -138,11 +137,6 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
     @Override
     public void Init() {
-        // ! 單炮程式配單砲台車、雙炮程式配雙砲台車：混用會去轉沒裝的那一座，或少轉一座
-        if (twoShooters != (TurretConstants.kCount == 2)) {
-            throw new IllegalStateException("這支是" + (twoShooters ? "雙" : "單") + "砲台的程式，這台車 "
-                    + RobotConfig.current.name + " 有 " + TurretConstants.kCount + " 座砲台：檢查 turret.kCount 與 opModes");
-        }
         // 2-1 底盤
         swerve = new SwerveSubsystem(hardwareMap);
         swerve.setVoltageCompensation(DriveConstants.kTeleOpVoltageCompensation);
@@ -150,11 +144,10 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
         // 2-2 機構：掛上之後每圈自動執行，找不到硬體只會警告、不會當掉
         aim = new AimTarget(swerve, alliance);
-        turrets = Turret.createAll(aim, twoShooters);
+        turrets = Turret.createAll(aim);
         flywheels = Flywheel.createAll(turrets);
         turret = turrets.get(0);
         flywheel = flywheels.get(0);
-        if (twoShooters) turretTrimDeg = TurretConstants.kPairAAngleTrimDeg;
         intake = new Intake();
         RegisterBehavior(aim);        // ! 要第一個掛，砲台和飛輪才會用到這一圈的瞄準結果
         turrets.forEach(this::RegisterBehavior);
@@ -447,19 +440,19 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     /** 只在 Debug.isLogCycle() 時呼叫：OpObject 已先 clear，SDK 會在 loop() 結束後自動 update */
     private void updateTelemetry() {
         // 5-0 實測
-        shots.addTelemetry(telemetry, twoShooters ? " 砲台" + sideName(shotSide) : "");
+        shots.addTelemetry(telemetry, kDual ? " 砲台" + sideName(shotSide) : "");
 
         // 5-1 機構
         telemetry.addData("聯盟", alliance == Alliance.BLUE ? "藍" : "紅");
         telemetry.addData("進球", intake.getMode() + (feeding ? "（送球中）" : isTurretSwinging() ? "（砲台在繞圈，先不送）" : ""));
-        if (twoShooters) {
+        if (kDual) {
             telemetry.addData("雙砲台", twoPoints ? "雙點，隔 %.1f cm" : "單點", DistanceUnit.INCH.toCm(pairGapInches));
         }
         if (!aim.hasDistance()) {
             telemetry.addLine("! 不知道目標距離，飛輪用固定轉速：檢查 Pinpoint");
         } else {
-            String trim = twoShooters ? String.format("A %.2f°、B %.2f°", turretTrimDeg, secondTrimDeg)
-                    : String.format("%.2f°", turretTrimDeg);
+            String trim = kDual ? String.format("A %.2f°、B %.2f°", trimDeg[0], trimDeg[1])
+                    : String.format("%.2f°", trimDeg[0]);
             telemetry.addData("目標角度修正", "%s，這裡容許 ±%.1f°", trim, aim.getOpeningToleranceDeg());
         }
 
@@ -507,7 +500,11 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
 
     /** 雙砲台時是 " A"、" B"，單砲台是空字串 */
     private String sideName(int side) {
-        return !twoShooters ? "" : side == 0 ? " A" : " B";
+        return kDual ? " " + kShooters.get(side).name : "";
+    }
+
+    private static double[] eachUnit(ToDoubleFunction<ShooterUnit> field) {
+        return kShooters.stream().mapToDouble(field).toArray();
     }
 
     // =====================================================================
@@ -536,7 +533,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
         LiveTune.number("射球", "flightSec", "球飛行時間", "s", 0, 1.5, 0.02, aim::getFlightSec, aim::setFlightSec)
                 .constant("AimConstants", "kBallFlightSec", AimConstants.kBallFlightSec)
                 .hint("離 124 cm 時；邊跑邊射，球往車子跑的方向偏 → 加，往反方向 → 減");
-        if (!twoShooters) return;
+        if (!kDual) return;
         LiveTune.choice("射球", "pairPoints", "瞄準方式", new String[]{"單點", "雙點"},
                 () -> twoPoints ? 1 : 0, v -> aim.setPair(twoPoints = v == 1, pairGapInches))
                 .hint("單點 = 都瞄截面積中心；要固定下來改 kPairTwoPoints");
@@ -549,19 +546,11 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     private void registerTurretTune() {
         boolean isServo = turret.getConfig().type == TurretConstants.Type.SERVO;
         String[] modes = !isServo ? new String[]{"停住", "自動瞄準"}
-                : twoShooters ? new String[]{"停住", "自動瞄準", "量伺服 A", "量伺服 B"}
+                : kDual ? new String[]{"停住", "自動瞄準", "量伺服 A", "量伺服 B"}
                 : new String[]{"停住", "自動瞄準", "量伺服"};
         LiveTune.choice("砲台", "autoAim", "砲台", modes, () -> turretMode, v -> setTurretMode((int) v));
 
-        if (twoShooters) {
-            trimSlider("偏差", "turretTrim", "A 目標角度修正", () -> turretTrimDeg, this::setTrim,
-                    "kPairAAngleTrimDeg", TurretConstants.kPairAAngleTrimDeg, "每個方向都偏一樣多：球偏右 → 加；偏左 → 減");
-            trimSlider("偏差", "secondTrim", "B 目標角度修正", () -> secondTrimDeg, this::setSecondTrim,
-                    "kSecondAngleTrimDeg", TurretConstants.kSecondAngleTrimDeg, "只動 B：球偏右 → 加；偏左 → 減");
-        } else {
-            trimSlider(isServo ? "砲台" : "瞄準", "turretTrim", "目標角度修正", () -> turretTrimDeg, this::setTrim,
-                    "kAngleTrimDeg", TurretConstants.kAngleTrimDeg, "每個方向都偏一樣多：球偏右 → 加；偏左 → 減");
-        }
+        for (int i = 0; i < turrets.size(); i++) trimSlider(i, kDual ? "偏差" : isServo ? "砲台" : "瞄準");
         if (isServo) registerServoTune();
         else registerCrTune();
     }
@@ -574,10 +563,21 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
         turretMode = mode;
     }
 
-    private static void trimSlider(String page, String key, String label, DoubleSupplier get, DoubleConsumer set,
-                                   String constant, double saved, String hint) {
-        LiveTune.number(page, key, label, "°", -kMaxTrimDeg, kMaxTrimDeg, kTrimStepDeg, get, set)
-                .constant("TurretConstants", constant, saved).hint(hint);
+    private void trimSlider(int i, String page) {
+        LiveTune.number(page, i == 0 ? "turretTrim" : "secondTrim", unitLabel(i) + "目標角度修正", "°", -kMaxTrimDeg, kMaxTrimDeg, kTrimStepDeg,
+                        () -> trimDeg[i], v -> turrets.get(i).setAngleTrim(trimDeg[i] = v))
+                .constant(unitBlock(i), "turretAngleTrimDeg", kShooters.get(i).turretAngleTrimDeg)
+                .hint((i == 0 ? "每個方向都偏一樣多" : "只動 B") + "：球偏右 → 加；偏左 → 減");
+    }
+
+    /** 網頁上的名稱：雙砲台時前面加「A 」「B 」 */
+    private static String unitLabel(int i) {
+        return kDual ? kShooters.get(i).name + " " : "";
+    }
+
+    /** 「寫進程式」要改哪一段：ShooterA、ShooterB = addShooter("A")、addShooter("B") */
+    private static String unitBlock(int i) {
+        return "Shooter" + kShooters.get(i).name;
     }
 
     /** 6-3 翹頭與電壓 */
@@ -640,7 +640,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     /** 6-6 實測 */
     private void registerShotTune() {
         LiveTune.choice("實測", "testing", "實測", new String[]{"關", "開"}, () -> shots.isTesting() ? 1 : 0, v -> setTesting(v == 1));
-        if (twoShooters) {
+        if (kDual) {
             LiveTune.choice("實測", "shotSide", "量哪一座", new String[]{"砲台 A", "砲台 B"}, () -> shotSide, v -> selectShotSide((int) v));
         }
         LiveTune.number("實測", "testRpm", "轉速", "RPM", 0, 6000, 1, shots::getTestRpm, shots::setTestRpm);
@@ -671,12 +671,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
     private void registerServoTune() {
         LiveTune.number("砲台", "servoPosition", "伺服位置", "position", 0, 1, 0.005, () -> servoPosition, v -> servoPosition = v)
                 .hint("選「量伺服」才會轉；快到底時一次按一格");
-        LiveTune.number("砲台", "turretCenter", twoShooters ? "A 正前方" : "正前方", "position", 0, 1, 0.005, () -> servoCenter, v -> turret.setServo(servoCenter = v, servoLeadSec))
-                .constant("TurretConstants", "kCenterPosition", TurretConstants.kCenterPosition).hint("砲台朝車頭時的伺服位置；差一點點用「目標角度修正」");
-        if (twoShooters) {
-            LiveTune.number("砲台", "secondCenter", "B 正前方", "position", 0, 1, 0.005, () -> secondCenter, v -> turrets.get(1).setServo(secondCenter = v, servoLeadSec))
-                    .constant("TurretConstants", "kSecondCenterPosition", TurretConstants.kSecondCenterPosition);
-        }
+        for (int i = 0; i < turrets.size(); i++) centerSlider(i);
         LiveTune.number("砲台", "turretRange", "伺服全程", "°", 280, 400, 1, () -> servoRangeDeg, v -> {
                     servoRangeDeg = v;
                     turrets.forEach(t -> t.setServoRange(v));
@@ -687,33 +682,29 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
         LiveTune.number("砲台", "turretMax", "最大", "position", 0, 1, 0.005, () -> servoMax, v -> setServoEnds(servoMin, v))
                 .constant("TurretConstants", "kMaxPosition", TurretConstants.kMaxPosition).hint("線拉緊之前，伺服位置最大到哪裡");
         LiveTune.number("砲台", "turretLead", "提前量", "s", 0, 0.3, 0.01, () -> servoLeadSec, v -> {
-                    turret.setServo(servoCenter, servoLeadSec = v);
-                    if (twoShooters) turrets.get(1).setServo(secondCenter, v);
+                    servoLeadSec = v;
+                    for (int i = 0; i < turrets.size(); i++) turrets.get(i).setServo(servoCenter[i], v);
                 })
                 .constant("TurretConstants", "kServoLeadSec", TurretConstants.kServoLeadSec).hint("邊跑時砲台落後 → 加；超前 → 減");
     }
 
+    private void centerSlider(int i) {
+        LiveTune.Item item = LiveTune.number("砲台", i == 0 ? "turretCenter" : "secondCenter", unitLabel(i) + "正前方", "position", 0, 1, 0.005,
+                        () -> servoCenter[i], v -> turrets.get(i).setServo(servoCenter[i] = v, servoLeadSec))
+                .constant(unitBlock(i), "turretCenterPosition", kShooters.get(i).turretCenterPosition);
+        if (i == 0) item.hint("砲台朝車頭時的伺服位置；差一點點用「目標角度修正」");
+    }
+
     /** CR 型砲台：只有零點；砲台選「停住」用手轉，看畫面上的「編碼器原始角度」 */
     private void registerCrTune() {
-        offsetSlider("turretOffset", twoShooters ? "A 零點" : "零點", 0, "kEncoderOffsetDeg", TurretConstants.kEncoderOffsetDeg, "砲台朝車頭時的原始角度");
-        if (twoShooters) offsetSlider("secondOffset", "B 零點", 1, "kSecondEncoderOffsetDeg", TurretConstants.kSecondEncoderOffsetDeg, "B 朝車頭時的原始角度");
+        for (int i = 0; i < turrets.size(); i++) offsetSlider(i);
     }
 
-    private void offsetSlider(String key, String label, int index, String constant, double saved, String hint) {
-        LiveTune.number("砲台", key, label, "°", 0, 360, 0.5, () -> turretOffsetDeg[index], v -> {
-            turretOffsetDeg[index] = v;
-            turrets.get(index).setRange(v, TurretConstants.kMinAngleDeg, TurretConstants.kMaxAngleDeg);
-        }).constant("TurretConstants", constant, saved).hint(hint);
-    }
-
-    private void setTrim(double trimDeg) {
-        turretTrimDeg = trimDeg;
-        turret.setAngleTrim(trimDeg);
-    }
-
-    private void setSecondTrim(double trimDeg) {
-        secondTrimDeg = trimDeg;
-        turrets.get(1).setAngleTrim(trimDeg);
+    private void offsetSlider(int i) {
+        LiveTune.number("砲台", i == 0 ? "turretOffset" : "secondOffset", unitLabel(i) + "零點", "°", 0, 360, 0.5, () -> turretOffsetDeg[i], v -> {
+            turretOffsetDeg[i] = v;
+            turrets.get(i).setRange(v, TurretConstants.kMinAngleDeg, TurretConstants.kMaxAngleDeg);
+        }).constant(unitBlock(i), "turretEncoderOffsetDeg", kShooters.get(i).turretEncoderOffsetDeg).hint((i == 0 ? "砲台" : "B ") + "朝車頭時的原始角度");
     }
 
     private void setServoEnds(double min, double max) {
@@ -763,7 +754,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
         }
         view.put("wheels", wheels);
         view.put("turret", turretView(turret));
-        if (twoShooters) view.put("turret2", turretView(turrets.get(1)));
+        if (kDual) view.put("turret2", turretView(turrets.get(1)));
         for (int i = 0; i < flywheels.size(); i++) {
             Flywheel wheel = flywheels.get(i);
             view.put(i == 0 ? "flywheel" : "flywheel2", new double[]{wheel.getTargetRpm(),
@@ -776,7 +767,7 @@ public class Swerve_TeleOp_oneShooter extends OpObject {
                 aim.getOpeningToleranceDeg(new AimTarget.RobotState(x, y, pose.getHeading()))});
         boolean applied = shots.isApplied() && flywheelMode == 0 && turretMode == kTurretAim;
         view.put("shotState", new double[]{applied ? 1 : 0, shots.isInstalled() ? 1 : 0,
-                shotLogs.get(0).size(), twoShooters ? shotLogs.get(1).size() : 0});
+                shotLogs.get(0).size(), kDual ? shotLogs.get(1).size() : 0});
         view.put("size", new double[]{
                 DistanceUnit.METER.toInches(DriveConstants.kWheelBaseMeters),
                 DistanceUnit.METER.toInches(DriveConstants.kTrackWidthMeters),

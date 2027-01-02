@@ -5,10 +5,10 @@ import com.qualcomm.robotcore.hardware.Gamepad;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig.ShooterUnit;
 import org.firstinspires.ftc.teamcode.Swerve_PedroAuto;
 import org.firstinspires.ftc.teamcode.Swerve_CustomAuto;
-import org.firstinspires.ftc.teamcode.Swerve_TeleOp_oneShooter;
-import org.firstinspires.ftc.teamcode.Swerve_TeleOp_twoShooter;
+import org.firstinspires.ftc.teamcode.Swerve_TeleOp;
 import org.firstinspires.ftc.teamcode.arch.op.OpObject;
 import org.firstinspires.ftc.teamcode.arch.utils.LiveTune;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
@@ -54,6 +54,8 @@ import java.util.Random;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+
+import static org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.kShooters;
 
 /**
  * 不開畫面的檢查：把真正的 Swerve 程式放進物理模型跑一遍，印出數值並判斷通過 / 不通過
@@ -109,7 +111,7 @@ public final class PhysicsCheck {
         try {
             checkDriverHub();
             checkAutoShooting();
-            if (TurretConstants.kCount == 2) checkPairShooting();
+            if (kShooters.size() == 2) checkPairShooting();
             checkPrograms();
             checkLiveTune();
             checkShotLog();
@@ -1831,11 +1833,11 @@ public final class PhysicsCheck {
         check("正側面 60 in，左右容許", AimTarget.openingToleranceDeg(left, left, 55.5, -1), "°", 0.5, 2);
         count("車子在開口裡面不會當掉", AimTarget.openingToleranceDeg(left, left, 55.5, 59) == 0);
         AimTarget oneTurret = new AimTarget((SwerveSubsystem) null, Alliance.BLUE);
-        oneTurret.addTurret(TurretConstants.kMain);
+        oneTurret.addTurret(TurretConstants.kTurrets[0]);
         // 雙點偏離中心 2.7 in：正面 60 in 時 atan((10 − 2.7) / 60) − asin(1.8 / 60) ≈ 5.6°
         check("雙點，正面 60 in，左右容許", AimTarget.openingToleranceDeg(left, new double[]{55.5, 61.7}, -4.5, 59), "°", 5.3, 5.9);
         AimTarget.RobotState side = new AimTarget.RobotState(20, 20, Math.toRadians(90));
-        double[] sidePivot = side.pivot(TurretConstants.kMain);
+        double[] sidePivot = side.pivot(TurretConstants.kTurrets[0]);
         count("容許角度從砲台轉軸算，不是車子中心", oneTurret.getOpeningToleranceDeg(side) == AimTarget.openingToleranceDeg(left, left, sidePivot[0], sidePivot[1]));
     }
 
@@ -1849,12 +1851,12 @@ public final class PhysicsCheck {
             SwerveDesktopSim.placeRobot(physics, hardware, swerve, new Pose2d(DistanceUnit.INCH.toMeters(30), DistanceUnit.INCH.toMeters(20), Math.toRadians(deg)));
             swerve.periodic();
             AimTarget aim = new AimTarget(swerve, Alliance.BLUE);
-            AimTarget.TurretAim turret = aim.addTurret(TurretConstants.kMain);
+            AimTarget.TurretAim turret = aim.addTurret(TurretConstants.kTurrets[0]);
             aim.aimAtPoint(55.5, 59.0);
             aim.Loop();
             double rad = swerve.getHeading(), leftRad = rad + Math.PI / 2;
-            double pivotX = 30 + TurretConstants.kOffsetXInches * Math.cos(rad) + TurretConstants.kOffsetYInches * Math.cos(leftRad);
-            double pivotY = 20 + TurretConstants.kOffsetXInches * Math.sin(rad) + TurretConstants.kOffsetYInches * Math.sin(leftRad);
+            double pivotX = 30 + TurretConstants.kTurrets[0].offsetXInches * Math.cos(rad) + TurretConstants.kTurrets[0].offsetYInches * Math.cos(leftRad);
+            double pivotY = 20 + TurretConstants.kTurrets[0].offsetXInches * Math.sin(rad) + TurretConstants.kTurrets[0].offsetYInches * Math.sin(leftRad);
             double shotRad = rad + turret.getTurretRad(), far = turret.getDistanceInches();
             worst = Math.max(worst, Math.hypot(pivotX + far * Math.cos(shotRad) - 55.5, pivotY + far * Math.sin(shotRad) - 59.0));
             distanceError = Math.max(distanceError, Math.abs(far - Math.hypot(55.5 - pivotX, 59.0 - pivotY)));
@@ -1960,12 +1962,15 @@ public final class PhysicsCheck {
 
     /** 從網頁貼回來的兩行有沒有貼錯：少貼一行、格數不同，比賽時查表會當掉或查錯 */
     private static void checkFlywheelTable() {
-        section("8. 飛輪的距離表", "FlywheelConstants 3-3 的兩個陣列");
-        double[] dist = FlywheelConstants.kDistanceInches, rpm = FlywheelConstants.kRpm;
-        check("距離與轉速的格數差", dist.length - rpm.length, "格", 0, 0);
-        int wrong = 0;
-        for (int i = 1; i < dist.length; i++) if (!(dist[i] > dist[i - 1])) wrong++;
-        check("距離沒有由小到大", wrong, "處", 0, 0);
+        section("8. 飛輪的距離表", "<車名>_Constants.java 每座砲台的 distanceInches、rpm");
+        for (ShooterUnit unit : kShooters) {
+            String side = kShooters.size() < 2 ? "" : "砲台 " + unit.name + "：";
+            double[] dist = unit.distanceInches, rpm = unit.rpm;
+            check(side + "距離與轉速的格數差", dist.length - rpm.length, "格", 0, 0);
+            int wrong = 0;
+            for (int i = 1; i < dist.length; i++) if (!(dist[i] > dist[i - 1])) wrong++;
+            check(side + "距離沒有由小到大", wrong, "處", 0, 0);
+        }
     }
 
     /** 每個 OpMode 都真的 INIT → START → STOP 一次：抓「一按就當掉」的程式，也確認車子會動、自動接手動位置不會跑掉 */
@@ -1981,11 +1986,25 @@ public final class PhysicsCheck {
                         if (field.get(group.get(robot)) == null) missing.add(group.getName() + "." + field.getName());
                     }
                 }
+                String shooters = robot.shooterProblem();
+                if (shooters != null) missing.add(shooters);
                 count("車 " + robot.name + " 的參數都有填" + (missing.isEmpty() ? "" : "，少了 " + missing), missing.isEmpty());
             }
         } catch (IllegalAccessException e) {
             count("各車參數：" + e.getMessage(), false);
         }
+        // 每座砲台一段：少填、名字不對、太多座都要說是哪一台車、哪一座
+        class miniBot_Constants extends RobotConfig {
+            miniBot_Constants(String... names) {
+                for (String unit : names) addShooter(unit).turretServoName = "turn";
+            }
+        }
+        count("沒有砲台的車：不算少填", new miniBot_Constants().shooterProblem() == null);
+        String less = new miniBot_Constants("A").shooterProblem();
+        count("砲台少填會說是哪台車、哪一座、少什麼", less.contains("miniBot") && less.contains("砲台 A") && less.contains("turretOffsetXInches")
+                && less.contains("rpm") && !less.contains("turretServoName"));
+        count("兩座都叫 A、有三座：不准", new miniBot_Constants("B").shooterProblem().contains("要叫 A")
+                && new miniBot_Constants("A", "B", "C").shooterProblem().contains("最多兩座"));
         count("只有一台、沒選：可以跑", RobotConfig.problem(null, "A", 1) == null);
         count("兩台以上、沒選：不准跑", RobotConfig.problem(null, "A", 2) != null);
         count("選的跟載入的不同：不准跑", RobotConfig.problem("B", "A", 2) != null);
@@ -2016,12 +2035,12 @@ public final class PhysicsCheck {
                 {pedro, "pedro", "kTurnBrakeDelaySec"}, {pedro, "pedro", "kTurnBrakeDecelRadPerSec2"},
                 {pedro, "pedro", "kHeadingDriveRatio"}, {pedro, "pedro", "kTranslationalDeviationToleranceIn"},
                 {pedro, "pedro", "kHeadingDeviationToleranceDeg"},
-                {mech, "FlywheelConstants", "kF"}, {mech, "FlywheelConstants", "kP"}, {mech, "TurretConstants", "kEncoderOffsetDeg"},
+                {mech, "FlywheelConstants", "kF"}, {mech, "FlywheelConstants", "kP"}, {mech, "ShooterA", "turretEncoderOffsetDeg"},
                 {mech, "TurretConstants", "kMinAngleDeg"}, {mech, "TurretConstants", "kMaxAngleDeg"}, {mech, "TurretConstants", "kP"},
                 {mech, "TurretConstants", "kD"}, {mech, "TurretConstants", "kF"}, {mech, "TurretConstants", "kV"},
                 {mech, "TurretConstants", "kDeadbandDeg"}, {mech, "TurretConstants", "kMaxPower"},
-                {mech, "TurretConstants", "kCenterPosition"}, {mech, "TurretConstants", "kMinPosition"}, {mech, "TurretConstants", "kMaxPosition"}, {mech, "TurretConstants", "kServoLeadSec"},
-                {mech, "TurretConstants", "kDirection"}, {mech, "TurretConstants", "kEncoderDirection"}};
+                {mech, "ShooterA", "turretCenterPosition"}, {mech, "TurretConstants", "kMinPosition"}, {mech, "TurretConstants", "kMaxPosition"}, {mech, "TurretConstants", "kServoLeadSec"},
+                {mech, "ShooterA", "turretDirection"}, {mech, "ShooterA", "turretEncoderDirection"}};
         List<ConstantsWriter.Edit> edits = new ArrayList<>();
         for (int i = 0; i < numbers.length; i++) {
             edits.add(new ConstantsWriter.Edit(numbers[i][0], numbers[i][1], numbers[i][2], (7000 + i) + ".5"));
@@ -2040,12 +2059,12 @@ public final class PhysicsCheck {
         edits.add(new ConstantsWriter.Edit(main, "GyroConstants", "kPinpointYPodDirection", "GoBildaPinpointDriver.EncoderDirection." + (isForward(GyroConstants.kPinpointYPodDirection) ? "REVERSED" : "FORWARD")));
         edits.add(new ConstantsWriter.Edit(pedro, "pedro", "kBrakeAtEnd", String.valueOf(!PedroConstants.kBrakeAtEnd)));
         edits.add(new ConstantsWriter.Edit(pedro, "pedro", "kCosineScale", String.valueOf(!PedroConstants.kCosineScale)));
-        edits.add(new ConstantsWriter.Edit(mech, "FlywheelConstants", "kDistanceInches", "{7.0, 8.0}"));
-        edits.add(new ConstantsWriter.Edit(mech, "FlywheelConstants", "kRpm", "{7.0, 9.0}"));
-        edits.add(new ConstantsWriter.Edit(mech, "TurretConstants", "kAngleTrimDeg", "-2.5"));
-        if (RobotConfig.current.turret.kCount == 2) {   // 單砲台車的檔案沒有雙砲台的行
+        edits.add(new ConstantsWriter.Edit(mech, "ShooterA", "distanceInches", "{7.0, 8.0}"));
+        edits.add(new ConstantsWriter.Edit(mech, "ShooterA", "rpm", "{7.0, 9.0}"));
+        edits.add(new ConstantsWriter.Edit(mech, "ShooterA", "turretAngleTrimDeg", "-2.5"));
+        if (kShooters.size() == 2) {   // 單砲台車的檔案沒有雙砲台的行
             edits.add(new ConstantsWriter.Edit(mech, "AimConstants", "kPairGapInches", "7.25"));
-            edits.add(new ConstantsWriter.Edit(mech, "TurretConstants", "kSecondCenterPosition", "0.123"));
+            edits.add(new ConstantsWriter.Edit(mech, "ShooterB", "turretCenterPosition", "0.123"));
         }
         for (String name : new String[]{"kIdleRollerPower", "kIntakeRollerPower", "kShootFeederPower"}) {
             edits.add(new ConstantsWriter.Edit(mech, "IntakeConstants", name, "0.123"));
@@ -2077,9 +2096,61 @@ public final class PhysicsCheck {
                     && refuses(copy, new ConstantsWriter.Edit(main, "DriveConstants", "kFrontLeftPod.podName", "1.0")));
             count("有一個找不到就全部不寫", refuses(copy, new ConstantsWriter.Edit(main, "AutoConstants", "kPTranslation", "1.0"),
                     new ConstantsWriter.Edit(main, "AutoConstants", "kNoSuchName", "1.0")));
+            checkUnitWriter(copy, own);
         } catch (IOException | JSONException | IllegalArgumentException e) {
             count("寫回 Constants：" + e.getMessage(), false);
         }
+    }
+
+    /** 每座砲台一段：寫 A 只能動 A、寫 B 只能動 B（都在複本上） */
+    private static void checkUnitWriter(Path copy, String own) throws IOException {
+        Path file = copy.resolve(own);
+        for (ShooterUnit unit : RobotConfig.current.shooters) {
+            List<String> before = Files.readAllLines(file);
+            ConstantsWriter.write(copy, unitEdits(unit.name), RobotConfig.current.name);
+            List<String> after = Files.readAllLines(file);
+            int mine = 0, others = 0;
+            for (int i = 0; i < before.size(); i++) {
+                if (before.get(i).equals(after.get(i))) continue;
+                if (after.get(i).trim().startsWith(unit.name.toLowerCase(Locale.ROOT) + ".")) mine++;
+                else others++;
+            }
+            check("寫砲台 " + unit.name + "：改到自己的", mine, "行", 10, 10);
+            check("寫砲台 " + unit.name + "：改到別的", others, "行", 0, 0);
+        }
+        // 排版不同也要對：一行寫好幾個、變數名稱自己取、舊的那行留成註解
+        Path mini = copy.resolve("robot/mini_Constants.java");
+        Files.writeString(mini, "ShooterUnit front = addShooter(\"A\"); front.rpm = new double[]{1, 2}; front.turretAngleTrimDeg = 0;   // front.rpm = 9;\n"
+                + "//ShooterUnit old = addShooter(\"B\");\nShooterUnit back = addShooter(\"B\"); back.rpm = front.rpm; back.turretAngleTrimDeg = 0;\n");
+        ConstantsWriter.write(copy, List.of(unitEdit("B", "rpm", "{5.0, 6.0}"), unitEdit("B", "turretAngleTrimDeg", "-1.5")), "mini");
+        String text = Files.readString(mini);
+        count("一行寫好幾個：只改 B", text.contains("front.rpm = new double[]{1, 2}; front.turretAngleTrimDeg = 0;   // front.rpm = 9;")
+                && text.contains("back.rpm = new double[]{5.0, 6.0}; back.turretAngleTrimDeg = -1.5;"));
+        for (String[] bad : new String[][]{{"B", "turretServoName", "1.0"}, {"B", "rpm", "1.0"}, {"B", "turretAngleTrimDeg", "{1.0}"}, {"B", "turretOffsetXInches", "1.0"}, {"A", "distanceInches", "{1.0}"}}) {
+            boolean refused = false;
+            try {
+                ConstantsWriter.write(copy, List.of(unitEdit("A", "rpm", "{7.0}"), unitEdit(bad[0], bad[1], bad[2])), "mini");
+            } catch (IllegalArgumentException e) {
+                refused = Files.readString(mini).equals(text);
+            }
+            count("砲台 " + bad[0] + " 的 " + bad[1] + " = " + bad[2] + "：種類不對或沒有這一行，全部不寫", refused);
+        }
+        if (RobotConfig.current.shooters.size() < 2) count("沒有第二座就不能寫 B", refuses(copy, unitEdit("B", "rpm", "{1.0}")));
+    }
+
+    private static ConstantsWriter.Edit unitEdit(String unit, String name, String value) {
+        return new ConstantsWriter.Edit("subsystem/SubsystemConstants.java", "Shooter" + unit, name, value);
+    }
+
+    /** 一座砲台能寫的全部，值跟前面寫過的都不一樣 */
+    private static List<ConstantsWriter.Edit> unitEdits(String unit) {
+        List<ConstantsWriter.Edit> edits = new ArrayList<>();
+        int i = 0;
+        for (String name : new String[]{"turretDirection", "turretOffsetXInches", "turretOffsetYInches", "turretCenterPosition", "turretEncoderDirection", "turretEncoderOffsetDeg", "turretAngleTrimDeg"}) {
+            edits.add(unitEdit(unit, name, (8000 + i++) + ".5"));
+        }
+        for (String name : new String[]{"distanceInches", "rpm", "angleRpm"}) edits.add(unitEdit(unit, name, "{" + (8000 + i++) + ".5, 9.5}"));
+        return edits;
     }
 
     private static boolean refusesRobot(Path teamcode, String robot) throws IOException {
@@ -2121,7 +2192,7 @@ public final class PhysicsCheck {
             double movedCm = runOpMode(hub, physics, hardware, i, entry.autonomous ? 7.0 : 2.0);
             count(entry.name + " 出錯", hub.error.isEmpty());
             print(pad(entry.name, 44) + (hub.error.isEmpty() ? "正常" : hub.error) + mark(hub.error.isEmpty()));
-            if (entry.type == manual() || entry.type == Swerve_CustomAuto.class || entry.type == Swerve_PedroAuto.class) {
+            if (entry.type == Swerve_TeleOp.class || entry.type == Swerve_CustomAuto.class || entry.type == Swerve_PedroAuto.class) {
                 check(entry.name + " 開了多遠", movedCm, "cm", entry.autonomous ? 30 : 200, 500);
             }
         }
@@ -2129,15 +2200,10 @@ public final class PhysicsCheck {
         hub.resetPlace();
         runOpMode(hub, physics, hardware, indexOf(hub, Swerve_CustomAuto.class), 7.0);   // 前幾秒在射球
         double x = physics.x, y = physics.y;
-        runOpMode(hub, physics, hardware, indexOf(hub, manual()), 0.0);
+        runOpMode(hub, physics, hardware, indexOf(hub, Swerve_TeleOp.class), 0.0);
         Pose2d seen = hub.getSeenPose();
         check("自動 → 手動，車子被搬動", 100 * Math.hypot(physics.x - x, physics.y - y), "cm", 0, 3);
         check("自動 → 手動，程式以為的位置差", 100 * Math.hypot(seen.getX() - physics.x, seen.getY() - physics.y), "cm", 0, 5);
-    }
-
-    /** 這台車自己的手動程式 */
-    private static Class<?> manual() {
-        return RobotConfig.current.opModes.get(0);
     }
 
     private static int indexOf(DriverHub hub, Class<?> type) {
@@ -2290,47 +2356,66 @@ public final class PhysicsCheck {
         }
     }
 
-    /** 選單只有這台車的程式；砲台數量不對的程式一按 INIT 就要擋下來 */
+    /** 共用的程式每台車都有，只給一台車的別台看不到 */
     private static void checkPrograms() {
         section("9-3. 只看得到這台車的程式", "RobotConfig.registerOpModes()");
         RobotPhysics physics = new RobotPhysics();
         SimHardware hardware = new SimHardware(physics, 1);
         DriverHub hub = new DriverHub(physics, hardware, SwerveDesktopSim.kTeleStart);
         List<Class<?>> shown = hub.entries.stream().map(entry -> entry.type).collect(java.util.stream.Collectors.toList());
+        count("Swerve_TeleOp 看得到", shown.contains(Swerve_TeleOp.class));
+        hub.init(indexOf(hub, Swerve_TeleOp.class));
+        for (int i = 0; i < 400 && hub.isActive() && !hub.isReady(); i++) stepHub(hub, hardware, new Gamepad(), new Gamepad());
+        int turrets = ((List<?>) field(hub.opMode, "turrets")).size(), flywheels = ((List<?>) field(hub.opMode, "flywheels")).size();
+        count("手動程式的砲台、飛輪數量跟這台車寫的一樣", hub.error.isEmpty() && turrets == kShooters.size() && flywheels == kShooters.size());
+        stopHub(hub, hardware, new Gamepad(), new Gamepad());
         for (RobotConfig robot : RobotConfig.kRobots) {
-            boolean own = robot == RobotConfig.current;
-            count("車 " + robot.name + " 有自己的手動程式", !robot.opModes.isEmpty());
             for (Class<?> type : robot.opModes) {
-                count(type.getSimpleName() + (own ? " 看得到" : " 看不到（別台車的）"), shown.contains(type) == (own || RobotConfig.current.opModes.contains(type)));
                 // 少了 @Disabled，SDK 會再登記一次，每台車都看得到
                 count(type.getSimpleName() + " 有 @Disabled", type.isAnnotationPresent(com.qualcomm.robotcore.eventloop.opmode.Disabled.class));
             }
         }
-        Class<?> wrong = TurretConstants.kCount == 2 ? Swerve_TeleOp_oneShooter.class : Swerve_TeleOp_twoShooter.class;
-        hub.entries.add(new DriverHub.Entry(wrong, "砲台數量不對的程式", "", false));
-        hub.init(hub.entries.size() - 1);
-        for (int i = 0; i < 20 && hub.isActive(); i++) stepHub(hub, hardware, new Gamepad(), new Gamepad());
-        count("砲台數量不對的程式被擋下來", hub.error != null && hub.error.contains("砲台"));
-
+        // 現在沒有哪台車有自己的程式，所以放一支假的進去試登記的機制
+        for (RobotConfig robot : RobotConfig.kRobots) {
+            robot.opModes.add(OwnProgram.class);
+            List<Class<?>> now = new DriverHub(physics, hardware, SwerveDesktopSim.kTeleStart).entries.stream().map(entry -> entry.type).collect(java.util.stream.Collectors.toList());
+            count("只給 " + robot.name + " 的程式" + (robot == RobotConfig.current ? "看得到" : "看不到（別台車的）"), now.contains(OwnProgram.class) == (robot == RobotConfig.current));
+            robot.opModes.remove(OwnProgram.class);
+        }
+        RobotConfig.current.opModes.add(OwnProgram.class);
         try {
             RobotConfig.saveSelection("沒有這台車");
-            count("選的車跟載入的不同：只剩共用的程式", new DriverHub(physics, hardware, SwerveDesktopSim.kTeleStart).entries.size() == shown.size() - RobotConfig.current.opModes.size());
+            count("選的車跟載入的不同：只剩共用的程式", new DriverHub(physics, hardware, SwerveDesktopSim.kTeleStart).entries.size() == shown.size());
             RobotConfig.saveSelection(RobotConfig.current.name);
         } catch (IOException e) {
             throw new IllegalStateException(e);
+        } finally {
+            RobotConfig.current.opModes.remove(OwnProgram.class);
+        }
+    }
+
+    @com.qualcomm.robotcore.eventloop.opmode.TeleOp(name = "只給一台車的程式")
+    @com.qualcomm.robotcore.eventloop.opmode.Disabled
+    public static final class OwnProgram extends com.qualcomm.robotcore.eventloop.opmode.OpMode {
+        @Override
+        public void init() {
+        }
+
+        @Override
+        public void loop() {
         }
     }
 
     /** 雙砲台：瞄準點對不對，而且兩座都準備好才送球 */
     private static void checkPairShooting() {
-        section("9-1. 雙砲台：瞄準點與送球", "Swerve_TeleOp_twoShooter");
+        section("9-1. 雙砲台：瞄準點與送球", "Swerve_TeleOp");
         RobotPhysics physics = new RobotPhysics();
         SimHardware hardware = new SimHardware(physics, 1);
         DriverHub hub = new DriverHub(physics, hardware, SwerveDesktopSim.kTeleStart);
         Gamepad driver = new Gamepad(), operator = new Gamepad();
         try {
             hub.resetPlace();
-            hub.init(indexOf(hub, manual()));
+            hub.init(indexOf(hub, Swerve_TeleOp.class));
             while (hub.isActive() && !hub.isReady()) stepHub(hub, hardware, driver, operator);
             hub.start();
             hub.placeCar(100, 25, 90);
@@ -2374,10 +2459,10 @@ public final class PhysicsCheck {
             LiveTune.set("secondTrim", "0");
             if (TurretConstants.kType == TurretConstants.Type.CR) {
                 for (int i = 0; i < 60; i++) live(hub, hardware);
-                double aRad = physics.turretAngleRad, bRad = hardware.second.turretAngleRad, offsetDeg = TurretConstants.kSecondEncoderOffsetDeg;
+                double aRad = physics.turretAngleRad, bRad = hardware.second.turretAngleRad, offsetDeg = kShooters.get(1).turretEncoderOffsetDeg;
                 LiveTune.set("secondOffset", String.valueOf(offsetDeg + 90));
                 for (int i = 0; i < 100; i++) live(hub, hardware);
-                double turnDeg = 90 / TurretConstants.kEncoderGearRatio * TurretConstants.kSecondEncoderDirection;
+                double turnDeg = 90 / TurretConstants.kEncoderGearRatio * kShooters.get(1).turretEncoderDirection;
                 check("B 零點加 90°：A 轉了", Math.toDegrees(physics.turretAngleRad - aRad), "°", -1, 1);
                 check("B 零點加 90°：B 轉的跟算的差", Math.toDegrees(hardware.second.turretAngleRad - bRad) - turnDeg, "°", -2 * still, 2 * still);
                 LiveTune.set("secondOffset", String.valueOf(offsetDeg));
@@ -2419,7 +2504,7 @@ public final class PhysicsCheck {
         SimHardware hardware = new SimHardware(physics, 1);
         DriverHub hub = new DriverHub(physics, hardware, SwerveDesktopSim.kTeleStart);
         hub.resetPlace();
-        int index = indexOf(hub, manual());
+        int index = indexOf(hub, Swerve_TeleOp.class);
         Gamepad driver = new Gamepad(), operator = new Gamepad();
         try {
             // 10-1 擺好車子、改左右修正：砲台真的轉到那個方向
@@ -2428,7 +2513,7 @@ public final class PhysicsCheck {
             hub.start();
             live(hub, hardware);
             count("一開始就知道車子在場地哪裡", Math.hypot(view("pose")[0] - TeleOpStartConstants.kStartXInches, view("pose")[1] - TeleOpStartConstants.kStartYInches) < 1);
-            boolean pair = TurretConstants.kCount == 2;
+            boolean pair = kShooters.size() == 2;
             if (pair) LiveTune.set("pairPoints", "0");   // 單點 = 兩座都瞄正中央，才算得出該轉到幾度
             hub.placeCar(100, 40, 90);
             LiveTune.set("turretTrim", "4");
@@ -2444,14 +2529,14 @@ public final class PhysicsCheck {
             // 10-1-1 SERVO 型：拉正前方，模擬的砲台真的跟著轉；提前量也收得到
             if (TurretConstants.kType == TurretConstants.Type.SERVO) {
                 double fromDeg = Math.toDegrees(physics.turretAngleRad), moved = 0.05 * TurretConstants.kServoRangeDeg / TurretConstants.kGearRatio;
-                LiveTune.set("turretCenter", String.valueOf(TurretConstants.kCenterPosition - 0.05));
+                LiveTune.set("turretCenter", String.valueOf(kShooters.get(0).turretCenterPosition - 0.05));
                 LiveTune.set("turretLead", "0.2");
                 for (int i = 0; i < 100; i++) live(hub, hardware);
                 check("正前方減 0.05，砲台轉了", Math.abs(Math.toDegrees(physics.turretAngleRad) - fromDeg), "°", moved - 1, moved + 1);
             if (pair) LiveTune.set("pairPoints", "1");
                 JSONObject servo = LiveTune.snapshot().getJSONObject("values");
-                count("正前方與提前量都改到了", Math.abs(servo.getDouble("turretCenter") - TurretConstants.kCenterPosition + 0.05) < 1e-6 && servo.getDouble("turretLead") == 0.2);
-                LiveTune.set("turretCenter", String.valueOf(TurretConstants.kCenterPosition));
+                count("正前方與提前量都改到了", Math.abs(servo.getDouble("turretCenter") - kShooters.get(0).turretCenterPosition + 0.05) < 1e-6 && servo.getDouble("turretLead") == 0.2);
+                LiveTune.set("turretCenter", String.valueOf(kShooters.get(0).turretCenterPosition));
                 LiveTune.set("turretLead", String.valueOf(TurretConstants.kServoLeadSec));
                 for (int i = 0; i < 100; i++) live(hub, hardware);
 
@@ -2462,14 +2547,14 @@ public final class PhysicsCheck {
                 check("切到量伺服，砲台跳了", Math.toDegrees(Math.abs(physics.turretServoRad - hold)), "°", 0, 1);
                 double fromPosition = value("servoPosition"), goPosition = fromPosition > 0.5 ? fromPosition - 0.3 : fromPosition + 0.3, startSec = physics.tSec;
                 LiveTune.set("servoPosition", String.valueOf(goPosition));
-                double positionDeg = TurretConstants.kServoRangeDeg / TurretConstants.kGearRatio * TurretConstants.kDirection;
-                while (physics.tSec - startSec < 10 && Math.abs(Math.toDegrees(physics.turretServoRad) / positionDeg + TurretConstants.kCenterPosition - goPosition) > 0.002) live(hub, hardware);
+                double positionDeg = TurretConstants.kServoRangeDeg / TurretConstants.kGearRatio * kShooters.get(0).turretDirection;
+                while (physics.tSec - startSec < 10 && Math.abs(Math.toDegrees(physics.turretServoRad) / positionDeg + kShooters.get(0).turretCenterPosition - goPosition) > 0.002) live(hub, hardware);
                 check("量伺服轉 0.3 花的時間", physics.tSec - startSec, "s", 2.8, 4.0);
                 LiveTune.set("turretMin", "0.86");
                 LiveTune.set("turretMax", "0.88");
                 LiveTune.set("autoAim", "1");
                 for (int i = 0; i < 100; i++) live(hub, hardware);
-                double endPosition = Math.toDegrees(physics.turretServoRad) / positionDeg + TurretConstants.kCenterPosition;
+                double endPosition = Math.toDegrees(physics.turretServoRad) / positionDeg + kShooters.get(0).turretCenterPosition;
                 check("填了兩端 0.86 ~ 0.88，伺服位置", endPosition, "", 0.859, 0.881);
                 LiveTune.set("turretMin", String.valueOf(TurretConstants.kMinPosition));
                 LiveTune.set("turretMax", String.valueOf(TurretConstants.kMaxPosition));
@@ -2511,13 +2596,13 @@ public final class PhysicsCheck {
                 driver.left_stick_x = t % 2.0 < 1.0 ? -1.0f : 1.0f;
                 double vxBefore = physics.vx, vyBefore = physics.vy;
                 stepHub(hub, hardware, driver, operator);
-                double[] turret = view("turret");
+                double[] turret = view("turret"), tableInches = kShooters.get(0).distanceInches;
                 AimTarget.RobotState truth = state(new Pose2d(physics.x, physics.y, physics.headingRad), physics.vx, physics.omega);
                 truth.vyInPerSec = DistanceUnit.METER.toInches(physics.vy);
                 double[] pivot = truth.pivot(turret[0], turret[1]);
                 double rad = physics.headingRad + physics.turretAngleRad;
                 double flightSec = AimConstants.kBallFlightSec * rpmAtSample / AimConstants.kBallFlightInches
-                        * SwerveMath.clamp(turret[8], FlywheelConstants.kDistanceInches[0], FlywheelConstants.kDistanceInches[FlywheelConstants.kDistanceInches.length - 1]) / view("flywheel")[0];
+                        * SwerveMath.clamp(turret[8], tableInches[0], tableInches[tableInches.length - 1]) / view("flywheel")[0];
                 double missIn = Math.hypot(
                         pivot[0] + turret[8] * Math.cos(rad) + (truth.vxInPerSec - truth.omegaRadPerSec * (pivot[1] - truth.yInches)) * flightSec - turret[6],
                         pivot[1] + turret[8] * Math.sin(rad) + (truth.vyInPerSec + truth.omegaRadPerSec * (pivot[0] - truth.xInches)) * flightSec - turret[7]);
@@ -2604,7 +2689,7 @@ public final class PhysicsCheck {
             live(hub, hardware);
             values = LiveTune.snapshot().getJSONObject("values");
             count("全部放回程式裡的值", values.getDouble("rpmOffset") == FlywheelConstants.kRpmOffset && values.getDouble("shootPower") == IntakeConstants.kShootFeederPower
-                    && values.getDouble("turretTrim") == TurretConstants.kAngleTrimDeg);
+                    && values.getDouble("turretTrim") == kShooters.get(0).turretAngleTrimDeg);
             stopHub(hub, hardware, driver, operator);
         } catch (JSONException e) {
             throw new IllegalStateException(e);
@@ -2631,7 +2716,7 @@ public final class PhysicsCheck {
         check("拋物線：兩筆補出來的最多差", worstGuess, "RPM", 0, 5);
 
         // 11-2-1 推回去的角度與高度要跟算轉速時用的一樣；不合理的兩筆要講
-        print("  這台車現在的表：" + ShotLog.physicsHint(FlywheelConstants.kDistanceInches, FlywheelConstants.kRpm, AimConstants.kBallFlightSec));
+        print("  這台車現在的表：" + ShotLog.physicsHint(kShooters.get(0).distanceInches, kShooters.get(0).rpm, AimConstants.kBallFlightSec));
         count("拋物線推回去的角度與高度", ShotLog.physicsHint(exactInches, exactRpm, Math.sqrt(2 * (AimConstants.kBallFlightInches - 15) / 386.1)).startsWith("推回去：出球約 45°，籃框比出口高 38 cm"));
         count("遠的轉速高得離譜，有說", ShotLog.physicsHint(new double[]{40, 80}, new double[]{3000, 6500}, 0.6).startsWith("!"));
         count("最近那筆太近，有說", ShotLog.physicsHint(new double[]{20, 80}, new double[]{parabolaRpm(20), parabolaRpm(80)}, 0.6).startsWith("!"));
@@ -2672,11 +2757,14 @@ public final class PhysicsCheck {
 
         // 11-6 雙砲台：A、B 的記錄分開，距離各自從自己的轉軸量
         java.io.File pair = newFolder();
-        ShotLog a = new ShotLog(pair, 1, TurretConstants.kPairA), b = new ShotLog(pair, 2, TurretConstants.kPairB);
+        TurretConfig front = new TurretConfig("turn", 3.5, 0.0, 1.0, 0.5), back = new TurretConfig("turn2", -3.5, 0.0, 1.0, 0.5);
+        String fileA = ShotLog.fileName(0, 2), fileB = ShotLog.fileName(1, 2);
+        count("記錄檔的名字沒變，舊的記錄才讀得到", ShotLog.fileName(0, 1).equals("swerve_shots") && fileA.equals("swerve_shots_a") && fileB.equals("swerve_shots_b"));
+        ShotLog a = new ShotLog(pair, fileA, front), b = new ShotLog(pair, fileB, back);
         addShotAt(a, 20, 20, 3000);
         addShotAt(b, 20, 20, 3200);
         addShotAt(b, 20, 40, 3300);
-        count("A、B 各記各的，重開也是", new ShotLog(pair, 1, TurretConstants.kPairA).size() == 1 && new ShotLog(pair, 2, TurretConstants.kPairB).size() == 2);
+        count("A、B 各記各的，重開也是", new ShotLog(pair, fileA, front).size() == 1 && new ShotLog(pair, fileB, back).size() == 2);
         count("同一個車子位置，A、B 量到的距離不一樣", Math.abs(a.getShots().get(0).getDistanceCm() - b.getShots().get(0).getDistanceCm()) > 5);
 
         // 11-5 存檔：重開還在
@@ -2731,7 +2819,7 @@ public final class PhysicsCheck {
 
     /** 藍方左邊籃框正前方，砲台轉軸離開口 inches 遠 */
     private static void addFront(ShotLog log, double inches, double rpm) {
-        log.add(Alliance.BLUE, -1, 55.5 - inches - TurretConstants.kOffsetXInches, 59, 0, 55.5, 59, rpm, rpm);
+        log.add(Alliance.BLUE, -1, 55.5 - inches - TurretConstants.kTurrets[0].offsetXInches, 59, 0, 55.5, 59, rpm, rpm);
     }
 
     private static java.io.File newFolder() {
@@ -2755,7 +2843,7 @@ public final class PhysicsCheck {
         hub.resetPlace();
         Gamepad driver = new Gamepad(), operator = new Gamepad();
         try {
-            hub.init(indexOf(hub, manual()));
+            hub.init(indexOf(hub, Swerve_TeleOp.class));
             while (hub.isActive() && !hub.isReady()) stepHub(hub, hardware, driver, operator);
             hub.start();
             live(hub, hardware);
@@ -2838,7 +2926,7 @@ public final class PhysicsCheck {
 
             // 12-6 重按 INIT：記錄還在
             stopHub(hub, hardware, driver, operator);
-            hub.init(indexOf(hub, manual()));
+            hub.init(indexOf(hub, Swerve_TeleOp.class));
             while (hub.isActive() && !hub.isReady()) stepHub(hub, hardware, driver, operator);
             live(hub, hardware);
             count("重按 INIT，5 筆還在，沒有自己開始實測", LiveTune.describe().getJSONObject("shots").getJSONArray("list").length() == 5 && value("testing") == 0);

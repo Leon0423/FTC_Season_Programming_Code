@@ -42,12 +42,12 @@ final class TurretRig {
 
     /** config 只用伺服那幾項 */
     TurretRig(TurretConfig config, double xInches, double yInches) {
-        this(null, config, xInches, yInches);
+        this(null, config, xInches, yInches, true);
     }
 
     /** 自動路徑的動畫用：跟 Swerve_TeleOp 一樣是 AimTarget + autoAim()，之後只要每圈呼叫 step() */
     TurretRig(AimTarget aim) {
-        this(aim, TurretConstants.kMain, TurretConstants.kOffsetXInches, TurretConstants.kOffsetYInches);
+        this(aim, TurretConstants.kTurrets[0], true);
     }
 
     static TurretRig[] forSingleFilm(AimTarget aim) {
@@ -55,16 +55,14 @@ final class TurretRig {
     }
 
     /** 自動路徑的動畫用：單砲台一座，雙砲台兩座共用一個 AimTarget */
-    static TurretRig[] forFilm(AimTarget aim, boolean dual, boolean twoPoints, double gapInches) {
-        if (!dual) return forSingleFilm(aim);
+    static TurretRig[] forFilm(AimTarget aim, boolean twoPoints, double gapInches) {
+        if (TurretConstants.kTurrets.length < 2) return forSingleFilm(aim);
         aim.setPair(twoPoints, gapInches);
-        TurretConfig a = TurretConstants.kPairA, b = TurretConstants.kPairB;
-        return new TurretRig[]{new TurretRig(aim, a, a.offsetXInches, a.offsetYInches),
-                new TurretRig(aim, b, b.offsetXInches, b.offsetYInches, false)};
+        return new TurretRig[]{new TurretRig(aim), new TurretRig(aim, TurretConstants.kTurrets[1], false)};
     }
 
-    private TurretRig(AimTarget aim, TurretConfig config, double xInches, double yInches) {
-        this(aim, config, xInches, yInches, true);
+    private TurretRig(AimTarget aim, TurretConfig config, boolean ownsAim) {
+        this(aim, config, config.offsetXInches, config.offsetYInches, ownsAim);
     }
 
     private TurretRig(AimTarget aim, TurretConfig config, double xInches, double yInches, boolean ownsAim) {

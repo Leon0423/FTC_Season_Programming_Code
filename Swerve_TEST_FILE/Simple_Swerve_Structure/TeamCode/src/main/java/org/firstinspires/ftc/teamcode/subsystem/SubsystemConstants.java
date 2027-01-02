@@ -4,6 +4,11 @@ import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 
+import org.firstinspires.ftc.teamcode.robot.config.RobotConfig.ShooterUnit;
+
+import java.util.Collections;
+import java.util.List;
+
 /**
  * 機構常數：進球、飛輪、砲台、瞄準、Limelight、自動射球的設定
  * ! 各車不同的數字在 robot/<車名>_Constants.java（寫著 RobotConfig.current 的那些）
@@ -17,6 +22,26 @@ public final class SubsystemConstants {
 
     public enum Alliance {
         BLUE, RED
+    }
+
+    // 1-1 這台車的砲台：順序跟 <車名>_Constants.java 一樣；兩座 = 雙砲台
+    // ! 沒有砲台的車也會有一座假的：什麼都不會動，讀 kShooters.get(0) 才不會當掉
+    public static final boolean kHasShooter = !RobotConfig.current.shooters.isEmpty();
+    public static final List<ShooterUnit> kShooters = shooters();
+
+    private static List<ShooterUnit> shooters() {
+        String problem = RobotConfig.current.shooterProblem();
+        if (problem != null) throw new IllegalStateException(problem);
+        if (kHasShooter) return RobotConfig.current.shooters;
+        ShooterUnit none = new ShooterUnit("A");
+        none.turretServoName = none.turretEncoderName = none.flywheelMotorName = "";
+        none.turretDirection = none.turretEncoderDirection = 1.0;
+        none.turretOffsetXInches = none.turretOffsetYInches = none.turretAngleTrimDeg = 0.0;
+        none.turretCenterPosition = none.turretEncoderOffsetDeg = 0.0;
+        none.flywheelDirection = DcMotorSimple.Direction.FORWARD;
+        none.distanceInches = none.rpm = new double[]{1.0};   // ! 不能是 0：算飛行時間會除以它
+        none.angleRpm = new double[RobotConfig.current.flywheel.kAngleDeg.length];
+        return Collections.singletonList(none);
     }
 
     // =====================================================================
@@ -47,10 +72,6 @@ public final class SubsystemConstants {
 
     public static final class FlywheelConstants {
         public static final boolean kInstalled = RobotConfig.current.flywheel.kInstalled;
-        public static final String kMotorName = RobotConfig.current.flywheel.kMotorName;
-        public static final DcMotorSimple.Direction kDirection = RobotConfig.current.flywheel.kDirection;
-        public static final String kSecondMotorName = RobotConfig.current.flywheel.kSecondMotorName;
-        public static final DcMotorSimple.Direction kSecondDirection = RobotConfig.current.flywheel.kSecondDirection;
         public static final double kTicksPerRev = RobotConfig.current.flywheel.kTicksPerRev;
 
         // 3-1 馬達內建的轉速 PIDF（SDK 自己的單位：32767 = 全功率，誤差與目標用 格/s 計）
@@ -62,23 +83,13 @@ public final class SubsystemConstants {
         // 3-2 轉速跟目標差這麼多以內，就算可以射球
         public static final double kReadyToleranceRpm = RobotConfig.current.flywheel.kReadyToleranceRpm;
 
-        // 3-3 距離 → 轉速（兩個陣列格數要一樣，距離由小到大；用「實測」量）
-        public static final double[] kDistanceInches = RobotConfig.current.flywheel.kDistanceInches;
-        public static final double[] kRpm = RobotConfig.current.flywheel.kRpm;
-        public static final double[] kPairADistanceInches = RobotConfig.current.flywheel.kPairADistanceInches;
-        public static final double[] kPairARpm = RobotConfig.current.flywheel.kPairARpm;
-        public static final double[] kSecondDistanceInches = RobotConfig.current.flywheel.kSecondDistanceInches;
-        public static final double[] kSecondRpm = RobotConfig.current.flywheel.kSecondRpm;
-
+        // 3-3 角度修正的角度（每座自己的轉速表在 kShooters）
         public static final double[] kAngleDeg = RobotConfig.current.flywheel.kAngleDeg;
-        public static final double[] kAngleRpm = RobotConfig.current.flywheel.kAngleRpm;
-        public static final double[] kPairAAngleRpm = RobotConfig.current.flywheel.kPairAAngleRpm;
-        public static final double[] kSecondAngleRpm = RobotConfig.current.flywheel.kSecondAngleRpm;
 
         public static final double kRpmOffset = RobotConfig.current.flywheel.kRpmOffset;
 
-        // 3-4 還不知道目標距離時用的固定轉速 = 表格最近的那一格
-        public static final double kNoTargetRpm = kRpm[0];
+        // 3-4 還不知道目標距離時用的固定轉速 = 第一座的表格最近的那一格
+        public static final double kNoTargetRpm = kShooters.get(0).rpm[0];
 
         // 3-5 用掉速數射了幾顆
         public static final double kShotDropRpm = RobotConfig.current.flywheel.kShotDropRpm;
@@ -132,22 +143,33 @@ public final class SubsystemConstants {
         public final double centerPosition;                      // SERVO 型：朝正前方時的 position
         public final double encoderDirection, encoderOffsetDeg;  // CR 型：編碼器的方向、朝正前方時的原始角度
         public final double minAngleDeg, maxAngleDeg;            // CR 型：兩端最多能轉到哪裡
+        public final double angleTrimDeg;                        // 目標角度修正，逆時針（往左）為正
 
         /** SERVO 型（位置型伺服） */
         public TurretConfig(String servoName, double offsetXInches, double offsetYInches, double direction, double centerPosition) {
-            this(TurretConstants.Type.SERVO, servoName, null, offsetXInches, offsetYInches, direction, centerPosition, 1.0, 0.0, -180.0, 180.0);
+            this(TurretConstants.Type.SERVO, servoName, null, offsetXInches, offsetYInches, direction, centerPosition, 1.0, 0.0, -180.0, 180.0, 0.0);
         }
 
         /** CR 型 */
         public TurretConfig(String servoName, String encoderName, double offsetXInches, double offsetYInches, double direction,
                             double encoderDirection, double encoderOffsetDeg, double minAngleDeg, double maxAngleDeg) {
             this(TurretConstants.Type.CR, servoName, encoderName, offsetXInches, offsetYInches, direction, Double.NaN,
-                    encoderDirection, encoderOffsetDeg, minAngleDeg, maxAngleDeg);
+                    encoderDirection, encoderOffsetDeg, minAngleDeg, maxAngleDeg, 0.0);
+        }
+
+        /** 照 <車名>_Constants.java 的一段：種類、兩端每座一樣 */
+        static TurretConfig of(ShooterUnit unit) {
+            boolean servo = TurretConstants.kType == TurretConstants.Type.SERVO;
+            return new TurretConfig(TurretConstants.kType, unit.turretServoName, servo ? null : unit.turretEncoderName,
+                    unit.turretOffsetXInches, unit.turretOffsetYInches, unit.turretDirection,
+                    servo ? unit.turretCenterPosition : Double.NaN,
+                    servo ? 1.0 : unit.turretEncoderDirection, servo ? 0.0 : unit.turretEncoderOffsetDeg,
+                    servo ? -180.0 : TurretConstants.kMinAngleDeg, servo ? 180.0 : TurretConstants.kMaxAngleDeg, unit.turretAngleTrimDeg);
         }
 
         private TurretConfig(TurretConstants.Type type, String servoName, String encoderName, double offsetXInches, double offsetYInches,
                              double direction, double centerPosition, double encoderDirection, double encoderOffsetDeg,
-                             double minAngleDeg, double maxAngleDeg) {
+                             double minAngleDeg, double maxAngleDeg, double angleTrimDeg) {
             this.type = type;
             this.servoName = servoName;
             this.encoderName = encoderName;
@@ -159,6 +181,7 @@ public final class SubsystemConstants {
             this.encoderOffsetDeg = encoderOffsetDeg;
             this.minAngleDeg = minAngleDeg;
             this.maxAngleDeg = maxAngleDeg;
+            this.angleTrimDeg = angleTrimDeg;
         }
     }
 
@@ -173,31 +196,21 @@ public final class SubsystemConstants {
         }
 
         // 6-1 共用
-        public static final int kCount = RobotConfig.current.turret.kCount;          // 0、1、2
         public static final Type kType = RobotConfig.current.turret.kType;
-        public static final String kServoName = RobotConfig.current.turret.kServoName;
-        public static final double kDirection = RobotConfig.current.turret.kDirection;
-        public static final double kOffsetXInches = RobotConfig.current.turret.kOffsetXInches;
-        public static final double kOffsetYInches = RobotConfig.current.turret.kOffsetYInches;
-        public static final double kAngleTrimDeg = RobotConfig.current.turret.kAngleTrimDeg;
         public static final double kReadyToleranceDeg = RobotConfig.current.turret.kReadyToleranceDeg;
 
         // 6-2 SERVO 型
         public static final double kGearRatio = RobotConfig.current.turret.kGearRatio;
         public static final double kServoRangeDeg = RobotConfig.current.turret.kServoRangeDeg;
         public static final double kServoSpeedDegPerSec = RobotConfig.current.turret.kServoSpeedDegPerSec;
-        public static final double kCenterPosition = RobotConfig.current.turret.kCenterPosition;
         public static final double kMinPosition = RobotConfig.current.turret.kMinPosition;
         public static final double kMaxPosition = RobotConfig.current.turret.kMaxPosition;
 
         public static final double kServoLeadSec = RobotConfig.current.turret.kServoLeadSec;
 
         // 6-3 CR 型：編碼器
-        public static final String kEncoderName = RobotConfig.current.turret.kEncoderName;
         public static final double kAnalogMinVolts = RobotConfig.current.turret.kAnalogMinVolts;
         public static final double kAnalogMaxVolts = RobotConfig.current.turret.kAnalogMaxVolts;
-        public static final double kEncoderDirection = RobotConfig.current.turret.kEncoderDirection;
-        public static final double kEncoderOffsetDeg = RobotConfig.current.turret.kEncoderOffsetDeg;
         public static final double kEncoderGearRatio = RobotConfig.current.turret.kEncoderGearRatio;
         public static final double kMinAngleDeg = RobotConfig.current.turret.kMinAngleDeg;
         public static final double kMaxAngleDeg = RobotConfig.current.turret.kMaxAngleDeg;
@@ -210,29 +223,8 @@ public final class SubsystemConstants {
         public static final double kMaxPower = RobotConfig.current.turret.kMaxPower;
         public static final double kDeadbandDeg = RobotConfig.current.turret.kDeadbandDeg;
 
-        // 6-5 單砲台車
-        public static final TurretConfig kMain = kType == Type.SERVO
-                ? new TurretConfig(kServoName, kOffsetXInches, kOffsetYInches, kDirection, kCenterPosition)
-                : new TurretConfig(kServoName, kEncoderName, kOffsetXInches, kOffsetYInches, kDirection,
-                        kEncoderDirection, kEncoderOffsetDeg, kMinAngleDeg, kMaxAngleDeg);
-
-        // 6-6 雙砲台車：A 在前、B 在後，種類跟 kType 一樣；兩端、全程、提前量、增益兩座共用
-        public static final double kPairAAngleTrimDeg = RobotConfig.current.turret.kPairAAngleTrimDeg;
-        public static final double kSecondAngleTrimDeg = RobotConfig.current.turret.kSecondAngleTrimDeg;
-        public static final double kSecondCenterPosition = RobotConfig.current.turret.kSecondCenterPosition;
-        public static final String kSecondServoName = RobotConfig.current.turret.kSecondServoName;
-        public static final double kSecondDirection = RobotConfig.current.turret.kSecondDirection;
-        public static final String kSecondEncoderName = RobotConfig.current.turret.kSecondEncoderName;
-        public static final double kSecondEncoderDirection = RobotConfig.current.turret.kSecondEncoderDirection;
-        public static final double kSecondEncoderOffsetDeg = RobotConfig.current.turret.kSecondEncoderOffsetDeg;
-        public static final TurretConfig kPairA = kType == Type.SERVO
-                ? new TurretConfig(kServoName, RobotConfig.current.turret.kPairAOffsetXInches, 0.0, kDirection, kCenterPosition)
-                : new TurretConfig(kServoName, kEncoderName, RobotConfig.current.turret.kPairAOffsetXInches, 0.0, kDirection,
-                        kEncoderDirection, kEncoderOffsetDeg, kMinAngleDeg, kMaxAngleDeg);
-        public static final TurretConfig kPairB = kType == Type.SERVO
-                ? new TurretConfig(kSecondServoName, RobotConfig.current.turret.kSecondOffsetXInches, 0.0, kSecondDirection, kSecondCenterPosition)
-                : new TurretConfig(kSecondServoName, kSecondEncoderName, RobotConfig.current.turret.kSecondOffsetXInches, 0.0, kSecondDirection,
-                        kSecondEncoderDirection, kSecondEncoderOffsetDeg, kMinAngleDeg, kMaxAngleDeg);
+        // 6-5 每座一份，順序跟 kShooters 一樣
+        public static final TurretConfig[] kTurrets = kShooters.stream().map(TurretConfig::of).toArray(TurretConfig[]::new);
     }
 
     // =====================================================================

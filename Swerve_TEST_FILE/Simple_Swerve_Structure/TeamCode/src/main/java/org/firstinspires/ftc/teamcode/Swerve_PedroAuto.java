@@ -23,7 +23,6 @@ import org.firstinspires.ftc.teamcode.subsystem.Flywheel;
 import org.firstinspires.ftc.teamcode.subsystem.Intake;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.Alliance;
 import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.FlywheelConstants;
-import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstants;
 import org.firstinspires.ftc.teamcode.subsystem.Turret;
 
 import java.util.ArrayList;
@@ -152,7 +151,7 @@ public class Swerve_PedroAuto extends OpObject {
         follower.setPose(startPose);
 
         aim = new AimTarget(follower, alliance);
-        turrets = Turret.createAll(aim, TurretConstants.kCount == 2);
+        turrets = Turret.createAll(aim);
         flywheels = Flywheel.createAll(turrets);
         intake = new Intake();
         RegisterBehavior(aim);        // ! 要第一個掛，砲台和飛輪才會用到這一圈的瞄準結果

@@ -798,7 +798,7 @@ const kPadKeys = {
   KeyQ: [-1, 'Q', '', 451, 274, 12], KeyE: [-1, 'E', '', 537, 274, 12],
 };
 const kPadHues = {Y: '#ffce1f', X: '#2fd3f0', B: '#ff5c8a', A: '#7ddc3c'};
-/** Swerve_TeleOp 每顆鍵做什麼：[文字，在圖的哪一邊, y，線接到哪裡]；改了 Swerve_TeleOp_oneShooter 的按鍵，這裡也要改 */
+/** Swerve_TeleOp 每顆鍵做什麼：[文字，在圖的哪一邊, y，線接到哪裡]；改了 Swerve_TeleOp 的按鍵，這裡也要改 */
 const kPadJobs = [
   ['LT', '吸球', 0, 51, 262, 51], ['LB', '吐球', 0, 88, 262, 88], ['左搖桿', '平移', 0, 180, 252, 180], ['十字鍵', '↑↓ 轉速 ±100', 0, 258, 336, 274], ['', '→← 轉速 ±50', 0, 280], ['BACK', '轉速改回依距離', 0, 322],
   ['RT', '射球', 1, 51, 598, 51], ['RB', '按住＋十字鍵：車速', 1, 88, 598, 88], ['Y', '場地／車頭視角', 1, 142, 568, 142], ['B', '鎖車頭（INIT：紅方）', 1, 180, 606, 180], ['A', '現在車頭＝前方', 1, 218, 568, 218], ['X', '路線修正（INIT：藍方）', 1, 246], ['右搖桿', '旋轉', 1, 288, 552, 282],
@@ -1727,7 +1727,7 @@ function updateLive() {
   updateTest();
   updateMiss();
   const edits = liveEdits();
-  showCopy(document.querySelector('[data-copy=live]'), edits.map(e => `${e.name} = ${e.value};`), 'live', edits);
+  showCopy(document.querySelector('[data-copy=live]'), edits.map(e => `${{ShooterA: 'a.', ShooterB: 'b.'}[e.where] ?? ''}${e.name} = ${e.value};`), 'live', edits);
 }
 /** 跟常數檔不一樣的 */
 function liveEdits() {
@@ -1883,8 +1883,8 @@ $('shotWrite').onclick = () => checkFile(true);
 addEventListener('focus', () => { if (shots.curve) checkFile(false); });
 onHold($('shotClear'), () => sendLive('shotClear'));
 $('goTest').onclick = async () => {
-  const index = info.opModes.findIndex(o => o.name.startsWith('Swerve_TeleOp'));   // 這台車自己的手動程式
-  if (index < 0) return showAlert(`${robotName} 沒有手動程式：看 ${robotName}_Constants.java 的 opModes。`);
+  const index = info.opModes.findIndex(o => o.name.startsWith('Swerve_TeleOp'));
+  if (index < 0) return showAlert(`${robotName} 沒有 Swerve_TeleOp：看執行視窗的編譯訊息。`);
   store('liveTab', '實測');
   store('pane', pane = 'tune');
   await send('hub');
@@ -1946,12 +1946,12 @@ function updateShots() {
   $('shotHint').textContent = (shots.hint ?? '').replace(/^! /, '▲ ');
   $('shotHint').classList.toggle('bad', !!shots.hint?.startsWith('!'));
   $('shotUse').hidden = !curve;
-  const second = shots.prefix ?? '';   // ''（單砲台）、PairA、Second
+  const unit = `Shooter${shots.side ? 'B' : 'A'}`;   // 寫進哪一座的那一段
   shotFile.trim = state.live?.values[shotSide() ? 'secondTrim' : 'turretTrim'];
   if (!curve) return;
   const array = values => `{${values.map(v => +v.toFixed(5)).join(', ')}}`, edit = (where, name, value) => ({id: `${where}.${name}`, file: 'subsystem/SubsystemConstants.java', where, name, value});
-  const edits = [edit('FlywheelConstants', `k${second}DistanceInches`, array(tableIn)), edit('FlywheelConstants', `k${second}Rpm`, array(tableRpm)), edit('FlywheelConstants', 'kRpmOffset', '0')];
-  if (shotFile.trim != null) edits.push(edit('TurretConstants', `k${second}AngleTrimDeg`, String(+shotFile.trim.toFixed(2))));
+  const edits = [edit(unit, 'distanceInches', array(tableIn)), edit(unit, 'rpm', array(tableRpm)), edit('FlywheelConstants', 'kRpmOffset', '0')];
+  if (shotFile.trim != null) edits.push(edit(unit, 'turretAngleTrimDeg', String(+shotFile.trim.toFixed(2))));
   if (shotFile.side !== shotSide()) Object.assign(shotFile, {side: shotSide(), wrote: [], left: null});
   shotFile.edits = edits;
   checkFile(false);

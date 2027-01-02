@@ -4,7 +4,6 @@ import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
-import org.firstinspires.ftc.teamcode.Swerve_TeleOp_oneShooter;
 import org.firstinspires.ftc.teamcode.robot.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PidfGains;
 import org.firstinspires.ftc.teamcode.Swerve.Constants.PodConfig;
@@ -18,7 +17,7 @@ import org.firstinspires.ftc.teamcode.subsystem.SubsystemConstants.TurretConstan
 public final class oneShooter_Constants extends RobotConfig {
 
     public oneShooter_Constants() {
-        opModes.add(Swerve_TeleOp_oneShooter.class);   // 只有這台車的選單看得到
+        // 手動程式每台車共用 Swerve_TeleOp；只有這台車要的程式才加在這裡：opModes.add(類別.class);
 
         // =====================================================================
         // 1. 底盤：輪子與轉向伺服
@@ -213,12 +212,10 @@ public final class oneShooter_Constants extends RobotConfig {
         intake.kRakeDownPosition = Double.NaN;  // 放下時的 position，範圍 0 ~ 1
 
         // =====================================================================
-        // 8. 飛輪
+        // 8. 飛輪（每座共用；名稱、方向、轉速表在第 10 區各座自己那一段）
         // =====================================================================
         flywheel.kInstalled = true;                      // false = 這台沒有飛輪
-        // TODO: 換機器要重新確認名稱、方向與編碼器格數
-        flywheel.kMotorName = "shooter";
-        flywheel.kDirection = DcMotorSimple.Direction.REVERSE;
+        // TODO: 換機器要重新確認編碼器格數
         flywheel.kTicksPerRev = 28.0;             // 馬達編碼器一圈的格數
         // 3-1 馬達內建的轉速 PIDF（SDK 自己的單位：32767 = 全功率，誤差與目標用 格/s 計）
         // TODO: 換飛輪或馬達要重調
@@ -228,16 +225,9 @@ public final class oneShooter_Constants extends RobotConfig {
         flywheel.kF = 12.88;
         // 3-2 轉速跟目標差這麼多以內，就算可以射球
         flywheel.kReadyToleranceRpm = 100.0;
-        // 3-3 距離 → 轉速（兩個陣列格數要一樣，距離由小到大；用「實測」量）
-        // 最少填最近、最遠兩格，中間照拋物線補；中間不準就在那裡多量一格
-        // ! 超出表格範圍時固定用頭尾的轉速，不會往外推算
-        flywheel.kDistanceInches = new double[]{22.4, 48.8, 72.6};
-        flywheel.kRpm = new double[]{2800, 3400, 4000};
-        // 角度修正：查完距離表再加多少 RPM。角度 = 站在車子面向籃框，車子偏哪一邊（正前方 0、偏左為正），兩格中間直線補
-        // TODO: 實車量：同一距離換角度射，跟正前方差多少就填多少；換籃框或射手要重量
+        // 3-3 角度修正：查完距離表再加多少 RPM（angleRpm）。角度 = 站在車子面向籃框，車子偏哪一邊（正前方 0、偏左為正），兩格中間直線補
         flywheel.kAngleDeg = new double[]{-60.0, -30.0, 0.0, 30.0, 60.0};   // 單位 deg，由小到大
-        flywheel.kAngleRpm = new double[]{0.0, 0.0, 0.0, 0.0, 0.0};         // 範圍 -500 ~ 500
-        // 全部都射太短 → 加；太遠 → 減；只有某個距離不準才改上面的表
+        // 全部都射太短 → 加；太遠 → 減；只有某個距離不準才改那一座的轉速表
         flywheel.kRpmOffset = 0.0;                // 範圍 -500 ~ 500
         // 3-5 用掉速數射了幾顆
         // TODO: 實車看「飛輪實測」的曲線，設成每顆掉速的一半左右
@@ -255,18 +245,11 @@ public final class oneShooter_Constants extends RobotConfig {
         aim.kBallFlightInches = 48.8;        // 上面那個時間是離多遠時量的
 
         // =====================================================================
-        // 10. 砲台
+        // 10. 砲台（6-1 ~ 6-4 每座共用，6-5 每座一段）
         // =====================================================================
-        turret.kCount = 1;                               // 砲台幾座：0、1、2；要跟最上面的手動程式一致（雙炮 = 2）
-        // 6-1 共用
+        // 6-1 種類
         // TODO: 換機器要重新確認
         turret.kType = TurretConstants.Type.CR;
-        turret.kServoName = "turn";
-        turret.kDirection = 1.0;               // 伺服正方向：逆時針 +1，順時針 -1
-        turret.kOffsetXInches = -1.5;           // 砲台轉軸相對車子中心（前為正）
-        turret.kOffsetYInches = 0.0;            // 同上（左為正）
-        // TODO: 實車試射後填；每個方向都往同一邊偏同樣多才調這個
-        turret.kAngleTrimDeg = 0.0;             // 單位 deg，範圍 -15 ~ 15：球偏右 → 加；偏左 → 減
         turret.kReadyToleranceDeg = 3.0;        // 差這麼多以內算瞄準了，要比 kDeadbandDeg 大
         // 6-2 SERVO 型
         turret.kGearRatio = 10.0 / 11.0;        // 砲台齒數 / 伺服齒數
@@ -274,20 +257,15 @@ public final class oneShooter_Constants extends RobotConfig {
         turret.kServoRangeDeg = 350.0;          // 單位 deg，範圍 280 ~ 400，position 0 → 1 伺服轉多少：砲台轉不夠 → 減；轉過頭 → 加
         // TODO: 用手機慢動作量砲台轉 180° 花多久
         turret.kServoSpeedDegPerSec = 300.0;    // 估計值，範圍 100 ~ 600：還沒轉到就射 → 減
-        // TODO: 換機器要重量：即時調整「砲台」選「量伺服」，量法見 README 第 5 節
-        turret.kCenterPosition = 0.27;          // 砲台朝正前方時的 position
         // ! 0 ~ 1 = 還沒量，程式會讓伺服轉到底，可能扯到線或撞到
         turret.kMinPosition = 0.0;              // 範圍 0 ~ 1：線還沒拉緊的最小 position
         turret.kMaxPosition = 1.0;              // 範圍 0 ~ 1：線還沒拉緊的最大 position
         // TODO: 實車確認；邊跑時砲台落後就調大，超前就調小
         turret.kServoLeadSec = 0.08;            // 估計值
         // 6-3 CR 型：編碼器
-        // TODO: 量實際的最低、最高電壓；正前方用調參網頁的「砲台」那一章記
-        turret.kEncoderName = "turnEncoder";
+        // TODO: 量實際的最低、最高電壓
         turret.kAnalogMinVolts = 0.0;           // 對應 0°
         turret.kAnalogMaxVolts = 3.3;           // 對應 360°
-        turret.kEncoderDirection = 1.0;         // 逆時針轉時角度變大 +1，變小 -1
-        turret.kEncoderOffsetDeg = 0.0;         // 單位 deg，範圍 0 ~ 360：朝正前方時的原始角度，0 = 還沒記
         // ! 編碼器在伺服裡 = kGearRatio；直接裝在砲台上 = 1.0。填錯會轉越多偏越多
         turret.kEncoderGearRatio = turret.kGearRatio;  // 砲台轉一圈，編碼器轉幾圈
         // ! 不用量，是線最多能繞多少：超過就往回轉一整圈（540° → 180°）。線比較短才改小；填 -180、180 = 只在「開機位置」左右各 170° 內轉
@@ -303,6 +281,30 @@ public final class oneShooter_Constants extends RobotConfig {
         turret.kV = 0.085;                      // power / (rad/s)
         turret.kMaxPower = 1.0;                 // 範圍 0.1 ~ 1：衝過頭會拉到線就調小
         turret.kDeadbandDeg = 1.5;              // 單位 deg，範圍 0.5 ~ 2.5：停著會抖就調大，停不準就調小
+        // 6-5 每座砲台自己的：一段 = 一座，寫幾段就是幾座（0 ~ 2），第一座叫 A、第二座叫 B
+        ShooterUnit a = addShooter("A");
+        // TODO: 換機器要重新確認名稱、方向與位置
+        a.turretServoName = "turn";
+        a.turretDirection = 1.0;                 // 伺服正方向：逆時針 +1，順時針 -1
+        a.turretOffsetXInches = -1.5;            // 砲台轉軸相對車子中心（前為正）
+        a.turretOffsetYInches = 0.0;             // 同上（左為正）
+        // TODO: 換機器要重量：即時調整「砲台」選「量伺服」，量法見 README 第 5 節
+        a.turretCenterPosition = 0.27;           // SERVO 型：朝正前方時的 position，範圍 0 ~ 1
+        // TODO: 正前方用調參網頁的「砲台」那一章記
+        a.turretEncoderName = "turnEncoder";     // CR 型的編碼器
+        a.turretEncoderDirection = 1.0;          // 逆時針轉時角度變大 +1，變小 -1
+        a.turretEncoderOffsetDeg = 0.0;          // 單位 deg，範圍 0 ~ 360：朝正前方時的原始角度，0 = 還沒記
+        // TODO: 實車試射後填；每個方向都往同一邊偏同樣多才調這個
+        a.turretAngleTrimDeg = 0.0;              // 單位 deg，範圍 -15 ~ 15：球偏右 → 加；偏左 → 減
+        a.flywheelMotorName = "shooter";
+        a.flywheelDirection = DcMotorSimple.Direction.REVERSE;
+        // 距離 → 轉速（兩個陣列格數要一樣，距離由小到大；用「實測」量）
+        // 最少填最近、最遠兩格，中間照拋物線補；中間不準就在那裡多量一格
+        // ! 超出表格範圍時固定用頭尾的轉速，不會往外推算
+        a.distanceInches = new double[]{22.4, 48.8, 72.6};
+        a.rpm = new double[]{2800, 3400, 4000};
+        // TODO: 實車量：同一距離換角度射，跟正前方差多少就填多少；換籃框或射手要重量
+        a.angleRpm = new double[]{0.0, 0.0, 0.0, 0.0, 0.0}; // 範圍 -500 ~ 500，角度照 flywheel.kAngleDeg
 
         // =====================================================================
         // 11. 相機
